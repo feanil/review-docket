@@ -1,0 +1,473 @@
+import json
+import os
+import signal
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from pr_app.checkout import Checkout, CheckoutError
+from pr_app.claude import Opened
+from pr_app.config import parse_config
+from pr_app.sessions import PullRequest, SessionError, SessionManager, describe, foremost, render_prompt
+
+PR = PullRequest(
+    id="PR1", repo="acme/widgets", number=7, title="Fix the parser", url="https://github.com/acme/widgets/pull/7",
+    author="alice", base_ref="main", head_ref="alice/fix", is_sensitive=False,
+)
+SECRET = PullRequest(
+    id="PR9", repo="acme/widgets-ghsa-1234", number=2, title="SQL injection in search", url="https://github.com/acme/widgets-ghsa-1234/pull/2",
+    author="bob", base_ref="main", head_ref="fix", is_sensitive=True,
+)
+
+
+class FakeRun:
+    """Stands in for the Claude Code process: running until a test says how it exited."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+
+class World:
+    """A session manager with everything outside this app replaced by something a test can steer."""
+
+    def __init__(self, tmp_path, **settings):
+        raw = {
+            "sessions": {"notes_dir": "notes", **settings.pop("sessions", {})},
+            "profiles": settings.pop("profiles", {
+                "review": {"label": "Full review", "model": "opus", "effort": "high", "skills": ["me:my-style"]},
+                "quick": {"model": "haiku", "effort": "low", "prompt": "Look at {url} in {checkout}. Notes: {notes_dir}/{repo_name}"},
+            }),
+            **settings,
+        }
+        self.config = parse_config(raw, base_dir=tmp_path)
+        self.now = "2030-01-01T12:00:00Z"
+        self.launched = []
+        self.runs = {}
+        self.signals = []
+        self.checkout_error = None
+        self.checkout_note = ""
+        self.launch_error = None
+        self.known_to_desktop = set()
+        self.handed_over = []
+        self.focused = []
+        self.hand_over_result = Opened(True)
+        self.transcripts = {}
+        self.manager = SessionManager(
+            self.config,
+            prepare=self.prepare,
+            launcher=self.launch,
+            hand_over=self.hand_over,
+            focus=self.focus,
+            desktop_knows=lambda session_id: session_id in self.known_to_desktop,
+            find_transcript=lambda session_id: self.transcripts.get(session_id),
+            is_running=lambda pid, session_id: False,
+            kill=lambda pid, signum: self.signals.append((pid, signum)),
+            spawn=lambda work, *args: work(*args),
+            clock=lambda: self.now,
+        )
+
+    def prepare(self, *, repos_dir, checkouts_dir, clone_url, repo, number, base_ref):
+        if self.checkout_error:
+            raise CheckoutError(self.checkout_error)
+        return Checkout(checkouts_dir / repo / f"pr-{number}", "abc123", self.checkout_note)
+
+    def launch(self, command, *, cwd, prompt_path, log_path, error_path):
+        if self.launch_error:
+            raise self.launch_error
+        run = FakeRun(pid=5000 + len(self.launched))
+        self.launched.append({"command": command, "cwd": cwd, "prompt": prompt_path.read_text(), "log": log_path, "errors": error_path})
+        log_path.write_text("")
+        error_path.write_text("")
+        self.runs[command[command.index("--session-id") + 1]] = run
+        return run
+
+    def hand_over(self, claude, session_id, cwd):
+        self.handed_over.append((claude, session_id, cwd))
+        return self.hand_over_result
+
+    def focus(self, session_id):
+        self.focused.append(session_id)
+        return Opened(True)
+
+    def write(self, session_id, *lines):
+        with (self.config.session_logs_dir / f"{session_id}.jsonl").open("a") as log:
+            for line in lines:
+                log.write(json.dumps(line) + "\n")
+
+    def finish(self, session_id, *, cost=1.5, code=0, **result):
+        self.write(session_id, {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": cost,
+                                "num_turns": 3, "result": "Draft is ready.", **result})
+        self.runs[session_id].code = code
+        # The first pass ends when its log was last written. Pin that to the test's clock.
+        ended = datetime.fromisoformat(self.now.replace("Z", "+00:00")).timestamp()
+        os.utime(self.config.session_logs_dir / f"{session_id}.jsonl", (ended, ended))
+        self.manager.tick()
+
+    def get(self, session_id):
+        return self.manager.store.get(session_id)
+
+    def view(self, session_id, now=None):
+        return describe(self.get(session_id), datetime.fromisoformat((now or self.now).replace("Z", "+00:00")))
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+def said(model="claude-opus-5-5", **usage):
+    return {"type": "assistant", "message": {"id": f"m{len(usage)}{sum(usage.values())}", "model": model, "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "git diff"}}], "usage": usage}}
+
+
+# ---------------------------------------------------------------- starting
+
+
+def test_start_checks_out_the_code_and_runs_claude_beside_the_notes(world):
+    session = world.manager.start(PR)
+    assert world.get(session.id).state == "running"
+    launched = world.launched[0]
+    command = launched["command"]
+    assert launched["cwd"] == world.config.sessions.notes_dir          # the trusted folder, not the checkout
+    assert command[command.index("--add-dir") + 1] == str(world.config.checkouts_dir / "acme/widgets/pr-7")
+    assert command[command.index("--model") + 1] == "opus"
+    assert command[command.index("--effort") + 1] == "high"
+    assert command[command.index("--name") + 1] == "Review widgets#7: Fix the parser"
+    assert "https://github.com/acme/widgets/pull/7" in launched["prompt"]
+    assert "Use the me:my-style skill for this." in launched["prompt"]
+    assert (world.config.sessions.notes_dir / "widgets").is_dir()
+    recorded = world.get(session.id)
+    assert (recorded.head_sha, recorded.pid, recorded.profile_label) == ("abc123", 5000, "Full review")
+
+
+def test_model_and_effort_can_be_chosen_for_one_review(world):
+    session = world.manager.start(PR, profile="quick", model="sonnet", effort="xhigh")
+    command = world.launched[0]["command"]
+    assert command[command.index("--model") + 1] == "sonnet"
+    assert command[command.index("--effort") + 1] == "xhigh"
+    assert world.get(session.id).profile == "quick"
+    assert world.launched[0]["prompt"].startswith("Look at https://github.com/acme/widgets/pull/7 in ")
+
+
+@pytest.mark.parametrize("choice, message", [
+    ({"profile": "nope"}, "no review profile"),
+    ({"model": "opus; rm -rf /"}, "model name"),
+    ({"effort": "extreme"}, "Effort must be"),
+])
+def test_refuses_choices_it_does_not_understand(world, choice, message):
+    with pytest.raises(SessionError, match=message):
+        world.manager.start(PR, **choice)
+    assert world.launched == [] and world.manager.store.all() == []
+
+
+def test_a_sensitive_review_keeps_its_notes_and_title_on_this_machine(world):
+    world.manager.start(SECRET)
+    launched = world.launched[0]
+    assert launched["cwd"] == world.config.data_dir / "notes"
+    assert str(world.config.sessions.notes_dir) not in launched["prompt"]
+    name = launched["command"][launched["command"].index("--name") + 1]
+    assert "SQL injection" not in name
+    assert not (world.config.sessions.notes_dir / "widgets-ghsa-1234").exists()
+
+
+def test_starting_is_off_until_a_notes_folder_is_configured(tmp_path):
+    config = parse_config({}, base_dir=tmp_path)
+    manager = SessionManager(config)
+    assert not manager.enabled
+    with pytest.raises(SessionError, match="notes_dir"):
+        manager.start(PR)
+
+
+def test_one_review_per_pull_request_and_a_limit_overall(tmp_path):
+    world = World(tmp_path, sessions={"max_running": 2})
+    world.manager.start(PR)
+    with pytest.raises(SessionError, match="already running"):
+        world.manager.start(PR)
+    world.manager.start(SECRET)
+    third = PullRequest(**{**vars(PR), "id": "PR3", "number": 8})
+    with pytest.raises(SessionError, match="limit"):
+        world.manager.start(third)
+
+
+def test_a_failed_checkout_is_reported_on_the_session(world):
+    world.checkout_error = "`git fetch` failed: repository not found"
+    session = world.manager.start(PR)
+    recorded = world.get(session.id)
+    assert recorded.state == "failed"
+    assert "repository not found" in recorded.error
+    assert world.launched == []
+    assert world.view(session.id).can_open is False
+
+
+def test_a_missing_claude_command_is_explained(world):
+    world.launch_error = FileNotFoundError("claude")
+    session = world.manager.start(PR)
+    assert "Install Claude Code" in world.get(session.id).error
+
+
+def test_the_prompt_mentions_a_checkout_that_could_not_be_updated(world):
+    world.checkout_note = "The checkout has uncommitted changes, so it was left at the commit it was on."
+    session = world.manager.start(PR)
+    assert "uncommitted changes" in world.launched[0]["prompt"]
+    assert "uncommitted changes" in world.get(session.id).note
+
+
+# ---------------------------------------------------------------- watching
+
+
+def test_a_running_review_shows_what_claude_is_doing_and_an_estimate(world):
+    session = world.manager.start(PR)
+    world.write(session.id, {"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
+                said(input_tokens=1_000_000, output_tokens=100_000))
+    world.manager.tick()
+    view = world.view(session.id)
+    assert (view.kind, view.label) == ("running", "Reviewing")
+    assert view.model == "claude-opus-5-5"
+    assert view.activity[-1][1] == "$ git diff"
+    assert view.cost == "about $6.00"                 # 1M input at $4, 100K output at $20
+    assert view.can_stop and not view.can_open and view.live
+
+
+def test_a_finished_review_records_the_exact_cost(world):
+    session = world.manager.start(PR)
+    world.write(session.id, said(input_tokens=10))
+    world.finish(session.id, cost=3.21)
+    recorded = world.get(session.id)
+    assert (recorded.state, recorded.run_cost_usd, recorded.run_turns, recorded.pid) == ("finished", 3.21, 3, None)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.cost) == ("ready", "Review ready", "$3.21")
+    assert "as Claude Code reported it" in view.cost_detail
+    assert view.summary == "Draft is ready."
+    assert view.can_open and view.can_remove and view.needs_you and not view.live
+
+
+@pytest.mark.parametrize("result, expected", [
+    ({"subtype": "error_max_budget_usd", "is_error": True}, "spending limit"),
+    ({"subtype": "error_during_execution", "is_error": True, "result": "The model is overloaded."}, "overloaded"),
+])
+def test_a_review_that_ends_badly_says_why(world, result, expected):
+    session = world.manager.start(PR)
+    world.finish(session.id, **result)
+    recorded = world.get(session.id)
+    assert recorded.state == "failed"
+    assert expected in recorded.error
+    assert recorded.run_cost_usd == 1.5               # it still cost what it cost
+
+
+def test_a_review_that_dies_without_a_word_reports_what_it_printed(world):
+    session = world.manager.start(PR)
+    world.launched[0]["errors"].write_text("Error: Invalid API key\n")
+    world.runs[session.id].code = 1
+    world.manager.tick()
+    recorded = world.get(session.id)
+    assert (recorded.state, recorded.error) == ("failed", "Error: Invalid API key")
+
+
+def test_a_review_started_before_a_restart_is_picked_up_again(world):
+    session = world.manager.start(PR)
+    world.write(session.id, said(input_tokens=10))
+    # A new app process: nothing in memory, only the record and the log on disk.
+    alive = {"yes": True}
+    again = SessionManager(world.config, is_running=lambda pid, session_id: alive["yes"], clock=lambda: world.now)
+    again.tick()
+    assert again.store.get(session.id).state == "running"
+    world.write(session.id, {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 2.0})
+    alive["yes"] = False
+    again.tick()
+    assert again.store.get(session.id).state == "finished"
+    assert again.store.get(session.id).run_cost_usd == 2.0
+
+
+def test_a_review_caught_mid_checkout_by_a_restart_is_marked_failed(world):
+    world.manager._spawn = lambda work, *args: None       # the thread that would prepare it died with the old process
+    session = world.manager.start(PR)
+    world.manager._preparing.clear()
+    world.manager.tick()
+    assert world.get(session.id).state == "preparing"     # too soon to tell
+    world.now = "2030-01-01T12:01:00Z"
+    world.manager.tick()
+    recorded = world.get(session.id)
+    assert recorded.state == "failed" and "restarted" in recorded.error
+
+
+# ---------------------------------------------------------------- stopping
+
+
+def test_stop_ends_the_run_and_everything_it_started(world):
+    session = world.manager.start(PR)
+    world.write(session.id, said(input_tokens=1_000_000))
+    world.manager.stop(session.id)
+    assert world.signals == [(5000, signal.SIGTERM)]
+    assert world.view(session.id).label == "Stopping"
+
+    world.now = "2030-01-01T12:00:30Z"                    # it ignored the polite request
+    world.manager.tick()
+    assert world.signals[-1] == (5000, signal.SIGKILL)
+
+    world.runs[session.id].code = -9
+    world.manager.tick()
+    recorded = world.get(session.id)
+    assert recorded.state == "stopped"
+    assert world.view(session.id).cost == "about $4.00"   # no exact figure, so the estimate stands
+    assert world.view(session.id).can_open                # what it did so far can still be picked up in Claude
+
+
+def test_remove_forgets_the_session_and_its_log_but_not_a_running_one(world):
+    session = world.manager.start(PR)
+    with pytest.raises(SessionError, match="Stop the review"):
+        world.manager.remove(session.id)
+    world.finish(session.id)
+    world.manager.remove(session.id)
+    assert world.get(session.id) is None
+    assert list(world.config.session_logs_dir.iterdir()) == []
+    with pytest.raises(SessionError, match="not in the list"):
+        world.manager.remove(session.id)
+
+
+# ----------------------------------------------------------------- opening
+
+
+def test_open_hands_the_session_to_the_desktop_app_once_then_only_focuses_it(world):
+    session = world.manager.start(PR)
+    with pytest.raises(SessionError, match="still running"):
+        world.manager.open(session.id)
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+
+    world.manager.open(session.id)
+    assert world.handed_over == [("claude", session.id, world.config.sessions.notes_dir)]
+    assert world.get(session.id).opened_at == world.now
+    assert world.view(session.id).kind == "open"
+
+    world.known_to_desktop.add(session.id)
+    world.manager.open(session.id)
+    assert world.focused == [session.id] and len(world.handed_over) == 1
+
+
+def test_open_passes_on_why_the_desktop_app_refused(world):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    with pytest.raises(SessionError, match="no record of this session"):
+        world.manager.open(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    world.hand_over_result = Opened(False, "--desktop isn't available on this platform")
+    with pytest.raises(SessionError, match="isn't available"):
+        world.manager.open(session.id)
+    assert world.get(session.id).opened_at is None
+
+
+# ---------------------------------------------- carrying on in the desktop app
+
+
+def transcript_line(kind, at, *, stop=None, tool=False, usage=None, words="ok"):
+    content = [{"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}}] if tool else [{"type": "text", "text": words}]
+    message = {"content": content}
+    if kind == "assistant":
+        message.update(id=at, model="claude-opus-5-5", stop_reason=stop, usage=usage or {})
+    return json.dumps({"type": kind, "timestamp": at, "message": message}) + "\n"
+
+
+def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id, cost=2.0)
+    finished = world.get(session.id).finished_at
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    # The first pass itself is in the transcript too, and must not be counted twice.
+    transcript.write_text(transcript_line("assistant", "2000-01-01T00:00:00.000Z", stop="end_turn", usage={"output_tokens": 1_000_000}))
+    world.manager.tick(transcripts=True)
+    assert world.get(session.id).later_state is None
+    assert world.view(session.id).cost == "$2.00"
+
+    assert finished == "2030-01-01T12:00:00Z"
+    later = "2030-01-01T13:00:00.000Z"
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", later, words="What about the tests?"))
+        handle.write(transcript_line("assistant", later.replace("00.000", "05.000"), stop="tool_use", tool=True, usage={"output_tokens": 50_000}))
+    world.now = later.replace("00.000Z", "10Z")
+    world.manager.tick(transcripts=True)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.live) == ("working", "Claude working", True)
+    assert view.activity[-1][1] == "$ pytest"
+    assert view.cost == "about $3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
+    assert "$2.00 for the first pass" in view.cost_detail and "about $1.00 since" in view.cost_detail
+
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("assistant", later.replace("00.000", "40.000"), stop="end_turn", usage={"output_tokens": 50_000}))
+    world.manager.tick(transcripts=True)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("waiting", "Your move", True)
+    assert view.cost == "about $4.00"
+
+
+def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    transcript.write_text(transcript_line("assistant", "2030-01-01T13:00:00.000Z", stop="tool_use", tool=True))
+    world.now = "2030-01-01T13:00:30Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).kind == "working"
+    world.now = "2030-01-01T13:10:00Z"
+    world.manager.tick(transcripts=True)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("quiet", "Check on Claude", True)
+    assert "approval" in view.sentence
+
+
+def test_unpriced_models_are_counted_in_tokens_not_guessed(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id, cost=1.0)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    line = json.loads(transcript_line("assistant", "2030-01-01T13:00:00.000Z", stop="end_turn", usage={"output_tokens": 1234}))
+    line["message"]["model"] = "claude-next-9"
+    transcript.write_text(json.dumps(line) + "\n")
+    world.manager.tick(transcripts=True)
+    detail = world.view(session.id).cost_detail
+    assert "1,234 tokens used on claude-next-9, which has no listed price" in detail
+
+
+# ------------------------------------------------------------------ wording
+
+
+def test_the_board_changes_version_only_when_what_it_shows_changes(world):
+    before, moving = world.manager.store.version()
+    assert moving is False
+    session = world.manager.start(PR)
+    started, moving = world.manager.store.version()
+    assert started != before and moving is True
+    world.write(session.id, said(input_tokens=5))
+    world.manager.tick()
+    assert world.manager.store.version()[0] == started    # activity alone does not redraw the board
+    world.finish(session.id)
+    finished, moving = world.manager.store.version()
+    assert finished != started and moving is False
+
+
+def test_a_row_shows_the_session_that_matters_most(world):
+    first = world.manager.start(PR)
+    world.finish(first.id)
+    world.now = "2030-01-01T12:30:00Z"
+    second = world.manager.start(PR)
+    views = [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+    assert [view.kind for view in views] == ["running", "ready"]       # newest first
+    assert foremost(views).id == second.id
+    world.manager.stop(second.id)
+    world.runs[second.id].code = -15
+    world.manager.tick()
+    views = [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+    assert foremost(views).id == first.id                               # a ready review outranks a stopped one
+    assert foremost([]) is None
+
+
+def test_prompt_placeholders_are_filled_and_stray_braces_survive(tmp_path):
+    config = parse_config({"profiles": {"x": {"prompt": "PR {number} of {owner}/{repo_name} by {author} onto {base}: {{keep}} {head_sha}"}}}, tmp_path)
+    prompt = render_prompt(config.sessions.profiles[0], PR, checkout=tmp_path, notes_dir=tmp_path, head_sha="abc")
+    assert prompt == "PR 7 of acme/widgets by alice onto main: {keep} abc\n"

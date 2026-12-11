@@ -1,0 +1,608 @@
+from datetime import datetime, timezone
+
+from pr_app.config import StatusConfig
+from dataclasses import dataclass
+
+from pr_app.status import Event, PrFacts, Review, Thread, apply_override, apply_session, apply_verdict, compute_status
+
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+SETTINGS = StatusConfig()
+ME = "me"
+
+
+def day(number: int, hour: int = 12) -> str:
+    """A timestamp in December 2026. NOW is noon on the 11th."""
+    return f"2026-12-{number:02d}T{hour:02d}:00:00Z"
+
+
+def row(**overrides) -> dict:
+    base = {
+        "id": "PR1",
+        "author": "alice",
+        "url": "https://github.com/openedx/openedx-core/pull/1",
+        "is_draft": 0,
+        "ci_state": "SUCCESS",
+        "mergeable": "MERGEABLE",
+        "review_decision": "REVIEW_REQUIRED",
+        "viewer_is_author": 0,
+        "viewer_request": None,
+        "viewer_review_state": None,
+        "viewer_review_at": None,
+        "viewer_review_sha": None,
+        "viewer_pending_at": None,
+        "head_sha": "head",
+        "tracked_because": '["review_requested"]',
+        "created_at": day(1),
+        "updated_at": day(10),
+    }
+    return {**base, **overrides}
+
+
+def ev(kind: str, actor: str, at: str, **fields) -> Event:
+    return Event(kind=kind, actor=actor, is_bot=fields.pop("is_bot", False), at=at, **fields)
+
+
+def my_review(state: str, at: str) -> Event:
+    return ev("review", ME, at, state=state, body="Some feedback")
+
+
+def asked_me(at: str, actor: str = "alice") -> Event:
+    return ev("review_requested", actor, at, extra={"reviewer": ME, "reviewer_kind": "user"})
+
+
+def status_of(*events: Event, settings: StatusConfig = SETTINGS, **parts):
+    facts = PrFacts(
+        row=parts.pop("row", None) or row(),
+        events=tuple(sorted(events, key=lambda event: event.at)),
+        threads=tuple(parts.pop("threads", ())),
+        reviews=parts.pop("reviews", {}),
+        requests=tuple(parts.pop("requests", ())),
+        labels=tuple(parts.pop("labels", ())),
+    )
+    assert not parts
+    return compute_status(facts, ME, settings, NOW)
+
+
+def reviewed(state: str, at: str, **extra) -> dict:
+    """Row fields and review records for a pull request I have reviewed."""
+    return {
+        "row": row(viewer_review_state=state, viewer_review_at=at, viewer_review_sha="old", **extra),
+        "reviews": {ME: Review(state, at)} if state in ("APPROVED", "CHANGES_REQUESTED") else {},
+    }
+
+
+# --------------------------------------------------------------- reviewer
+
+
+def test_requested_but_not_started():
+    status = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
+    assert (status.lane, status.role, status.waiting_on) == ("not_started", "reviewer", ("you",))
+    assert status.reason == "@alice asked for your review 2 days ago; you have not started."
+
+
+def test_team_request_says_so():
+    request = ev("review_requested", "alice", day(9), extra={"reviewer": "openedx/core", "reviewer_kind": "team"})
+    status = status_of(request, row=row(viewer_request="team"))
+    assert "through a team" in status.reason and status.lane == "not_started"
+
+
+def test_waiting_on_the_author_after_my_review():
+    status = status_of(my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old"))
+    assert (status.lane, status.waiting_on) == ("their_turn", ("alice",))
+    assert status.reason == "Waiting on @alice since you requested changes 2 days ago."
+
+
+def test_author_pushed_and_replied_without_re_requesting():
+    status = status_of(
+        my_review("CHANGES_REQUESTED", day(8)),
+        ev("commit", "alice", day(9), body="fix: feedback"),
+        ev("commit", "alice", day(9, 13), body="fix: more"),
+        ev("comment", "alice", day(10), body="Addressed everything, PTAL", url="https://example/c1"),
+        **reviewed("CHANGES_REQUESTED", day(8)),
+    )
+    assert (status.lane, status.confidence, status.waiting_on) == ("your_turn", "high", ("you",))
+    assert status.reason == (
+        "@alice pushed 2 commits and replied once since you requested changes, without re-requesting review."
+    )
+    assert status.since == day(9)  # the ball has been with me since the first push
+    assert status.evidence[0].text == "@alice: Addressed everything, PTAL"
+    assert status.evidence[0].url == "https://example/c1"
+
+
+def test_author_replied_without_pushing():
+    status = status_of(
+        my_review("COMMENTED", day(8)),
+        ev("review", "alice", day(10), state="COMMENTED", body="I disagree, because..."),
+        **reviewed("COMMENTED", day(8), head_sha="old"),
+    )
+    assert status.lane == "your_turn"
+    assert status.reason == "@alice replied once since your last review; latest 1 day ago."
+
+
+def test_push_alone_with_my_thread_unanswered_is_low_confidence():
+    thread = Thread(is_resolved=False, started_by=ME, started_by_bot=False, last_author=ME, last_comment_at=day(8))
+    status = status_of(
+        my_review("CHANGES_REQUESTED", day(8)),
+        ev("commit", "alice", day(10)),
+        threads=[thread],
+        **reviewed("CHANGES_REQUESTED", day(8)),
+    )
+    assert (status.lane, status.confidence) == ("your_turn", "low")
+    assert "1 thread of yours still has no reply" in status.reason
+
+
+def test_push_alone_with_nothing_open_is_medium_confidence():
+    status = status_of(
+        my_review("COMMENTED", day(8)), ev("commit", "alice", day(10)), **reviewed("COMMENTED", day(8))
+    )
+    assert (status.lane, status.confidence) == ("your_turn", "medium")
+
+
+def test_head_moved_counts_as_a_push_even_when_the_commits_are_not_in_the_history():
+    status = status_of(my_review("COMMENTED", day(8)), **reviewed("COMMENTED", day(8), head_sha="new"))
+    assert status.lane == "your_turn" and "pushed new commits" in status.reason
+
+
+def test_force_push_is_not_reported_as_a_commit_count():
+    status = status_of(
+        my_review("COMMENTED", day(8)),
+        ev("force_pushed", "alice", day(9)),
+        *[ev("commit", "alice", day(9, hour)) for hour in (13, 14, 15)],
+        **reviewed("COMMENTED", day(8)),
+    )
+    assert "pushed a rebased branch" in status.reason and "3 commits" not in status.reason
+
+
+def test_re_request_is_my_turn():
+    status = status_of(
+        my_review("CHANGES_REQUESTED", day(8)),
+        ev("commit", "alice", day(9)),
+        asked_me(day(10)),
+        **reviewed("CHANGES_REQUESTED", day(8), viewer_request="direct"),
+    )
+    assert status.lane == "your_turn"
+    assert status.reason == "@alice re-requested your review 1 day ago, having pushed 1 commit."
+
+
+def test_bot_activity_does_not_pass_the_turn():
+    status = status_of(
+        my_review("CHANGES_REQUESTED", day(8)),
+        ev("review", "coderabbitai", day(9), state="COMMENTED", body="Automated findings", is_bot=True),
+        ev("comment", "build-helper", day(10), body="Coverage report"),
+        settings=StatusConfig(bots=("Build-Helper",)),
+        **reviewed("CHANGES_REQUESTED", day(8), head_sha="old"),
+    )
+    assert status.lane == "their_turn"
+    assert status.last_activity_at == day(8)
+
+
+def test_unsubmitted_review_is_my_turn():
+    status = status_of(row=row(viewer_request="direct", viewer_pending_at=day(10)))
+    assert (status.lane, status.since) == ("your_turn", day(10))
+    assert status.reason == "You started a review 1 day ago and have not submitted it."
+
+
+def test_draft_goes_back_to_the_author_once_i_have_weighed_in():
+    status = status_of(my_review("COMMENTED", day(9)), **reviewed("COMMENTED", day(9), is_draft=1))
+    assert status.lane == "their_turn" and "in draft" in status.reason and "draft" in status.notes
+
+
+def test_draft_i_have_not_looked_at_is_not_started():
+    status = status_of(asked_me(day(9)), row=row(viewer_request="direct", is_draft=1))
+    assert status.lane == "not_started" and status.reason.endswith("It is still a draft.")
+
+
+def test_watching_without_a_request():
+    status = status_of(row=row(tracked_because='["watched_repo"]'))
+    assert (status.lane, status.role) == ("not_started", "watching")
+
+
+def test_my_approval_with_nothing_in_the_way_is_ready():
+    status = status_of(
+        my_review("APPROVED", day(10)), **reviewed("APPROVED", day(10), head_sha="old", review_decision="APPROVED")
+    )
+    assert status.lane == "ready"
+    assert status.reason == "You approved 1 day ago and nothing stands in the way."
+
+
+def test_my_approval_waiting_on_another_reviewer_is_blocked():
+    status = status_of(
+        my_review("APPROVED", day(10)),
+        requests=[("bob", "user"), ("openedx/core", "team")],
+        **reviewed("APPROVED", day(10), head_sha="old"),
+    )
+    assert (status.lane, status.waiting_on) == ("blocked", ("bob", "openedx/core"))
+    assert status.reason == "You approved. It is waiting on review from bob and openedx/core."
+
+
+def test_my_approval_with_failing_checks_or_another_objection_goes_to_the_author():
+    failing = status_of(
+        my_review("APPROVED", day(10)), **reviewed("APPROVED", day(10), head_sha="old", ci_state="FAILURE")
+    )
+    assert (failing.lane, failing.reason) == ("their_turn", "You approved, but checks are failing.")
+
+    approved = reviewed("APPROVED", day(10), head_sha="old")
+    approved["reviews"]["bob"] = Review("CHANGES_REQUESTED", day(10))
+    objected = status_of(my_review("APPROVED", day(10)), **approved)
+    assert (objected.lane, objected.reason) == ("their_turn", "You approved, but @bob requested changes.")
+
+
+def test_push_after_my_approval_is_a_note_not_my_turn():
+    status = status_of(
+        my_review("APPROVED", day(9)),
+        ev("commit", "alice", day(10)),
+        **reviewed("APPROVED", day(9), review_decision="APPROVED"),
+    )
+    assert status.lane == "ready" and "1 commit pushed since your approval" in status.notes
+
+
+def test_mention_after_my_approval_is_my_turn():
+    status = status_of(
+        my_review("APPROVED", day(9)),
+        ev("comment", "alice", day(10), body="@Me could you merge this?"),
+        **reviewed("APPROVED", day(9), head_sha="old", review_decision="APPROVED"),
+    )
+    assert (status.lane, status.confidence) == ("your_turn", "medium")
+
+
+def test_quiet_for_too_long_is_stalled_and_remembers_whose_turn_it_was():
+    status = status_of(
+        my_review("CHANGES_REQUESTED", "2026-11-01T12:00:00Z"),
+        **reviewed("CHANGES_REQUESTED", "2026-11-01T12:00:00Z", head_sha="old"),
+    )
+    assert (status.lane, status.was, status.waiting_on) == ("stalled", "their_turn", ("alice",))
+    assert status.reason.startswith("Quiet for 5 weeks. Before that: waiting on @alice")
+
+
+def test_not_started_never_becomes_stalled():
+    status = status_of(asked_me("2026-10-01T12:00:00Z"), row=row(viewer_request="direct"))
+    assert status.lane == "not_started"
+
+
+def test_blocked_label_wins():
+    status = status_of(
+        my_review("COMMENTED", day(8)),
+        ev("comment", "alice", day(10), body="done"),
+        labels=["Blocked by other work"],
+        **reviewed("COMMENTED", day(8), head_sha="old"),
+    )
+    assert (status.lane, status.was) == ("blocked", "your_turn")
+    assert status.reason.startswith("Labeled “Blocked by other work”. Otherwise: @alice replied")
+
+
+# ----------------------------------------------------------------- author
+
+
+def mine(**overrides) -> dict:
+    return row(author=ME, viewer_is_author=1, tracked_because='["authored"]', **overrides)
+
+
+def test_my_draft_is_not_started():
+    status = status_of(row=mine(is_draft=1, ci_state="FAILURE"))
+    assert (status.lane, status.role, status.reason) == ("not_started", "author", "Your draft. It is not in review yet.")
+
+
+def test_my_pull_request_with_no_reviewer_asked():
+    assert status_of(row=mine()).reason == "Open, but no reviewer has been asked."
+
+
+def test_waiting_for_a_first_review():
+    status = status_of(
+        ev("review_requested", ME, day(9), extra={"reviewer": "bob", "reviewer_kind": "user"}),
+        requests=[("bob", "user")],
+        row=mine(),
+    )
+    assert (status.lane, status.waiting_on) == ("their_turn", ("bob",))
+    assert status.reason == "Waiting for a first review from bob, asked 2 days ago."
+
+
+def test_failing_checks_before_any_review_are_mine_to_fix():
+    status = status_of(requests=[("bob", "user")], row=mine(ci_state="FAILURE"))
+    assert (status.lane, status.confidence) == ("your_turn", "medium")
+
+
+def test_feedback_after_my_last_push_is_my_turn():
+    status = status_of(
+        ev("commit", ME, day(8)),
+        ev("review", "bob", day(10), state="CHANGES_REQUESTED", body="Please rename this"),
+        threads=[Thread(False, "bob", False, "bob", day(10))],
+        reviews={"bob": Review("CHANGES_REQUESTED", day(10))},
+        row=mine(),
+    )
+    assert status.lane == "your_turn"
+    assert status.reason == "@bob requested changes 1 day ago. 1 thread still open."
+
+
+def test_after_i_respond_it_is_the_reviewers_turn():
+    status = status_of(
+        ev("review", "bob", day(8), state="CHANGES_REQUESTED", body="Please rename this"),
+        ev("commit", ME, day(10)),
+        reviews={"bob": Review("CHANGES_REQUESTED", day(8))},
+        row=mine(),
+    )
+    assert (status.lane, status.waiting_on) == ("their_turn", ("bob",))
+    assert status.reason == "Waiting on @bob to look again since your update 1 day ago."
+
+
+def test_my_approved_pull_request_is_ready_unless_checks_fail():
+    events = (ev("commit", ME, day(8)), ev("review", "bob", day(10), state="APPROVED", body="LGTM"))
+    reviews = {"bob": Review("APPROVED", day(10))}
+    ready = status_of(*events, reviews=reviews, row=mine(review_decision="APPROVED"))
+    assert (ready.lane, ready.reason) == ("ready", "Approved by @bob and nothing stands in the way.")
+
+    failing = status_of(*events, reviews=reviews, row=mine(review_decision="APPROVED", ci_state="FAILURE"))
+    assert (failing.lane, failing.reason) == ("your_turn", "Checks are failing.")
+
+
+def test_bot_review_on_my_pull_request_does_not_count_as_review():
+    status = status_of(
+        ev("review", "coderabbitai", day(10), state="COMMENTED", body="Automated findings", is_bot=True),
+        reviews={"coderabbitai": Review("CHANGES_REQUESTED", day(10), is_bot=True)},
+        row=mine(),
+    )
+    assert status.reason == "Open, but no reviewer has been asked."
+
+
+# --------------------------------------------------------------- override
+
+
+def test_override_holds_until_there_is_new_activity():
+    waiting = status_of(my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old"))
+    moved = apply_override(waiting, "blocked", day(10), NOW)
+    assert (moved.lane, moved.was, moved.overridden) == ("blocked", "their_turn", True)
+    assert moved.reason.startswith("You moved this here 1 day ago. The rules say: waiting on @alice")
+
+    earlier = apply_override(waiting, "blocked", day(8), NOW)  # set before the last activity
+    assert (earlier.lane, earlier.overridden) == ("their_turn", False)
+
+
+def test_override_ignores_unknown_lanes():
+    waiting = status_of(my_review("COMMENTED", day(9)), **reviewed("COMMENTED", day(9), head_sha="old"))
+    assert apply_override(waiting, "nonsense", day(10), NOW) == waiting
+    assert apply_override(waiting, None, None, NOW) == waiting
+
+
+# ------------------------------------------------------- Claude sessions
+
+
+def test_a_claude_review_in_hand_means_the_review_has_begun():
+    not_started = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
+    sentence = "Claude finished a first pass 10m ago. You have not opened it yet."
+    status = apply_session(not_started, "ready", sentence, day(11, 11), SETTINGS, NOW)
+    assert (status.lane, status.was, status.waiting_on) == ("your_turn", "not_started", ("you",))
+    assert status.reason == sentence
+    assert status.since == day(11, 11)
+
+
+def test_a_session_leaves_lanes_the_rules_are_sure_of_alone():
+    theirs = status_of(
+        asked_me(day(8)), my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old")
+    )
+    assert theirs.lane == "their_turn"
+    assert apply_session(theirs, "waiting", "Claude is waiting for you.", day(11, 11), SETTINGS, NOW) is theirs
+
+
+def test_a_failed_or_forgotten_session_does_not_count():
+    not_started = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
+    for kind in ("failed", "stopped", None):
+        assert apply_session(not_started, kind, "It did not finish.", day(11, 11), SETTINGS, NOW) is not_started
+    # Untouched for as long as it takes a pull request to stall: no longer "in hand".
+    old = "2026-11-20T12:00:00Z"
+    assert apply_session(not_started, "open", "You opened it.", old, SETTINGS, NOW) is not_started
+
+
+def test_a_new_session_revives_a_stalled_review_and_a_manual_lane_still_wins():
+    stalled = status_of(
+        my_review("CHANGES_REQUESTED", "2026-11-01T12:00:00Z"),
+        **reviewed("CHANGES_REQUESTED", "2026-11-01T12:00:00Z", head_sha="old"),
+    )
+    assert stalled.lane == "stalled"
+    revived = apply_session(stalled, "running", "Claude started a first pass 2m ago.", day(11, 11), SETTINGS, NOW)
+    assert (revived.lane, revived.was) == ("your_turn", "their_turn")
+    moved = apply_override(revived, "blocked", day(11, 11), NOW)
+    assert moved.lane == "blocked" and moved.overridden
+
+
+# ------------------------------------------------------ Claude's readings
+
+
+@dataclass
+class Reading:
+    """Stands in for ai.Verdict: only what apply_verdict looks at."""
+
+    next_move: str
+    confidence: str = "high"
+    reason: str = "Alice says it is ready for another look."
+    waiting_on: str = ""
+
+
+def waiting_on_author():
+    return status_of(asked_me(day(8)), my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old"))
+
+
+def author_replied():
+    return status_of(
+        my_review("CHANGES_REQUESTED", day(8)), ev("comment", "alice", day(9), body="Thanks, will do"),
+        **reviewed("CHANGES_REQUESTED", day(8), head_sha="old"),
+    )
+
+
+def pushed_without_a_word():
+    mine = Thread(is_resolved=False, started_by=ME, started_by_bot=False, last_author=ME, last_comment_at=day(8))
+    return status_of(
+        my_review("CHANGES_REQUESTED", day(8)), ev("commit", "alice", day(9), body="wip"),
+        threads=[mine], **reviewed("CHANGES_REQUESTED", day(8)),
+    )
+
+
+def test_a_reading_moves_a_pull_request_between_your_turn_and_theirs():
+    theirs = waiting_on_author()
+    assert theirs.lane == "their_turn"
+    moved = apply_verdict(theirs, Reading("you", "medium"))
+    assert (moved.lane, moved.was, moved.read, moved.waiting_on) == ("your_turn", "their_turn", "moved", ("you",))
+    assert moved.reason == "Alice says it is ready for another look."
+    assert moved.rules_reason == theirs.reason
+
+
+def test_leaving_your_turn_takes_a_reading_as_sure_as_the_rules():
+    yours = author_replied()
+    assert (yours.lane, yours.confidence) == ("your_turn", "high")
+    not_yet = Reading("author", "medium", "Alice says she will get to it next week.", "@alice")
+    assert apply_verdict(yours, not_yet) is yours
+    sure = apply_verdict(yours, Reading("author", "high", "Alice says she will get to it next week.", "@alice"))
+    assert (sure.lane, sure.read, sure.waiting_on) == ("their_turn", "moved", ("@alice",))
+
+
+def test_a_reading_settles_what_the_rules_were_unsure_of():
+    unsure = pushed_without_a_word()
+    assert (unsure.lane, unsure.confidence) == ("your_turn", "low")
+    settled = apply_verdict(unsure, Reading("you", "medium", "Alice replied 'Done' on every thread."))
+    assert (settled.lane, settled.confidence, settled.read) == ("your_turn", "medium", "settled")
+    assert settled.reason == "Alice replied 'Done' on every thread."
+    # And when the rules were only guessing, a fairly sure reading may also take it out of Your turn.
+    moved = apply_verdict(unsure, Reading("author", "medium", "The commit is marked work in progress."))
+    assert (moved.lane, moved.read) == ("their_turn", "moved")
+
+
+def test_a_reading_that_agrees_with_confident_rules_changes_nothing():
+    theirs = waiting_on_author()
+    assert apply_verdict(theirs, Reading("author", "high")) is theirs
+
+
+def test_low_confidence_and_unclear_readings_are_ignored():
+    theirs = waiting_on_author()
+    assert apply_verdict(theirs, Reading("you", "low")) is theirs
+    assert apply_verdict(theirs, Reading("unclear", "high")) is theirs
+    assert apply_verdict(theirs, None) is theirs
+
+
+def test_waiting_on_others_is_blocked_for_a_reviewer_and_their_turn_for_an_author():
+    theirs = waiting_on_author()
+    blocked = apply_verdict(theirs, Reading("reviewers", "medium", "Alice is waiting for Bob to reply first.", "@bob"))
+    assert (blocked.lane, blocked.waiting_on) == ("blocked", ("@bob",))
+    outside = apply_verdict(theirs, Reading("outside", "medium", "It waits on the 4.2 release.", "the 4.2 release"))
+    assert (outside.lane, outside.waiting_on) == ("blocked", ("the 4.2 release",))
+
+    mine = status_of(ev("review", "bob", day(9), state="CHANGES_REQUESTED", body="Please fix"),
+                     row=row(author=ME, viewer_is_author=1), reviews={"bob": Review("CHANGES_REQUESTED", day(9))})
+    assert (mine.lane, mine.role) == ("your_turn", "author")
+    waiting = apply_verdict(mine, Reading("reviewers", "high", "You answered Bob; he has not replied.", "@bob"))
+    assert waiting.lane == "their_turn"
+    # "author" should never come back for your own pull request, but if it does it means you.
+    assert apply_verdict(mine, Reading("author", "high")) is mine
+
+
+def test_facts_outrank_any_reading():
+    pending = status_of(asked_me(day(9)), row=row(viewer_request="direct", viewer_pending_at=day(10)))
+    assert pending.firm and pending.lane == "your_turn"
+    assert apply_verdict(pending, Reading("author", "high")) is pending
+
+    failing = status_of(row=row(author=ME, viewer_is_author=1, ci_state="FAILURE"), requests=[("bob", "user")])
+    assert failing.firm and failing.lane == "your_turn"
+    assert apply_verdict(failing, Reading("reviewers", "high")) is failing
+
+    labeled = status_of(asked_me(day(8)), my_review("CHANGES_REQUESTED", day(9)), labels=["blocked by legal"],
+                        **reviewed("CHANGES_REQUESTED", day(9), head_sha="old"))
+    assert labeled.lane == "blocked"
+    assert apply_verdict(labeled, Reading("you", "high")) is labeled
+
+
+def test_a_reading_never_starts_a_review_for_you():
+    unstarted = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
+    assert apply_verdict(unstarted, Reading("you", "high")) is unstarted
+    # But it can say the author is not ready, or that the whole thing is blocked.
+    noted = apply_verdict(unstarted, Reading("author", "medium", "Alice says not to review it yet."))
+    assert (noted.lane, noted.read, noted.notes[-1]) == ("not_started", "noted", "not ready yet")
+    assert noted.reason == "Alice says not to review it yet."
+    blocked = apply_verdict(unstarted, Reading("outside", "medium", "It waits on a product decision.", "the product team"))
+    assert (blocked.lane, blocked.was, blocked.read) == ("blocked", "not_started", "moved")
+
+
+def a_stalled_review(**changes):
+    return status_of(
+        my_review("CHANGES_REQUESTED", "2026-11-01T12:00:00Z"),
+        **reviewed("CHANGES_REQUESTED", "2026-11-01T12:00:00Z", head_sha="old", **changes),
+    )
+
+
+def test_a_stalled_pull_request_that_waits_on_you_comes_back():
+    stalled = a_stalled_review()
+    assert (stalled.lane, stalled.confidence) == ("stalled", "high")
+    back = apply_verdict(stalled, Reading("you", "high", "Alice asked you to look again."))
+    assert (back.lane, back.was, back.read, back.waiting_on) == ("your_turn", "stalled", "moved", ("you",))
+    assert back.reason == "Quiet for 5 weeks. Alice asked you to look again."       # it still says how long it has sat
+    assert back.rules_reason == stalled.reason
+    assert back.since == stalled.since                                              # and sorts by how long you have been awaited
+
+
+def test_a_stalled_pull_request_needs_a_reading_as_sure_as_the_rules_to_come_back():
+    stalled = a_stalled_review()
+    noted = apply_verdict(stalled, Reading("you", "medium", "Alice may be waiting on you."))
+    assert (noted.lane, noted.was, noted.read) == ("stalled", "your_turn", "noted")
+    assert noted.reason == "Quiet for 5 weeks. Alice may be waiting on you."
+
+    # Where the rules were only fairly sure before it went quiet, a fairly sure reading is enough.
+    pushed = status_of(
+        my_review("CHANGES_REQUESTED", "2026-11-01T12:00:00Z"), ev("commit", "alice", "2026-11-02T12:00:00Z", body="Fix it"),
+        **reviewed("CHANGES_REQUESTED", "2026-11-01T12:00:00Z"),
+    )
+    assert (pushed.lane, pushed.confidence) == ("stalled", "medium")
+    assert apply_verdict(pushed, Reading("you", "medium", "Alice pushed the fix you asked for.")).lane == "your_turn"
+
+
+def test_a_stalled_pull_request_waiting_on_someone_else_stays_stalled():
+    stalled = a_stalled_review()
+    for move in ("author", "reviewers"):
+        noted = apply_verdict(stalled, Reading(move, "high", "Alice has not replied."))
+        assert (noted.lane, noted.read) == ("stalled", "noted")
+        assert noted.reason == "Quiet for 5 weeks. Alice has not replied."
+    assert apply_verdict(stalled, Reading("outside", "medium", "It waits on the 4.2 release.")).lane == "blocked"
+
+    # A fact still outranks the reading: failing checks on your own stalled pull request are yours either way.
+    mine = status_of(row=row(author=ME, viewer_is_author=1, ci_state="FAILURE", updated_at="2026-11-01T12:00:00Z"), requests=[("bob", "user")])
+    assert (mine.lane, mine.firm) == ("stalled", True)
+    assert apply_verdict(mine, Reading("you", "high")) is mine
+
+
+def test_an_approval_is_only_disturbed_by_a_sure_reading():
+    approved = status_of(
+        asked_me(day(8)), my_review("APPROVED", day(9)),
+        row=row(viewer_review_state="APPROVED", viewer_review_at=day(9), viewer_review_sha="head", review_decision="APPROVED"),
+        reviews={ME: Review("APPROVED", day(9))},
+    )
+    assert approved.lane == "ready"
+    assert apply_verdict(approved, Reading("author", "medium")) is approved
+    assert apply_verdict(approved, Reading("author", "high", "Alice found a bug and asked to hold the merge.")).lane == "their_turn"
+    assert apply_verdict(approved, Reading("outside", "medium", "Merging waits on the code freeze.")).lane == "blocked"
+
+
+def test_a_thank_you_mention_falls_back_to_what_the_rules_know():
+    thanks = ev("comment", "alice", day(10), body="Thanks @me!")
+    mentioned = status_of(
+        asked_me(day(8)), my_review("APPROVED", day(9)), thanks,
+        row=row(viewer_review_state="APPROVED", viewer_review_at=day(9), viewer_review_sha="head", review_decision="APPROVED"),
+        reviews={ME: Review("APPROVED", day(9))},
+    )
+    assert (mentioned.lane, mentioned.confidence) == ("your_turn", "medium")
+    assert mentioned.otherwise.lane == "ready"
+    # Claude may say "author" or "outside"; either way the pull request lands where the rules would put it.
+    for move in ("author", "outside", "reviewers"):
+        settled = apply_verdict(mentioned, Reading(move, "medium", "Alice only thanked you."))
+        assert (settled.lane, settled.read, settled.was) == ("ready", "moved", "your_turn")
+        assert settled.reason.startswith("You approved") and settled.rules_reason.startswith("@alice mentioned you")
+    assert apply_verdict(mentioned, Reading("you", "high")) is mentioned
+    assert apply_verdict(mentioned, Reading("author", "low")) is mentioned
+
+
+def test_a_masked_pull_request_keeps_claudes_words_off_the_page():
+    theirs = waiting_on_author()
+    moved = apply_verdict(theirs, Reading("you", "high", "Alice fixed the SQL injection in search."), hide_words=True)
+    assert moved.lane == "your_turn"
+    assert "SQL" not in moved.reason and "hidden while masked" in moved.reason
+
+
+def test_a_manual_lane_still_wins_and_says_whose_reading_it_overrides():
+    moved = apply_verdict(waiting_on_author(), Reading("you", "high"))
+    by_hand = apply_override(moved, "blocked", day(11), NOW)
+    assert by_hand.lane == "blocked" and by_hand.overridden
+    assert "Claude reads it as: alice says it is ready" in by_hand.reason

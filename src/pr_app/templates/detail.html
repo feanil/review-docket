@@ -1,0 +1,11 @@
+{% extends "layout.html" %}
+{% block title %}{{ detail.view.ref }}{% endblock %}
+{% block body %}
+<header class="bar">
+  <a class="brand" href="/">pr-app</a>
+  <a href="/">Back to all pull requests</a>
+</header>
+<main class="page">
+{% include "_detail.html" %}
+</main>
+{% endblock %}

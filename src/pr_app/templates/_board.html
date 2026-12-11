@@ -1,0 +1,89 @@
+{% from "_parts.html" import court, pr_row, facet_list %}
+<div class="shell" data-sessions="{{ sessions_version }}">
+  <nav class="rail" id="filters" aria-label="Filters">
+    <ul class="plain">
+      <li><a href="/"{% if not filters.narrowing %} aria-current="true"{% endif %}>Everything <span class="count">{{ board.total }}</span></a></li>
+      <li><a href="{{ link(pinned=None if filters.pinned else '1') }}"{% if filters.pinned %} aria-current="true"{% endif %}>Pinned</a></li>
+      {% if board.with_session or filters.session %}
+      <li><a href="{{ link(session=None if filters.session else '1') }}"{% if filters.session %} aria-current="true"{% endif %}>With a Claude session <span class="count">{{ board.with_session }}</span></a></li>
+      {% endif %}
+      {% if board.reading_on or filters.read %}
+      <li><a href="{{ link(read=None if filters.read else '1') }}"{% if filters.read %} aria-current="true"{% endif %} title="Pull requests whose lane or reason comes from Claude's reading of the conversation, not from the rules alone.">Changed by Claude's reading <span class="count">{{ board.changed_by_reading }}</span></a></li>
+      {% endif %}
+    </ul>
+
+    <h2>Your part</h2>
+    <ul class="plain">
+      {% set role_names = {"reviewer": "Reviewing", "author": "Yours", "watching": "Watching"} %}
+      {% for facet in board.facets.role %}
+      <li><a href="{{ link(role=None if filters.role == facet.value else facet.value) }}"{% if filters.role == facet.value %} aria-current="true"{% endif %}>{{ role_names[facet.value] }} <span class="count">{{ facet.count }}</span></a></li>
+      {% endfor %}
+    </ul>
+
+    {{ facet_list("Epics", "epic", board.facets.epic, filters.epic, link) }}
+    {{ facet_list("Repositories", "repo", board.facets.repo, filters.repo, link) }}
+    {{ facet_list("Labels", "label", board.facets.label, filters.label, link) }}
+    {{ facet_list("People", "author", board.facets.author, filters.author, link) }}
+
+    <h2>Reading the marker</h2>
+    <p class="legend">The left cell is you and the right cell is them. A filled cell has the next move.</p>
+    <ul class="plain legend">
+      {% for lane in board.lanes %}<li>{{ court(lane.key) }} {{ lane.title }}</li>{% endfor %}
+    </ul>
+
+    <form method="post" action="/sensitive" class="sensitive" data-async>
+      <input type="hidden" name="show" value="{{ '0' if board.show_sensitive else '1' }}">
+      {% if board.show_sensitive %}
+      <p>Sensitive pull requests are named on this screen.</p>
+      <button type="submit">Mask them</button>
+      {% elif board.hidden_count %}
+      <p>{{ board.hidden_count }} sensitive pull request{{ '' if board.hidden_count == 1 else 's' }} masked.</p>
+      <button type="submit">Show names</button>
+      {% endif %}
+    </form>
+  </nav>
+
+  <main class="lanes">
+    <div class="controls">
+      <p class="summary">
+        {% if filters.narrowing %}{{ board.shown }} of {{ board.total }} pull requests. <a href="{{ link(role=None, repo=None, label=None, epic=None, author=None, q=None, pinned=None, session=None, read=None) }}">Clear filters</a>
+        {% else %}{{ board.total }} pull requests{% endif %}
+        {% if board.session_summary %}<a class="claude-summary" href="{{ link(session='1') }}">Claude: {{ board.session_summary }}</a>{% endif %}
+        <a class="to-filters" href="#filters">Filters</a>
+      </p>
+      <div class="segmented" role="group" aria-label="Group each lane by">
+        <span class="segmented-label">Group by</span>
+        {% set group_names = {"none": "Nothing", "epic": "Epic", "stack": "Stack", "label": "Label", "repo": "Repository"} %}
+        {% for name in groupings %}
+        <a href="{{ link(group=None if name == 'none' else name) }}"{% if filters.group_by == name %} aria-current="true"{% endif %}>{{ group_names[name] }}</a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if not board.last_sync %}
+    <p class="empty-state">Nothing has been fetched yet. Choose “Sync now” to load your pull requests from GitHub.</p>
+    {% elif board.shown == 0 %}
+    <p class="empty-state">No pull requests match these filters. <a href="/">Show everything</a></p>
+    {% endif %}
+
+    {% for lane in board.lanes %}
+    <section class="lane lane-{{ lane.key }}{% if not lane.groups %} lane-empty{% endif %}" aria-labelledby="lane-{{ lane.key }}">
+      <header class="lane-head">
+        <h2 id="lane-{{ lane.key }}">{{ court(lane.key) }}{{ lane.title }} <span class="count">{{ lane.count }}</span></h2>
+        <p class="hint">{{ lane.hint }}</p>
+      </header>
+      {% for group in lane.groups %}
+        {% if group.title %}
+        <details class="group" open data-key="{{ lane.key }}:{{ filters.group_by }}:{{ group.key }}">
+          <summary>{{ group.title }} <span class="count">{{ group.rows|length }}</span></summary>
+          {% if group.note %}<p class="group-note">{{ group.note }}</p>{% endif %}
+          {% for row in group.rows %}{{ pr_row(row, link, board.launch) }}{% endfor %}
+        </details>
+        {% else %}
+          {% for row in group.rows %}{{ pr_row(row, link, board.launch) }}{% endfor %}
+        {% endif %}
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </main>
+</div>

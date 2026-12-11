@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pr-app",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "pr-app", "serve", "--port", "8642"],
+      "port": 8642
+    }
+  ]
+}

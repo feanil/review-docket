@@ -1,0 +1,224 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pr_app import db
+from pr_app.config import parse_config
+from pr_app.sync import Syncer
+from pr_app.web import SyncManager, create_app
+
+from .fakes import FakeGitHub, issue_node, pr_node
+
+CORE = "openedx/openedx-core"
+ADVISORY = "openedx/openedx-core-ghsa-1234-abcd"
+TITLE = "Fix <script>alert(1)</script> in the parser"
+
+
+def comment(event_id, actor, at, body):
+    return {"__typename": "IssueComment", "id": event_id, "author": {"__typename": "User", "login": actor},
+            "createdAt": at, "url": f"https://github.com/{CORE}/pull/1#c-{event_id}", "body": body}
+
+
+def review(event_id, actor, at, state):
+    return {"__typename": "PullRequestReview", "id": event_id, "author": {"__typename": "User", "login": actor},
+            "reviewState": state, "submittedAt": at, "createdAt": at, "url": f"https://github.com/{CORE}/pull/1#r-{event_id}",
+            "body": "Please look at these", "reviewCommit": {"oid": "old"}, "comments": {"totalCount": 1}}
+
+
+@pytest.fixture
+def site(tmp_path):
+    """A web app over a cache holding four pull requests in different states."""
+    config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}}, base_dir=tmp_path)
+    github = FakeGitHub()
+    github.add_issue(issue_node("EPIC", CORE, 100, title="Faster imports", total=3, completed=1))
+    story = issue_node("STORY", CORE, 101, parent="EPIC")
+    # 1: I requested changes, and the author replied without re-requesting. My turn.
+    github.add_pr(
+        pr_node(
+            "PR1", CORE, 1, title=TITLE, updatedAt="2030-01-03T00:00:00Z",
+            closingIssuesReferences={"nodes": [story]},
+            labels={"nodes": [{"name": "bug", "color": "ff0000"}]},
+            viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": "2030-01-01T00:00:00Z", "reviewCommit": {"oid": "sha-1"}},
+            latestOpinionatedReviews={"nodes": [{"author": {"__typename": "User", "login": "me"}, "reviewState": "CHANGES_REQUESTED", "submittedAt": "2030-01-01T00:00:00Z"}]},
+            timelineItems={"totalCount": 2, "nodes": [
+                review("E1", "me", "2030-01-01T00:00:00Z", "CHANGES_REQUESTED"),
+                comment("E2", "alice", "2030-01-02T00:00:00Z", "Addressed <b>everything</b>, PTAL"),
+            ]},
+        ),
+        "reviewed-by:@me",
+    )
+    # 2: review requested, not started.
+    github.add_pr(
+        pr_node("PR2", CORE, 2, title="Add a cache", author={"__typename": "User", "login": "bob"},
+                reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "User", "login": "me"}}]}),
+        "review-requested:@me",
+    )
+    # 3: my own draft.
+    github.add_pr(pr_node("PR3", CORE, 3, title="My draft", isDraft=True, viewerDidAuthor=True, author={"__typename": "User", "login": "me"}), "author:@me")
+    # 4: a security fix in a private fork.
+    github.add_pr(
+        pr_node("PR4", ADVISORY, 1, title="Secret fix for the parser", private=True,
+                reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "User", "login": "me"}}]}),
+        "review-requested:@me",
+    )
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    conn.close()
+
+    manager = SyncManager(config, run=lambda full: "4 tracked, 0 refetched.")
+    app = create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",))
+    return TestClient(app), config, manager
+
+
+def test_board_sorts_pull_requests_into_lanes(site):
+    client, _, _ = site
+    page = client.get("/")
+    assert page.status_code == 200
+    html = page.text
+    your_turn = html.split('id="lane-your_turn"')[1].split('id="lane-ready"')[0]
+    not_started = html.split('id="lane-not_started"')[1]
+    assert "/pr/PR1" in your_turn and "without re-requesting" not in your_turn  # replied, did not push
+    assert "@alice replied once since you requested changes" in your_turn
+    assert "/pr/PR2" in not_started and "/pr/PR3" in not_started
+    assert "4 pull requests" in html
+
+
+def test_titles_from_github_are_escaped(site):
+    client, _, _ = site
+    for path in ("/", "/pr/PR1"):
+        html = client.get(path).text
+        assert "<script>alert(1)</script>" not in html
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "<b>everything</b>" not in client.get("/pr/PR1").text
+
+
+def test_sensitive_pull_requests_are_masked_until_asked_for(site):
+    client, _, _ = site
+    for path in ("/", "/pr/PR4", "/?group=repo", "/?group=stack"):
+        html = client.get(path).text
+        assert "ghsa" not in html and "Secret fix" not in html, path
+    assert "1 sensitive pull request masked" in client.get("/").text
+
+    client.post("/sensitive", content="show=1", headers={"X-Requested-With": "fetch"})
+    assert "Secret fix for the parser" in client.get("/").text
+    assert ADVISORY in client.get("/pr/PR4").text
+
+    client.post("/sensitive", content="show=0", headers={"X-Requested-With": "fetch"})
+    assert "Secret fix" not in client.get("/").text
+
+
+def test_filters_and_grouping(site):
+    client, _, _ = site
+    assert "1 of 4 pull requests" in client.get("/?author=bob").text
+    assert "1 of 4 pull requests" in client.get("/?label=bug").text
+    assert "1 of 4 pull requests" in client.get("/?q=cache").text
+    assert "1 of 4 pull requests" in client.get("/?role=author").text
+    assert "No pull requests match" in client.get("/?q=nothing-like-this").text
+
+    by_epic = client.get("/?group=epic").text
+    assert "Faster imports" in by_epic and "No epic" in by_epic
+    assert client.get("/?group=bogus&role=bogus").status_code == 200  # unknown values fall back to defaults
+
+    partial = client.get("/?partial=1").text
+    assert "<html" not in partial and 'class="shell"' in partial
+
+
+def test_detail_shows_standing_evidence_and_activity(site):
+    client, _, _ = site
+    html = client.get("/pr/PR1").text
+    assert "Your turn" in html
+    assert "@alice: Addressed" in html
+    assert f"https://github.com/{CORE}/pull/1#c-E2" in html
+    assert "requested changes, with 1 inline comment" in html
+    assert "Faster imports" in html
+    assert client.get("/pr/NOPE").status_code == 404
+
+
+def test_pinning_writes_to_the_right_store(site):
+    client, config, _ = site
+    assert client.post("/pr/PR2/pin", content="pinned=1", headers={"X-Requested-With": "fetch"}).status_code == 204
+    assert client.post("/pr/PR4/pin", content="pinned=1", headers={"X-Requested-With": "fetch"}).status_code == 204
+
+    shared = sorted(str(p.relative_to(config.state_dir)) for p in config.state_dir.rglob("*.json"))
+    local = sorted(str(p.relative_to(config.local_state_dir)) for p in config.local_state_dir.rglob("*.json"))
+    assert shared == ["prs/openedx/openedx-core/2.json"]
+    assert local == ["prs/openedx/openedx-core-ghsa-1234-abcd/1.json"]
+    assert json.loads((config.state_dir / shared[0]).read_text()) == {"lane": None, "lane_set_at": None, "pinned": True}
+
+    assert 'aria-pressed="true"' in client.get("/?author=bob").text
+    assert "2 of 4 pull requests" in client.get("/?pinned=1").text  # the masked one is pinned as well
+    client.post("/pr/PR2/pin", content="pinned=0", headers={"X-Requested-With": "fetch"})
+    assert not list(config.state_dir.rglob("*.json"))
+
+
+def test_moving_a_pull_request_to_another_lane_and_back(site):
+    client, _, _ = site
+    assert client.post("/pr/PR2/lane", content="lane=blocked", headers={"X-Requested-With": "fetch"}).status_code == 204
+    html = client.get("/").text
+    blocked = html.split('id="lane-blocked"')[1].split('id="lane-stalled"')[0]
+    assert "/pr/PR2" in blocked and "You moved this here" in blocked
+    assert "Let the rules decide" in client.get("/pr/PR2").text
+
+    client.post("/pr/PR2/lane", content="lane=", headers={"X-Requested-With": "fetch"})
+    assert "/pr/PR2" in client.get("/").text.split('id="lane-not_started"')[1]
+
+    assert client.post("/pr/PR2/lane", content="lane=nonsense").status_code == 400
+    assert client.post("/pr/NOPE/lane", content="lane=blocked").status_code == 404
+
+
+def test_plain_form_post_redirects_back(site):
+    client, _, _ = site
+    response = client.post("/pr/PR2/pin", content="pinned=1", headers={"Referer": "http://testserver/?group=epic"}, follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (303, "/?group=epic")
+    elsewhere = client.post("/pr/PR2/pin", content="pinned=1", headers={"Referer": "http://evil.example//evil.example/x"}, follow_redirects=False)
+    assert elsewhere.headers["location"] == "/"
+
+
+def test_requests_from_other_sites_and_other_host_names_are_refused(site):
+    client, config, _ = site
+    crossed = client.post("/pr/PR2/pin", content="pinned=1", headers={"Origin": "https://evil.example"})
+    assert crossed.status_code == 403
+    assert client.post("/sync", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert not list(config.state_dir.rglob("*.json"))
+    assert client.post("/pr/PR2/pin", content="pinned=1", headers={"Origin": "http://testserver", "X-Requested-With": "fetch"}).status_code == 204
+    # A page on another site that resolves its own name to this machine still gets nothing.
+    assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
+
+
+def test_security_headers_are_set(site):
+    client, _, _ = site
+    headers = client.get("/").headers
+    assert "script-src 'self'" in headers["content-security-policy"]
+    assert headers["referrer-policy"] == "same-origin"
+    assert headers["cache-control"] == "no-store"
+
+
+def test_sync_runs_once_at_a_time_and_reports(site):
+    client, _, manager = site
+    started = client.post("/sync", headers={"X-Requested-With": "fetch"})
+    assert started.status_code == 200
+    for _ in range(200):
+        state = client.get("/sync/status").json()
+        if not state["running"]:
+            break
+    assert state["running"] is False and state["error"] is None
+    assert state["summary"] == "4 tracked, 0 refetched."
+    assert state["last_sync"]
+
+
+def test_a_failed_sync_is_reported_not_raised(tmp_path):
+    config = parse_config({}, base_dir=tmp_path)
+
+    def fail(full):
+        raise RuntimeError("GitHub rejected the token")
+
+    manager = SyncManager(config, run=fail)
+    client = TestClient(create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",)))
+    client.post("/sync")
+    for _ in range(200):
+        state = client.get("/sync/status").json()
+        if not state["running"]:
+            break
+    assert state["error"] == "GitHub rejected the token"
+    assert "Nothing has been fetched yet" in client.get("/").text

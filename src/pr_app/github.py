@@ -1,0 +1,115 @@
+"""A small GitHub GraphQL client."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass, field
+
+import httpx
+
+GRAPHQL_URL = "https://api.github.com/graphql"
+RETRY_STATUSES = {500, 502, 503, 504}
+MAX_ATTEMPTS = 4
+
+
+class GitHubError(Exception):
+    """GitHub refused a request or returned nothing usable."""
+
+
+@dataclass
+class QueryResult:
+    data: dict
+    errors: list[dict] = field(default_factory=list)
+
+
+def find_token() -> str:
+    """Return a GitHub token from the environment or from the gh command-line tool."""
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(name):
+            return os.environ[name]
+    if shutil.which("gh"):
+        result = subprocess.run(
+            ["gh", "auth", "token"], capture_output=True, text=True, timeout=30, check=False
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    raise GitHubError(
+        "No GitHub token found. Set GH_TOKEN, or sign in with the GitHub CLI (`gh auth login`)."
+    )
+
+
+class GitHubClient:
+    """Runs GraphQL queries and keeps count of what they cost against the rate limit."""
+
+    def __init__(self, token: str, *, transport: httpx.BaseTransport | None = None) -> None:
+        self._http = httpx.Client(
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "pr-app",
+            },
+            timeout=httpx.Timeout(90.0, connect=15.0),
+            transport=transport,
+        )
+        self.requests = 0
+        self.cost = 0
+        self.remaining: int | None = None
+        self.warnings: list[str] = []
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> GitHubClient:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+    def query(self, query: str, variables: dict | None = None) -> QueryResult:
+        """Run one query. Partial failures come back in `errors` next to whatever data arrived."""
+        payload = {"query": query, "variables": variables or {}}
+        response = self._post_with_retries(payload)
+        body = response.json()
+        errors = body.get("errors") or []
+        data = body.get("data")
+        if data is None:
+            messages = "; ".join(error.get("message", "?") for error in errors) or response.text[:300]
+            raise GitHubError(f"GitHub returned no data: {messages}")
+        rate = data.get("rateLimit")
+        if rate:
+            self.cost += rate.get("cost", 0)
+            self.remaining = rate.get("remaining")
+        return QueryResult(data=data, errors=errors)
+
+    def _post_with_retries(self, payload: dict) -> httpx.Response:
+        delay = 2.0
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            self.requests += 1
+            try:
+                response = self._http.post(GRAPHQL_URL, json=payload)
+            except httpx.TransportError as error:
+                if attempt == MAX_ATTEMPTS:
+                    raise GitHubError(f"Could not reach GitHub: {error}") from error
+            else:
+                if response.status_code == 200:
+                    return response
+                if response.status_code == 401:
+                    raise GitHubError("GitHub rejected the token (401). Sign in again with `gh auth login`.")
+                retry_after = response.headers.get("Retry-After")
+                rate_limited = response.status_code in (403, 429) and (
+                    retry_after or "rate limit" in response.text.lower()
+                )
+                if response.status_code not in RETRY_STATUSES and not rate_limited:
+                    raise GitHubError(f"GitHub returned {response.status_code}: {response.text[:300]}")
+                if attempt == MAX_ATTEMPTS:
+                    raise GitHubError(
+                        f"GitHub kept returning {response.status_code}: {response.text[:300]}"
+                    )
+                if retry_after and retry_after.isdigit():
+                    delay = max(delay, min(float(retry_after), 120.0))
+            time.sleep(delay)
+            delay *= 2
+        raise AssertionError("unreachable")

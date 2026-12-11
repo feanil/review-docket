@@ -1,0 +1,142 @@
+# Copy this file to config.toml and edit it. config.toml is per-machine and is not committed.
+
+[github]
+# The token comes from GH_TOKEN or GITHUB_TOKEN if set, otherwise from `gh auth token`.
+# Reading GitHub Projects fields needs the read:project scope
+# (`gh auth refresh -s read:project`); leave this off until the token has it.
+projects = false
+
+[track]
+# Which open pull requests to follow.
+review_requested = true   # you, or a team you are on, were asked to review
+engaged = true            # you have reviewed or commented
+authored = true           # you opened it
+
+# Follow every open pull request in these repositories, involved or not.
+watch_repos = []          # e.g. ["openedx/openedx-core"]
+
+# Follow every pull request linked to these issues or any of their sub-issues.
+watch_epics = []          # e.g. ["openedx/openedx-platform#36000"]
+
+# Limit the "involved" searches above to these owners. Empty means everywhere.
+owners = []               # e.g. ["openedx"]
+
+# Never follow pull requests in these repositories (glob patterns).
+exclude_repos = []
+
+[sensitive]
+# Sensitive pull requests (security fixes, mostly) are kept on this machine only:
+# nothing about them is ever written to the store that syncs between machines.
+track = true              # false: this machine ignores sensitive pull requests entirely
+private_repos = true      # treat every private repository as sensitive
+repos = []                # more glob patterns, e.g. ["openedx/*-ghsa-*"]
+
+[status]
+# A pull request under review that nobody has touched for this long counts as stalled.
+stalled_after_days = 14
+# Labels that mean "blocked on something outside this review" (glob patterns).
+blocked_labels = ["*blocked*"]
+# Accounts to treat as bots, on top of the ones GitHub already marks as bots.
+bots = []
+
+[ai]
+# Have Claude read each pull request's conversation and say who has the next move.
+# The rules above only see who did what and when. Claude can tell "done, please look
+# again" from "still working on it", and notice that a pull request is waiting on
+# something outside the review. It uses the Claude Code login on this machine.
+enabled = false
+# sonnet reads carefully for about one cent a pull request. haiku costs about a twentieth
+# of that, writes at more length, and is surer of itself than it should be.
+model = "sonnet"
+effort = "low"
+after_sync = true         # read what changed after every sync
+# Also read sensitive pull requests. Their conversations go to Claude like any other;
+# the readings stay in data_dir with the rest of what is known about them.
+sensitive = false
+parallel = 4              # how many conversations to read at once
+max_per_pass = 100        # more than this many changed at once wait for the next pass
+
+[server]
+port = 8642
+# How often the web app syncs with GitHub by itself, in minutes. 0 turns that off.
+sync_minutes = 10
+
+[sessions]
+# Claude review sessions, started from the list. Leave notes_dir unset to turn this off.
+
+# Where reviews keep their notes and drafts. Sessions start in this folder, so its
+# CLAUDE.md applies to every review. A folder you share between your machines suits it.
+# notes_dir = "~/reviews"
+
+# Notes for sensitive pull requests go here instead, so they never sit beside the notes
+# you share. The default is a folder inside data_dir.
+# sensitive_notes_dir = "var/notes"
+
+# Where pull requests are checked out. The default is a folder inside data_dir.
+# The app makes its own clones; it never touches a clone you work in.
+# checkouts_dir = "var/checkouts"
+
+# How repositories are cloned. With the https form, git uses the GitHub CLI's login.
+clone_url = "https://github.com/{repo}.git"      # or "git@github.com:{repo}.git"
+
+# The Claude Code command. Opening a session in the desktop app needs 2.1.335 or later
+# on Linux; when this one is older, the copy inside the desktop app is used for that step.
+claude = "claude"
+
+default_profile = "review"   # what one click on "Review" starts
+max_running = 3              # how many first passes may run at once
+models = ["fable", "opus", "sonnet", "haiku"]   # offered when starting a review by hand
+
+# A profile is one way of starting a review. Add as many as you like.
+[profiles.review]
+label = "Full review"
+model = "fable"              # an alias, or a full model name
+effort = "high"              # low, medium, high, xhigh, or max
+# How the first pass, which nobody is watching, treats actions that need permission:
+# auto (Claude Code decides what is safe), acceptEdits, dontAsk, manual, or plan.
+permission_mode = "auto"
+# Skills to use, by name. Each must be installed for Claude Code on this machine.
+skills = []                  # e.g. ["my-plugin:my-review-style"]
+# Tools to allow without asking, on top of the permission mode.
+allowed_tools = []           # e.g. ["Bash(git *)", "Bash(gh pr view *)"]
+# Stop the first pass if it has cost this much. Leave out for no limit.
+# max_budget_usd = 10
+# What Claude is asked to do. The app fills in {url}, {repo}, {owner}, {repo_name},
+# {number}, {title}, {author}, {base}, {head}, {head_sha}, {checkout} and {notes_dir}.
+# {title}, {author} and {head} are written by the pull request's author; leave them
+# out unless you want a stranger's words in your instructions.
+prompt = """
+Review pull request {url}.
+
+The pull request's code is checked out at {checkout}, on the branch pr-{number}.
+The branch it targets is there as origin/{base}. Read the code in that checkout
+rather than only the diff, and do not push or post anything to GitHub.
+
+Write your notes and the draft review under {notes_dir}/{repo_name}/, in files
+whose names start with pr-{number}-. When the draft is ready, stop and summarize
+what you found.
+"""
+
+# [profiles.quick]
+# label = "Quick look"
+# model = "sonnet"
+# effort = "medium"
+
+# The first pass reports its exact cost. Turns you take later in the desktop app are
+# estimated from token counts and list prices, which are built in for current models.
+# Add or correct a price here, in dollars per million tokens:
+# [prices."claude-opus-5-5"]
+# input = 4
+# output = 20
+# cache_read = 0.20        # optional; defaults to a tenth of input
+# cache_write_5m = 5       # optional; defaults to 1.25 times input
+# cache_write_1h = 8       # optional; defaults to twice input
+
+[paths]
+# Relative paths are relative to this file.
+# data_dir holds the local GitHub cache, pull request checkouts, the record of Claude
+# sessions, and anything about sensitive pull requests. It never leaves this machine.
+data_dir = "var"
+# state_dir holds your pins and lane changes for pull requests that are not sensitive.
+# It is meant to be shared between your machines.
+state_dir = "state"

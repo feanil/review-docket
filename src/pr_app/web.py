@@ -1,0 +1,472 @@
+"""The browser interface: one page of lanes, and a detail view for each pull request.
+
+The server is for one person on one machine. It listens on the loopback address
+only, refuses requests addressed to any other host name, and refuses writes that
+come from another site, because the cache behind it can hold sensitive pull requests.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import db
+from .ai import ReadingPass
+from .config import Config
+from .github import GitHubClient, find_token
+from .sessions import PullRequest, SessionError, SessionManager
+from .state import StateStore
+from .status import LANES
+from .sync import Syncer
+from .views import GROUPINGS, ROLES, Filters, build_board, build_detail
+
+HERE = Path(__file__).parent
+SENSITIVE_COOKIE = "show_sensitive"
+SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+
+
+class SyncManager:
+    """Does the slow work in the background, one job at a time: syncing with GitHub, and having Claude read.
+
+    Jobs queue up behind one another, so a request to read a pull request made
+    while a sync is running simply happens next.
+    """
+
+    def __init__(self, config: Config, run=None, read=None) -> None:
+        self.config = config
+        self._run_sync = run or self._sync_with_github
+        self._run_read = read or self._read_with_claude
+        self._lock = threading.Lock()
+        self._jobs: list[tuple] = []
+        self._current: tuple | None = None
+        self._stop = threading.Event()
+        self.error: str | None = None
+        self.finished_at: str | None = None
+        self.summary: str | None = None
+        self.read_error: str | None = None
+        self.read_summary: str | None = None
+        self.progress: str | None = None
+        self.generation = 0          # goes up whenever a job ends, so pages know to redraw
+
+    def start(self, *, full: bool = False) -> bool:
+        """Queue a sync unless one is already queued or running. Returns whether one was queued."""
+        with self._lock:
+            if any(job[0] == "sync" for job in (*self._jobs, self._current or ("",))):
+                return False
+        return self._enqueue(("sync", full))
+
+    def start_read(self, *, only: str | None = None, force: bool = False) -> bool:
+        """Queue a reading pass: every pull request that has changed, or just one."""
+        if not self.config.ai.enabled:
+            return False
+        return self._enqueue(("read", only, force))
+
+    def _enqueue(self, job: tuple) -> bool:
+        with self._lock:
+            if job in self._jobs or job == self._current:
+                return False
+            self._jobs.append(job)
+            if self._current is not None:
+                return True
+            self._current = self._jobs.pop(0)
+        threading.Thread(target=self._work, daemon=True, name="pr-app-sync").start()
+        return True
+
+    def _work(self) -> None:
+        while True:
+            job = self._current
+            try:
+                if job[0] == "sync":
+                    self._do_sync(job[1])
+                else:
+                    self._do_read(job[1], job[2])
+            finally:
+                with self._lock:
+                    self.generation += 1
+                    self.progress = None
+                    self._current = self._jobs.pop(0) if self._jobs else None
+                    if self._current is None:
+                        return
+
+    def _do_sync(self, full: bool) -> None:
+        try:
+            self.summary = self._run_sync(full)
+            self.error = None
+        except Exception as error:  # noqa: BLE001 - whatever went wrong is shown to the user
+            self.error = str(error) or error.__class__.__name__
+        finally:
+            self.finished_at = db.utc_now()
+        if self.error is None and self.config.ai.enabled and self.config.ai.after_sync:
+            with self._lock:
+                if not any(job[0] == "read" and job[1] is None for job in self._jobs):
+                    self._jobs.insert(0, ("read", None, False))
+
+    def _do_read(self, only: str | None, force: bool) -> None:
+        def progress(done: int, total: int) -> None:
+            self.progress = f"{done} of {total}"
+
+        try:
+            stats = self._run_read(only, force, progress)
+            self.read_error = stats.error
+            self.read_summary = stats.summary()
+        except Exception as error:  # noqa: BLE001 - whatever went wrong is shown to the user
+            self.read_error = str(error) or error.__class__.__name__
+
+    def _sync_with_github(self, full: bool) -> str:
+        conn = db.connect(self.config.cache_db_path)
+        try:
+            with GitHubClient(find_token()) as github:
+                stats = Syncer(self.config, conn, github).run(full=full)
+        finally:
+            conn.close()
+        warnings = f" {len(stats.warnings)} warning(s)." if stats.warnings else ""
+        return f"{stats.tracked} tracked, {stats.fetched} refetched.{warnings}"
+
+    def _read_with_claude(self, only: str | None, force: bool, progress):
+        conn = db.connect(self.config.cache_db_path)
+        try:
+            return ReadingPass(self.config, conn).run(only=only, force=force, progress=progress)
+        finally:
+            conn.close()
+
+    def snapshot(self, last_sync: str | None) -> dict:
+        job = self._current
+        return {
+            "running": job is not None,
+            "phase": job[0] if job else None,
+            "progress": self.progress,
+            "last_sync": last_sync,
+            "error": self.error,
+            "summary": self.summary,
+            "read_error": self.read_error,
+            "read_summary": self.read_summary,
+            "generation": self.generation,
+        }
+
+    def keep_fresh(self, minutes: int, last_sync: str | None) -> None:
+        """Sync every `minutes` on a background thread, starting now if the cache is older than that."""
+        if minutes <= 0:
+            return
+
+        def loop() -> None:
+            due = _is_older_than(last_sync, minutes)
+            while not self._stop.is_set():
+                if due:
+                    self.start()
+                due = True
+                self._stop.wait(minutes * 60)
+
+        threading.Thread(target=loop, daemon=True, name="pr-app-sync-timer").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def _is_older_than(timestamp: str | None, minutes: int) -> bool:
+    if not timestamp:
+        return True
+    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    return datetime.now(timezone.utc) - then > timedelta(minutes=minutes)
+
+
+def create_app(
+    config: Config,
+    *,
+    sync_manager: SyncManager | None = None,
+    session_manager: SessionManager | None = None,
+    background_sync: bool = True,
+    watch_sessions: bool = True,
+    allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
+) -> FastAPI:
+    manager = sync_manager or SyncManager(config)
+    sessions = session_manager or SessionManager(config)
+    store = StateStore(config.state_dir, config.local_state_dir)
+    templates = Jinja2Templates(directory=str(HERE / "templates"))
+    templates.env.globals["asset_version"] = str(int(time.time()))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if background_sync:
+            conn = db.connect(config.cache_db_path)
+            try:
+                last_sync = db.get_meta(conn, "last_sync")
+            finally:
+                conn.close()
+            manager.keep_fresh(config.server.sync_minutes, last_sync)
+        if watch_sessions:
+            sessions.start_watching()
+        yield
+        manager.stop()
+        sessions.stop_watching()     # running reviews carry on; the next start picks them up again
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and _is_cross_site(request):
+            return PlainTextResponse("Requests from other sites are refused.", status_code=403)
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
+    # Added last so that it runs first: a request for any other host name is refused outright.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+
+    def open_db():
+        return db.connect(config.cache_db_path)
+
+    def wants_sensitive(request: Request) -> bool:
+        return request.cookies.get(SENSITIVE_COOKIE) == "1"
+
+    def filters_from(request: Request) -> Filters:
+        query = request.query_params
+        group = query.get("group", "none")
+        role = query.get("role")
+        return Filters(
+            group_by=group if group in GROUPINGS else "none",
+            role=role if role in ROLES else None,
+            repo=query.get("repo") or None,
+            label=query.get("label") or None,
+            epic=query.get("epic") or None,
+            author=query.get("author") or None,
+            query=(query.get("q") or "").strip()[:200] or None,
+            pinned=query.get("pinned") == "1",
+            session=query.get("session") == "1",
+            read=query.get("read") == "1",
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    def board(request: Request):
+        filters = filters_from(request)
+        conn = open_db()
+        try:
+            data = build_board(
+                conn, config, store, filters,
+                show_sensitive=wants_sensitive(request), sessions=sessions.store.by_pr(),
+            )
+        finally:
+            conn.close()
+
+        def link(**changes) -> str:
+            params = filters.params(**changes)
+            return "/?" + urlencode(params) if params else "/"
+
+        template = "_board.html" if request.query_params.get("partial") == "1" else "board.html"
+        return templates.TemplateResponse(
+            request,
+            template,
+            {
+                "board": data,
+                "filters": filters,
+                "link": link,
+                "groupings": GROUPINGS,
+                "roles": ROLES,
+                "sync": manager.snapshot(data.last_sync),
+                "sessions_version": sessions.store.version()[0],
+            },
+        )
+
+    def load_detail(request: Request, pr_id: str):
+        conn = open_db()
+        try:
+            return build_detail(
+                conn, config, store, pr_id,
+                show_sensitive=wants_sensitive(request), sessions={pr_id: sessions.store.for_pr(pr_id)},
+            )
+        finally:
+            conn.close()
+
+    @app.get("/pr/{pr_id}", response_class=HTMLResponse)
+    def detail(request: Request, pr_id: str):
+        data = load_detail(request, pr_id)
+        if data is None:
+            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
+        template = "_detail.html" if request.query_params.get("partial") == "1" else "detail.html"
+        return templates.TemplateResponse(request, template, {"detail": data, "lane_order": LANES})
+
+    @app.get("/pr/{pr_id}/sessions", response_class=HTMLResponse)
+    def session_list(request: Request, pr_id: str):
+        """Just the list of Claude sessions, which the page redraws while one is in motion."""
+        data = load_detail(request, pr_id)
+        if data is None:
+            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
+        return templates.TemplateResponse(request, "_sessions.html", {"detail": data})
+
+    def pr_identity(pr_id: str):
+        conn = open_db()
+        try:
+            return conn.execute(
+                "SELECT repo, number, is_sensitive FROM pull_requests WHERE id = ? AND tracked = 1", (pr_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+
+    @app.post("/pr/{pr_id}/pin")
+    async def pin(request: Request, pr_id: str):
+        form = await _form(request)
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        store.set_pinned(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), pinned=form.get("pinned") == "1")
+        return _done(request)
+
+    @app.post("/pr/{pr_id}/lane")
+    async def move(request: Request, pr_id: str):
+        form = await _form(request)
+        lane = form.get("lane") or None
+        if lane is not None and lane not in LANES:
+            return PlainTextResponse("There is no such lane.", status_code=400)
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=db.utc_now())
+        return _done(request)
+
+    @app.post("/pr/{pr_id}/session")
+    async def start_session(request: Request, pr_id: str):
+        form = await _form(request)
+        conn = open_db()
+        try:
+            row = conn.execute(
+                "SELECT id, repo, number, title, url, author, base_ref, head_ref, is_sensitive "
+                "FROM pull_requests WHERE id = ? AND tracked = 1",
+                (pr_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        pull = PullRequest(
+            id=row["id"], repo=row["repo"], number=row["number"], title=row["title"] or "", url=row["url"] or "",
+            author=row["author"] or "", base_ref=row["base_ref"] or "", head_ref=row["head_ref"] or "",
+            is_sensitive=bool(row["is_sensitive"]),
+        )
+        try:
+            sessions.start(
+                pull, profile=form.get("profile") or None, model=form.get("model") or None, effort=form.get("effort") or None
+            )
+        except SessionError as error:
+            return PlainTextResponse(str(error), status_code=409)
+        return _done(request)
+
+    def session_action(request: Request, session_id: str, act) -> Response:
+        if not SESSION_ID.fullmatch(session_id):
+            return PlainTextResponse("That is not a session.", status_code=404)
+        try:
+            act(session_id)
+        except SessionError as error:
+            return PlainTextResponse(str(error), status_code=409)
+        return _done(request)
+
+    # Plain functions, not coroutines: opening a session can take a few seconds, and
+    # FastAPI runs these on worker threads so the rest of the page stays responsive.
+    @app.post("/session/{session_id}/open")
+    def open_session(request: Request, session_id: str):
+        return session_action(request, session_id, sessions.open)
+
+    @app.post("/session/{session_id}/stop")
+    def stop_session(request: Request, session_id: str):
+        return session_action(request, session_id, sessions.stop)
+
+    @app.post("/session/{session_id}/remove")
+    def remove_session(request: Request, session_id: str):
+        return session_action(request, session_id, sessions.remove)
+
+    @app.get("/sessions/status")
+    def sessions_status():
+        version, moving = sessions.store.version()
+        return JSONResponse({"version": version, "moving": moving})
+
+    @app.post("/sensitive")
+    async def sensitive(request: Request):
+        form = await _form(request)
+        response = _done(request)
+        if form.get("show") == "1":
+            response.set_cookie(SENSITIVE_COOKIE, "1", httponly=True, samesite="strict")
+        else:
+            response.delete_cookie(SENSITIVE_COOKIE)
+        return response
+
+    @app.post("/sync")
+    async def sync(request: Request):
+        form = await _form(request)
+        manager.start(full=form.get("full") == "1")
+        return sync_status()
+
+    @app.post("/read")
+    async def read_all(request: Request):
+        """Have Claude read the conversations that have changed, or all of them over again."""
+        form = await _form(request)
+        if not config.ai.enabled:
+            return PlainTextResponse("Turn on [ai] in config.toml to have Claude read conversations.", status_code=409)
+        manager.start_read(force=form.get("all") == "1")
+        return sync_status()
+
+    @app.post("/pr/{pr_id}/read")
+    def read_one(request: Request, pr_id: str):
+        if not config.ai.enabled:
+            return PlainTextResponse("Turn on [ai] in config.toml to have Claude read conversations.", status_code=409)
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        if row["is_sensitive"] and not config.ai.sensitive:
+            return PlainTextResponse("Sensitive pull requests are not read ([ai] sensitive is off).", status_code=409)
+        manager.start_read(only=pr_id, force=True)
+        return sync_status()
+
+    @app.get("/sync/status")
+    def sync_status():
+        conn = open_db()
+        try:
+            last_sync = db.get_meta(conn, "last_sync")
+        finally:
+            conn.close()
+        return JSONResponse(manager.snapshot(last_sync))
+
+    return app
+
+
+async def _form(request: Request) -> dict[str, str]:
+    """Read a URL-encoded form body."""
+    body = (await request.body())[:10_000].decode("utf-8", errors="replace")
+    return {key: values[-1] for key, values in parse_qs(body).items()}
+
+
+def _is_cross_site(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return urlparse(origin).netloc != request.headers.get("host", "")
+    return request.headers.get("sec-fetch-site") not in (None, "same-origin", "none")
+
+
+def _done(request: Request) -> Response:
+    """Answer a form post: nothing for the page's own script, a redirect back for a plain form."""
+    if request.headers.get("x-requested-with") == "fetch":
+        return Response(status_code=204)
+    referer = urlparse(request.headers.get("referer", ""))
+    back = referer.path if referer.path.startswith("/") and not referer.path.startswith("//") else "/"
+    if referer.query:
+        back += "?" + referer.query
+    return RedirectResponse(back, status_code=303)

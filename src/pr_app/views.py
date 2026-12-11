@@ -1,0 +1,748 @@
+"""Shape cached data into what the pages show: lanes of rows, and one pull request in detail."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from . import ai, db, grouping
+from .config import EFFORTS, Config, Profile
+from .sessions import Session, SessionView, describe, foremost
+from .state import PrState, StateStore
+from .status import (
+    LANE_HINTS,
+    LANE_TITLES,
+    LANES,
+    Status,
+    apply_override,
+    apply_session,
+    apply_verdict,
+    compute_status,
+    load_facts,
+)
+
+HIDDEN_REF = "(sensitive)"
+HIDDEN_TITLE = "Sensitive pull request, masked"
+GROUPINGS = ("none", "epic", "stack", "label", "repo")
+ROLES = ("reviewer", "author", "watching")
+CI_WORDS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running", "EXPECTED": "running"}
+EVENT_WORDS = {
+    "comment": "commented",
+    "review": "reviewed",
+    "commit": "pushed a commit",
+    "force_pushed": "force-pushed",
+    "review_requested": "asked for a review from",
+    "review_request_removed": "withdrew the review request for",
+    "review_dismissed": "dismissed a review",
+    "ready_for_review": "marked it ready for review",
+    "converted_to_draft": "moved it back to draft",
+    "cross_referenced": "was mentioned in",
+    "labeled": "added the label",
+    "unlabeled": "removed the label",
+    "merged": "merged it",
+    "closed": "closed it",
+    "reopened": "reopened it",
+}
+REVIEW_WORDS = {
+    "APPROVED": "approved",
+    "CHANGES_REQUESTED": "requested changes",
+    "COMMENTED": "commented in a review",
+    "DISMISSED": "had a review dismissed",
+    "PENDING": "started a review",
+}
+
+
+@dataclass(frozen=True)
+class Filters:
+    group_by: str = "none"
+    role: str | None = None
+    repo: str | None = None
+    label: str | None = None
+    epic: str | None = None
+    author: str | None = None
+    query: str | None = None
+    pinned: bool = False
+    session: bool = False      # only pull requests that have a Claude session
+    read: bool = False         # only pull requests that Claude's reading changed
+
+    def params(self, **changes) -> dict[str, str]:
+        """The query-string parameters for these filters, with some changed. None removes one."""
+        current = {
+            "group": self.group_by if self.group_by != "none" else None,
+            "role": self.role,
+            "repo": self.repo,
+            "label": self.label,
+            "epic": self.epic,
+            "author": self.author,
+            "q": self.query,
+            "pinned": "1" if self.pinned else None,
+            "session": "1" if self.session else None,
+            "read": "1" if self.read else None,
+        }
+        current.update(changes)
+        return {key: value for key, value in current.items() if value}
+
+    @property
+    def narrowing(self) -> bool:
+        return any(
+            (self.role, self.repo, self.label, self.epic, self.author, self.query, self.pinned, self.session, self.read)
+        )
+
+
+@dataclass(frozen=True)
+class EpicChip:
+    key: str
+    ref: str
+    title: str
+    inferred: bool
+
+
+@dataclass(frozen=True)
+class StackPlace:
+    key: str
+    kind: str              # 'stack' or 'set'
+    position: int | None   # None for a set, or for a member joined only by a mention
+    size: int
+
+
+@dataclass(frozen=True)
+class PrView:
+    id: str
+    ref: str
+    repo: str
+    title: str
+    url: str | None
+    author: str | None
+    hidden: bool
+    is_draft: bool
+    status: Status
+    labels: tuple[str, ...]
+    epics: tuple[EpicChip, ...]
+    stack: StackPlace | None
+    pinned: bool
+    ci: str | None
+    updated_at: str | None
+    updated: str
+    waiting: str | None    # how long the current state has lasted
+    session: SessionView | None = None    # the Claude session a row should show, if there are any
+    session_count: int = 0
+
+    @property
+    def lane(self) -> str:
+        return self.status.lane
+
+
+@dataclass
+class Group:
+    key: str
+    title: str | None
+    note: str | None
+    rows: list[PrView]
+
+
+@dataclass
+class Lane:
+    key: str
+    title: str
+    hint: str
+    groups: list[Group]
+
+    @property
+    def count(self) -> int:
+        return len({row.id for group in self.groups for row in group.rows})
+
+
+@dataclass(frozen=True)
+class Facet:
+    value: str
+    label: str
+    count: int
+    hint: str = ""
+
+
+@dataclass(frozen=True)
+class Launch:
+    """What the pages need in order to offer a new review."""
+
+    enabled: bool
+    profiles: tuple[Profile, ...] = ()
+    default_profile: str = ""
+    models: tuple[str, ...] = ()
+    efforts: tuple[str, ...] = EFFORTS
+    hint: str = ""             # what one click on "Review" starts
+
+
+@dataclass
+class Board:
+    lanes: list[Lane]
+    total: int
+    shown: int
+    facets: dict[str, list[Facet]]
+    filters: Filters
+    viewer: str
+    last_sync: str | None
+    synced: str | None
+    hidden_count: int
+    show_sensitive: bool
+    launch: Launch = field(default_factory=lambda: Launch(False))
+    with_session: int = 0
+    session_summary: str = ""
+    reading_on: bool = False       # whether Claude reads conversations at all
+    changed_by_reading: int = 0
+
+
+def launch_options(config: Config) -> Launch:
+    settings = config.sessions
+    if settings.notes_dir is None:
+        return Launch(False)
+    default = settings.profile(None) or settings.profiles[0]
+    models = list(settings.models)
+    for profile in settings.profiles:
+        if profile.model not in models:
+            models.append(profile.model)
+    return Launch(
+        enabled=True,
+        profiles=settings.profiles,
+        default_profile=default.name,
+        models=tuple(models),
+        hint=f"{default.label}, with {default.model} at {default.effort} effort",
+    )
+
+
+# ------------------------------------------------------------------ board
+
+
+def build_board(
+    conn: sqlite3.Connection,
+    config: Config,
+    store: StateStore,
+    filters: Filters,
+    *,
+    show_sensitive: bool = False,
+    now: datetime | None = None,
+    sessions: dict[str, list[Session]] | None = None,
+) -> Board:
+    now = now or datetime.now(timezone.utc)
+    viewer = db.get_meta(conn, "viewer") or ""
+    last_sync = db.get_meta(conn, "last_sync")
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions or {})
+    everything = list(views.values())
+    shown = [view for view in everything if _matches(view, filters)]
+
+    lanes = []
+    for key in LANES:
+        rows = sorted((view for view in shown if view.lane == key), key=lambda view: _order(key, view))
+        lanes.append(Lane(key, LANE_TITLES[key], LANE_HINTS[key], _group(rows, filters.group_by, groups, conn, views, show_sensitive)))
+
+    return Board(
+        lanes=lanes,
+        total=len(everything),
+        shown=len(shown),
+        facets=_facets(everything),
+        filters=filters,
+        viewer=viewer,
+        last_sync=last_sync,
+        synced=short_age(last_sync, now) if last_sync else None,
+        hidden_count=sum(1 for view in everything if view.hidden),
+        show_sensitive=show_sensitive,
+        launch=launch_options(config),
+        with_session=sum(1 for view in everything if view.session),
+        session_summary=_session_summary([view.session for view in everything if view.session]),
+        reading_on=config.ai.enabled,
+        changed_by_reading=sum(1 for view in everything if view.status.read),
+    )
+
+
+def _session_summary(sessions: list[SessionView]) -> str:
+    """One line on what Claude is doing across the board, or nothing when it is doing nothing."""
+    counts = [
+        (sum(1 for s in sessions if s.kind in ("preparing", "running", "working")), "working"),
+        (sum(1 for s in sessions if s.kind in ("ready", "waiting")), "ready for you"),
+        (sum(1 for s in sessions if s.kind == "quiet"), "to check on"),
+    ]
+    return ", ".join(f"{count} {words}" for count, words in counts if count)
+
+
+def _load_views(
+    conn: sqlite3.Connection,
+    config: Config,
+    store: StateStore,
+    viewer: str,
+    show_sensitive: bool,
+    now: datetime,
+    sessions: dict[str, list[Session]],
+) -> tuple[dict[str, PrView], list[grouping.RelatedGroup]]:
+    facts = load_facts(conn)
+    choices = store.all()
+    verdicts = ai.load_verdicts(conn) if config.ai.enabled else {}
+    epics = grouping.epics_by_pr(conn)
+    groups = grouping.related_groups(conn)
+    places: dict[str, StackPlace] = {}
+    for index, group in enumerate(groups):
+        for position, pr_id in enumerate(group.members, start=1):
+            places[pr_id] = StackPlace(
+                f"g{index}", group.kind, position if group.kind == "stack" else None, len(group.everyone)
+            )
+        for pr_id in group.loose:
+            places[pr_id] = StackPlace(f"g{index}", group.kind, None, len(group.everyone))
+
+    views: dict[str, PrView] = {}
+    for pr_id, pr_facts in facts.items():
+        row = pr_facts.row
+        hidden = bool(row["is_sensitive"]) and not show_sensitive
+        choice = choices.get(f"{row['repo']}#{row['number']}".lower(), PrState())
+        session_views = [describe(session, now) for session in sessions.get(pr_id, ())]
+        front = foremost(session_views)
+        status = compute_status(pr_facts, viewer, config.status, now)
+        status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
+        if front:
+            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now)
+        status = apply_override(status, choice.lane, choice.lane_set_at, now)
+        chips = tuple(
+            EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)
+            for link in epics.get(pr_id, ())
+            if not (link.epic.is_sensitive and not show_sensitive)
+        )
+        views[pr_id] = PrView(
+            id=pr_id,
+            ref=HIDDEN_REF if hidden else f"{row['repo']}#{row['number']}",
+            repo=HIDDEN_REF if hidden else row["repo"],
+            title=HIDDEN_TITLE if hidden else row["title"],
+            url=None if hidden else _safe_url(row["url"]),
+            author=row["author"],
+            hidden=hidden,
+            is_draft=bool(row["is_draft"]),
+            status=status,
+            labels=() if hidden else pr_facts.labels,
+            epics=() if hidden else chips,
+            stack=places.get(pr_id),
+            pinned=choice.pinned,
+            ci=CI_WORDS.get(row["ci_state"] or ""),
+            updated_at=status.last_activity_at or row["updated_at"],
+            updated=short_age(status.last_activity_at or row["updated_at"], now),
+            waiting=short_age(status.since, now) if status.since else None,
+            session=front,
+            session_count=len(session_views),
+        )
+    return views, groups
+
+
+def _matches(view: PrView, filters: Filters) -> bool:
+    if filters.pinned and not view.pinned:
+        return False
+    if filters.session and not view.session:
+        return False
+    if filters.read and not view.status.read:
+        return False
+    if filters.role and view.status.role != filters.role:
+        return False
+    if filters.repo and view.repo.lower() != filters.repo.lower():
+        return False
+    if filters.author and (view.author or "").lower() != filters.author.lower():
+        return False
+    if filters.label and filters.label.lower() not in (name.lower() for name in view.labels):
+        return False
+    if filters.epic and filters.epic not in (chip.key for chip in view.epics):
+        return False
+    if filters.query:
+        haystack = f"{view.ref} {view.title} {view.author or ''} {view.status.reason}".lower()
+        if not all(word in haystack for word in filters.query.lower().split()):
+            return False
+    return True
+
+
+def _order(lane: str, view: PrView) -> tuple:
+    """Sort key within a lane. Pinned rows lead everywhere."""
+    pinned = 0 if view.pinned else 1
+    recent_first = _inverse(view.updated_at)
+    if lane in ("your_turn", "ready"):
+        # Whoever has waited longest comes first.
+        return (pinned, view.status.since or "9", recent_first)
+    if lane == "not_started":
+        return (pinned, 0 if "you" in view.status.waiting_on else 1, recent_first)
+    return (pinned, recent_first)
+
+
+def _inverse(timestamp: str | None) -> str:
+    """A key that sorts later timestamps first."""
+    return "".join(chr(255 - ord(char)) for char in (timestamp or ""))
+
+
+def _group(
+    rows: list[PrView],
+    group_by: str,
+    groups: list[grouping.RelatedGroup],
+    conn: sqlite3.Connection,
+    views: dict[str, PrView],
+    show_sensitive: bool,
+) -> list[Group]:
+    if not rows:
+        return []
+    if group_by == "repo":
+        return _bucketed(rows, lambda view: [(view.repo, view.repo, None)], "Other")
+    if group_by == "label":
+        return _bucketed(rows, lambda view: [(name, name, None) for name in view.labels], "No labels")
+    if group_by == "epic":
+        return _bucketed(
+            rows,
+            lambda view: [
+                (chip.key, f"{chip.ref}  {chip.title}", None) for chip in view.epics
+            ],
+            "No epic",
+        )
+    if group_by == "stack":
+        return _stacked(rows, groups, conn, views, show_sensitive)
+    return [Group("all", None, None, rows)]
+
+
+def _bucketed(rows: list[PrView], keys, leftover: str) -> list[Group]:
+    buckets: dict[str, Group] = {}
+    rest: list[PrView] = []
+    for view in rows:
+        found = keys(view)
+        if not found:
+            rest.append(view)
+        for key, title, note in found:
+            buckets.setdefault(key, Group(key, title, note, [])).rows.append(view)
+    ordered = sorted(buckets.values(), key=lambda group: (-len(group.rows), (group.title or "").lower()))
+    if rest:
+        ordered.append(Group("none", leftover, None, rest))
+    return ordered
+
+
+def _stacked(
+    rows: list[PrView],
+    groups: list[grouping.RelatedGroup],
+    conn: sqlite3.Connection,
+    views: dict[str, PrView],
+    show_sensitive: bool,
+) -> list[Group]:
+    in_lane = {view.id: view for view in rows}
+    result: list[Group] = []
+    placed: set[str] = set()
+    for index, group in enumerate(groups):
+        members = [in_lane[pr_id] for pr_id in group.everyone if pr_id in in_lane]
+        if not members:
+            continue
+        placed.update(view.id for view in members)
+        elsewhere = []
+        for pr_id in group.everyone:
+            if pr_id in in_lane:
+                continue
+            if pr_id in views:
+                elsewhere.append(f"{views[pr_id].ref} ({LANE_TITLES[views[pr_id].lane].lower()})")
+            else:
+                other = conn.execute(
+                    "SELECT repo, number, is_sensitive FROM pull_requests WHERE id = ?", (pr_id,)
+                ).fetchone()
+                if other:
+                    name = HIDDEN_REF if other["is_sensitive"] and not show_sensitive else f"{other['repo']}#{other['number']}"
+                    elsewhere.append(f"{name} (not tracked)")
+        noun = "Stack" if group.kind == "stack" else "Related set"
+        note = "Also in it: " + ", ".join(elsewhere) if elsewhere else None
+        result.append(Group(f"g{index}", f"{noun} of {len(group.everyone)}", note, members))
+    rest = [view for view in rows if view.id not in placed]
+    if rest:
+        result.append(Group("none", "Not in a stack", None, rest))
+    return result
+
+
+def _facets(views: list[PrView]) -> dict[str, list[Facet]]:
+    counts: dict[str, dict[str, list]] = {"repo": {}, "label": {}, "epic": {}, "author": {}, "role": {}}
+
+    def add(kind: str, value: str, label: str, hint: str = "") -> None:
+        entry = counts[kind].setdefault(value, [label, 0, hint or label])
+        entry[1] += 1
+
+    # A repository is listed by its short name unless two owners have one of that name.
+    short_names: dict[str, set[str]] = {}
+    for view in views:
+        short_names.setdefault(view.repo.split("/")[-1].lower(), set()).add(view.repo.lower())
+
+    for view in views:
+        add("role", view.status.role, view.status.role)
+        short = view.repo.split("/")[-1]
+        add("repo", view.repo, short if len(short_names[short.lower()]) == 1 else view.repo, view.repo)
+        if view.author:
+            add("author", view.author, view.author)
+        for name in view.labels:
+            add("label", name, name)
+        for chip in view.epics:
+            add("epic", chip.key, chip.title, f"{chip.ref}  {chip.title}")
+    return {
+        kind: sorted(
+            (Facet(value, label, count, hint) for value, (label, count, hint) in entries.items()),
+            key=lambda facet: (-facet.count, facet.label.lower()),
+        )
+        for kind, entries in counts.items()
+    }
+
+
+# ----------------------------------------------------------------- detail
+
+
+@dataclass(frozen=True)
+class EventView:
+    when: str
+    at: str
+    who: str | None
+    is_bot: bool
+    what: str
+    text: str
+    url: str | None
+
+
+@dataclass(frozen=True)
+class StackMember:
+    id: str
+    ref: str
+    title: str
+    marker: str
+    lane: str | None      # None when the member is not tracked
+    current: bool
+    state: str
+    is_draft: bool
+
+
+MOVE_WORDS = {
+    "you": "It is your move.",
+    "author": "It is the author's move.",
+    "reviewers": "It is waiting on other reviewers.",
+    "outside": "It is waiting on something outside the review.",
+    "unclear": "The conversation does not settle whose move it is.",
+}
+READ_WORDS = {
+    "moved": "This reading decided the lane.",
+    "settled": "This reading settled a case the rules were unsure of.",
+    "noted": "This reading is shown on the row; the lane is the rules' own.",
+}
+
+
+@dataclass(frozen=True)
+class ReadingView:
+    """Claude's reading of a pull request, in the words the detail panel uses."""
+
+    state: str                # 'read', 'failed', 'unread', or 'withheld' (a sensitive one that may not be read)
+    move: str = ""
+    waiting_on: str = ""
+    confidence: str = ""
+    reason: str = ""
+    quotes: tuple[tuple[str, str, str, str | None, bool], ...] = ()   # who, how long ago, what, link, whether they wrote it
+    effect: str = ""
+    rules_reason: str = ""
+    current: bool = True
+    read: str = ""            # how long ago
+    model: str = ""
+    cost: str = ""
+    error: str = ""
+
+
+@dataclass
+class Detail:
+    view: PrView
+    row: sqlite3.Row
+    choice: PrState
+    branch: str
+    size: str
+    reviews: list[tuple[str, str, str]]          # login, what they did, how long ago
+    requested: list[str]
+    epic_paths: list[tuple[bool, list[str]]]     # (inferred, path from epic down)
+    stack_kind: str | None
+    stack: list[StackMember]
+    threads: dict[str, int]
+    events: list[EventView]
+    tracked_because: list[str]
+    lanes: dict[str, str] = field(default_factory=lambda: dict(LANE_TITLES))
+    sessions: list[SessionView] = field(default_factory=list)
+    launch: Launch = field(default_factory=lambda: Launch(False))
+    reading: ReadingView | None = None     # None when Claude does not read conversations at all
+
+    @property
+    def reviewing(self) -> bool:
+        """Whether a first pass is under way, in which case another cannot be started."""
+        return any(session.kind in ("preparing", "running") for session in self.sessions)
+
+
+def build_detail(
+    conn: sqlite3.Connection,
+    config: Config,
+    store: StateStore,
+    pr_id: str,
+    *,
+    show_sensitive: bool = False,
+    now: datetime | None = None,
+    event_limit: int = 40,
+    sessions: dict[str, list[Session]] | None = None,
+) -> Detail | None:
+    now = now or datetime.now(timezone.utc)
+    viewer = db.get_meta(conn, "viewer") or ""
+    sessions = sessions or {}
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions)
+    view = views.get(pr_id)
+    if view is None:
+        return None
+    row = conn.execute("SELECT * FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+    hidden = view.hidden
+
+    reviews = [
+        (r["author"], REVIEW_WORDS.get(r["state"], r["state"].lower()), short_age(r["submitted_at"], now))
+        for r in conn.execute(
+            "SELECT author, state, submitted_at FROM pr_reviews WHERE pr_id = ? AND is_bot = 0 ORDER BY submitted_at",
+            (pr_id,),
+        )
+    ]
+    requested = [r["reviewer"] for r in conn.execute("SELECT reviewer FROM pr_review_requests WHERE pr_id = ? ORDER BY reviewer", (pr_id,))]
+
+    epic_paths = []
+    if not hidden:
+        for link in grouping.epics_by_pr(conn).get(pr_id, ()):
+            path = [
+                HIDDEN_REF if issue.is_sensitive and not show_sensitive else f"{issue.ref}  {issue.title}"
+                for issue in reversed(link.chain)
+            ]
+            epic_paths.append((link.inferred, path))
+
+    stack: list[StackMember] = []
+    stack_kind = None
+    for group in groups:
+        if pr_id not in group.everyone:
+            continue
+        stack_kind = group.kind
+        for position, member_id in enumerate(group.everyone, start=1):
+            other = conn.execute("SELECT * FROM pull_requests WHERE id = ?", (member_id,)).fetchone()
+            masked = bool(other["is_sensitive"]) and not show_sensitive
+            positioned = group.kind == "stack" and position <= len(group.members)
+            stack.append(
+                StackMember(
+                    id=member_id,
+                    ref=HIDDEN_REF if masked else f"{other['repo']}#{other['number']}",
+                    title=HIDDEN_TITLE if masked else other["title"],
+                    marker=f"{position}." if positioned else ("~" if group.kind == "stack" else ""),
+                    lane=views[member_id].lane if member_id in views else None,
+                    current=member_id == pr_id,
+                    state=other["state"],
+                    is_draft=bool(other["is_draft"]),
+                )
+            )
+
+    thread_rows = conn.execute("SELECT is_resolved, started_by_bot, last_author FROM pr_threads WHERE pr_id = ?", (pr_id,)).fetchall()
+    people = [t for t in thread_rows if not t["started_by_bot"]]
+    open_threads = [t for t in people if not t["is_resolved"]]
+    threads = {
+        "total": len(people),
+        "open": len(open_threads),
+        "yours_to_answer": sum(1 for t in open_threads if t["last_author"] and t["last_author"].lower() != viewer.lower()),
+        "from_bots": len(thread_rows) - len(people),
+    }
+
+    events = []
+    for event in conn.execute(
+        "SELECT * FROM pr_events WHERE pr_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", (pr_id, event_limit)
+    ):
+        events.append(_event_view(event, hidden, now))
+
+    return Detail(
+        view=view,
+        row=row,
+        choice=store.get(row["repo"], row["number"], sensitive=bool(row["is_sensitive"])),
+        branch="" if hidden else f"{row['head_ref']} into {row['base_ref']}",
+        size=f"+{row['additions'] or 0} −{row['deletions'] or 0} across {row['changed_files'] or 0} files, {row['commit_count'] or 0} commits",
+        reviews=reviews,
+        requested=requested,
+        epic_paths=epic_paths,
+        stack_kind=stack_kind,
+        stack=stack,
+        threads=threads,
+        events=events,
+        tracked_because=json.loads(row["tracked_because"] or "[]"),
+        sessions=[describe(session, now) for session in sessions.get(pr_id, ())],
+        launch=launch_options(config),
+        reading=_reading_view(conn, config, view, bool(row["is_sensitive"]), now),
+    )
+
+
+def _reading_view(conn: sqlite3.Connection, config: Config, view: PrView, sensitive: bool, now: datetime) -> ReadingView | None:
+    if not config.ai.enabled:
+        return None
+    if sensitive and not config.ai.sensitive:
+        return ReadingView(state="withheld")
+    verdict, current = ai.load_verdict(conn, view.id)
+    if verdict is None:
+        return ReadingView(state="unread")
+    read = short_age(verdict.read_at, now)
+    if not verdict.usable:
+        return ReadingView(state="failed", error="" if view.hidden else (verdict.error or "Claude gave no usable answer."), read=read)
+    status = view.status
+    cost = ""
+    if verdict.cost_usd is not None:
+        cost = "under $0.01" if verdict.cost_usd < 0.01 else f"${verdict.cost_usd:.2f}"
+    return ReadingView(
+        state="read",
+        move=MOVE_WORDS.get(verdict.next_move or "", ""),
+        waiting_on="" if view.hidden else verdict.waiting_on,
+        confidence=verdict.confidence or "",
+        reason="" if view.hidden else verdict.reason,
+        quotes=() if view.hidden else tuple(
+            (quote.who, short_age(quote.at, now), quote.text, _safe_url(quote.url), quote.spoken) for quote in verdict.evidence
+        ),
+        effect=READ_WORDS.get(status.read or "", "") if current else "",
+        rules_reason=(status.rules_reason or "") if current and status.read else "",
+        current=current,
+        read=read,
+        model=verdict.model or "",
+        cost=cost,
+    )
+
+
+def _event_view(event: sqlite3.Row, hidden: bool, now: datetime) -> EventView:
+    extra = json.loads(event["extra"]) if event["extra"] else {}
+    kind = event["kind"]
+    what = EVENT_WORDS.get(kind, kind.replace("_", " "))
+    text = ""
+    if kind == "review":
+        what = REVIEW_WORDS.get(event["state"] or "", "reviewed")
+        inline = extra.get("inline_comments") or 0
+        if inline:
+            what += f", with {inline} inline comment{'' if inline == 1 else 's'}"
+    elif kind in ("review_requested", "review_request_removed"):
+        what += f" {extra.get('reviewer') or 'someone'}"
+    elif kind in ("labeled", "unlabeled"):
+        what += f" “{extra.get('label') or '?'}”"
+    elif kind == "cross_referenced":
+        what += f" {HIDDEN_REF if hidden else extra.get('source') or 'another item'}"
+    if not hidden and kind in ("comment", "review", "commit"):
+        text = " ".join((event["body"] or "").split())
+        if len(text) > 280:
+            text = text[:279] + "…"
+    return EventView(
+        when=short_age(event["created_at"], now),
+        at=event["created_at"],
+        who=event["actor"],
+        is_bot=bool(event["actor_is_bot"]),
+        what=what,
+        text=text,
+        url=None if hidden else _safe_url(event["url"]),
+    )
+
+
+# ------------------------------------------------------------------- misc
+
+
+def _safe_url(url: str | None) -> str | None:
+    """Only ever link to GitHub over HTTPS; everything in the cache came from the network."""
+    return url if url and url.startswith("https://github.com/") else None
+
+
+def short_age(timestamp: str | None, now: datetime | None = None) -> str:
+    """Render how long ago a timestamp was: 5m, 3h, 2d, 6w."""
+    if not timestamp:
+        return "?"
+    now = now or datetime.now(timezone.utc)
+    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    seconds = max((now - then).total_seconds(), 0)
+    for size, unit in ((604800, "w"), (86400, "d"), (3600, "h"), (60, "m")):
+        if seconds >= size * (2 if unit == "w" else 1):
+            return f"{int(seconds // size)}{unit}"
+    return "0m"

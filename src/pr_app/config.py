@@ -1,0 +1,491 @@
+"""Load the per-machine configuration file."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CONFIG_ENV_VAR = "PR_APP_CONFIG"
+DEFAULT_CONFIG_NAME = "config.toml"
+
+
+class ConfigError(Exception):
+    """The configuration file is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class GitHubConfig:
+    projects: bool = False
+
+
+@dataclass(frozen=True)
+class TrackConfig:
+    review_requested: bool = True
+    engaged: bool = True
+    authored: bool = True
+    watch_repos: tuple[str, ...] = ()
+    watch_epics: tuple[str, ...] = ()
+    owners: tuple[str, ...] = ()
+    exclude_repos: tuple[str, ...] = ()
+
+    def is_excluded(self, repo: str) -> bool:
+        return _matches_any(repo, self.exclude_repos)
+
+
+@dataclass(frozen=True)
+class SensitiveConfig:
+    track: bool = True
+    private_repos: bool = True
+    repos: tuple[str, ...] = ()
+
+    def is_sensitive(self, repo: str, is_private: bool) -> bool:
+        """Say whether pull requests in this repository must stay on this machine."""
+        if is_private and self.private_repos:
+            return True
+        return _matches_any(repo, self.repos)
+
+
+@dataclass(frozen=True)
+class StatusConfig:
+    stalled_after_days: int = 14
+    blocked_labels: tuple[str, ...] = ("*blocked*",)
+    bots: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ServerConfig:
+    port: int = 8642
+    sync_minutes: int = 10
+
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# "bypassPermissions" is left out on purpose: these sessions read code written by strangers.
+PERMISSION_MODES = ("manual", "acceptEdits", "auto", "dontAsk", "plan")
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}")
+PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+PROMPT_FIELDS = (
+    "url", "repo", "owner", "repo_name", "number", "title", "author",
+    "base", "head", "head_sha", "checkout", "notes_dir",
+)
+
+DEFAULT_PROMPT = """\
+Review pull request {url}.
+
+The pull request's code is checked out at {checkout}, on the branch pr-{number}.
+The branch it targets is there as origin/{base}. Read the code in that checkout
+rather than only the diff, and do not push or post anything to GitHub.
+
+Write your notes and the draft review under {notes_dir}/{repo_name}/, in files
+whose names start with pr-{number}-. When the draft is ready, stop and summarize
+what you found.
+"""
+
+
+@dataclass(frozen=True)
+class Profile:
+    """One way of starting a review: what to ask Claude for, and with which model and effort."""
+
+    name: str
+    label: str
+    prompt: str = DEFAULT_PROMPT
+    model: str = "fable"
+    effort: str = "high"
+    permission_mode: str = "auto"
+    skills: tuple[str, ...] = ()
+    allowed_tools: tuple[str, ...] = ()
+    max_budget_usd: float | None = None
+
+
+@dataclass(frozen=True)
+class Price:
+    """What a model costs, in US dollars per million tokens."""
+
+    input: float
+    output: float
+    cache_read: float
+    cache_write_5m: float
+    cache_write_1h: float
+
+
+@dataclass(frozen=True)
+class SessionsConfig:
+    claude: str = "claude"
+    notes_dir: Path | None = None            # None: starting reviews is off until it is set
+    sensitive_notes_dir: Path | None = None
+    checkouts_dir: Path | None = None
+    clone_url: str = "https://github.com/{repo}.git"
+    default_profile: str = "review"
+    max_running: int = 3
+    models: tuple[str, ...] = ("fable", "opus", "sonnet", "haiku")
+    profiles: tuple[Profile, ...] = (Profile(name="review", label="Review"),)
+    prices: tuple[tuple[str, Price], ...] = ()
+
+    def profile(self, name: str | None) -> Profile | None:
+        wanted = name or self.default_profile
+        return next((profile for profile in self.profiles if profile.name == wanted), None)
+
+
+@dataclass(frozen=True)
+class AiConfig:
+    """Whether and how Claude reads pull request conversations to correct the lanes."""
+
+    enabled: bool = False
+    model: str = "sonnet"
+    effort: str = "low"
+    after_sync: bool = True       # read what changed after every sync
+    sensitive: bool = False       # also read sensitive pull requests
+    parallel: int = 4
+    max_per_pass: int = 100
+
+
+@dataclass(frozen=True)
+class Config:
+    data_dir: Path
+    state_dir: Path
+    github: GitHubConfig = field(default_factory=GitHubConfig)
+    track: TrackConfig = field(default_factory=TrackConfig)
+    sensitive: SensitiveConfig = field(default_factory=SensitiveConfig)
+    status: StatusConfig = field(default_factory=StatusConfig)
+    server: ServerConfig = field(default_factory=ServerConfig)
+    sessions: SessionsConfig = field(default_factory=SessionsConfig)
+    ai: AiConfig = field(default_factory=AiConfig)
+
+    @property
+    def cache_db_path(self) -> Path:
+        return self.data_dir / "cache.db"
+
+    @property
+    def local_state_dir(self) -> Path:
+        """Where choices about sensitive pull requests are kept. Never synced."""
+        return self.data_dir / "local-state"
+
+    @property
+    def sessions_db_path(self) -> Path:
+        """The record of Claude sessions started from this machine. Never synced."""
+        return self.data_dir / "sessions.db"
+
+    @property
+    def session_logs_dir(self) -> Path:
+        return self.data_dir / "session-logs"
+
+    @property
+    def repos_dir(self) -> Path:
+        """The app's own clones, which pull request checkouts are made from."""
+        return self.data_dir / "repos"
+
+    @property
+    def checkouts_dir(self) -> Path:
+        return self.sessions.checkouts_dir or self.data_dir / "checkouts"
+
+    def notes_dir_for(self, *, sensitive: bool) -> Path | None:
+        """Where a review's notes go. Sensitive ones never share a folder with the rest."""
+        if self.sessions.notes_dir is None:
+            return None
+        if sensitive:
+            return self.sessions.sensitive_notes_dir or self.data_dir / "notes"
+        return self.sessions.notes_dir
+
+
+def _matches_any(repo: str, patterns: tuple[str, ...]) -> bool:
+    lowered = repo.lower()
+    return any(fnmatch.fnmatchcase(lowered, pattern.lower()) for pattern in patterns)
+
+
+def find_config_path(explicit: str | None = None) -> Path:
+    """Pick the configuration file: an explicit path, then the environment, then ./config.toml."""
+    candidate = explicit or os.environ.get(CONFIG_ENV_VAR) or DEFAULT_CONFIG_NAME
+    return Path(candidate).expanduser().resolve()
+
+
+def load_config(explicit: str | None = None) -> Config:
+    path = find_config_path(explicit)
+    if not path.is_file():
+        raise ConfigError(
+            f"No configuration file at {path}. Copy config.example.toml to config.toml, "
+            f"or point --config or ${CONFIG_ENV_VAR} at one."
+        )
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path} is not valid TOML: {error}") from error
+    return parse_config(raw, base_dir=path.parent)
+
+
+def parse_config(raw: dict, base_dir: Path) -> Config:
+    """Build a Config from parsed TOML, rejecting keys and values we do not understand."""
+    known_sections = {
+        "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai",
+    }
+    unknown = set(raw) - known_sections
+    if unknown:
+        raise ConfigError(f"Unknown configuration section(s): {', '.join(sorted(unknown))}")
+
+    paths = _section(raw, "paths", {"data_dir": str, "state_dir": str})
+    data_dir = _resolve(paths.get("data_dir", "var"), base_dir)
+    state_dir = _resolve(paths.get("state_dir", "state"), base_dir)
+    if state_dir == data_dir or data_dir in state_dir.parents:
+        raise ConfigError("[paths] state_dir must not be inside data_dir: one syncs and the other must not")
+
+    github = _section(raw, "github", {"projects": bool})
+    track = _section(
+        raw,
+        "track",
+        {
+            "review_requested": bool,
+            "engaged": bool,
+            "authored": bool,
+            "watch_repos": list,
+            "watch_epics": list,
+            "owners": list,
+            "exclude_repos": list,
+        },
+    )
+    sensitive = _section(raw, "sensitive", {"track": bool, "private_repos": bool, "repos": list})
+    status = _section(raw, "status", {"stalled_after_days": int, "blocked_labels": list, "bots": list})
+    server = _section(raw, "server", {"port": int, "sync_minutes": int})
+    if status.get("stalled_after_days", 1) < 1:
+        raise ConfigError("[status] stalled_after_days must be at least 1")
+    if not 1 <= server.get("port", 8642) <= 65535:
+        raise ConfigError("[server] port must be between 1 and 65535")
+    if server.get("sync_minutes", 0) < 0:
+        raise ConfigError("[server] sync_minutes must be 0 (off) or more")
+
+    for epic in track.get("watch_epics", []):
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", epic):
+            raise ConfigError(f"watch_epics entries look like 'owner/repo#123', not {epic!r}")
+    for repo in track.get("watch_repos", []):
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            raise ConfigError(f"watch_repos entries look like 'owner/repo', not {repo!r}")
+
+    return Config(
+        data_dir=data_dir,
+        state_dir=state_dir,
+        github=GitHubConfig(**github),
+        track=TrackConfig(**_tuples(track)),
+        sensitive=SensitiveConfig(**_tuples(sensitive)),
+        status=StatusConfig(**_tuples(status)),
+        server=ServerConfig(**server),
+        sessions=_sessions(raw, base_dir, data_dir, state_dir),
+        ai=_ai(raw),
+    )
+
+
+def _ai(raw: dict) -> AiConfig:
+    section = _section(
+        raw,
+        "ai",
+        {
+            "enabled": bool,
+            "model": str,
+            "effort": str,
+            "after_sync": bool,
+            "sensitive": bool,
+            "parallel": int,
+            "max_per_pass": int,
+        },
+    )
+    _check_model(section.get("model", AiConfig.model), "[ai] model")
+    if section.get("effort", AiConfig.effort) not in EFFORTS:
+        raise ConfigError(f"[ai] effort must be one of: {', '.join(EFFORTS)}")
+    if not 1 <= section.get("parallel", AiConfig.parallel) <= 16:
+        raise ConfigError("[ai] parallel must be between 1 and 16")
+    if section.get("max_per_pass", AiConfig.max_per_pass) < 1:
+        raise ConfigError("[ai] max_per_pass must be at least 1")
+    return AiConfig(**section)
+
+
+def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> SessionsConfig:
+    section = _section(
+        raw,
+        "sessions",
+        {
+            "claude": str,
+            "notes_dir": str,
+            "sensitive_notes_dir": str,
+            "checkouts_dir": str,
+            "clone_url": str,
+            "default_profile": str,
+            "max_running": int,
+            "models": list,
+        },
+    )
+    notes_dir = _resolve(section["notes_dir"], base_dir) if section.get("notes_dir") else None
+    sensitive_notes_dir = (
+        _resolve(section["sensitive_notes_dir"], base_dir) if section.get("sensitive_notes_dir") else None
+    )
+    checkouts_dir = _resolve(section["checkouts_dir"], base_dir) if section.get("checkouts_dir") else None
+
+    if notes_dir is not None and _is_within(notes_dir, data_dir):
+        raise ConfigError("[sessions] notes_dir must not be inside data_dir: notes are meant to be shared")
+    local_notes = sensitive_notes_dir or data_dir / "notes"
+    for shared, name in ((notes_dir, "notes_dir"), (state_dir, "state_dir")):
+        if shared is not None and (_is_within(local_notes, shared) or _is_within(shared, local_notes)):
+            raise ConfigError(
+                f"[sessions] sensitive_notes_dir must be apart from {name}: one stays on this machine and the other is shared"
+            )
+    if checkouts_dir is not None:
+        for shared, name in ((notes_dir, "notes_dir"), (state_dir, "state_dir")):
+            if shared is not None and _is_within(checkouts_dir, shared):
+                raise ConfigError(f"[sessions] checkouts_dir must not be inside {name}")
+
+    clone_url = section.get("clone_url", SessionsConfig.clone_url)
+    if "{repo}" not in clone_url:
+        raise ConfigError("[sessions] clone_url needs a {repo} placeholder, as in https://github.com/{repo}.git")
+    if not section.get("claude", "claude").strip():
+        raise ConfigError("[sessions] claude must name the Claude Code command")
+    if section.get("max_running", 1) < 1:
+        raise ConfigError("[sessions] max_running must be at least 1")
+    models = tuple(section.get("models", SessionsConfig.models))
+    for model in models:
+        _check_model(model, "[sessions] models")
+
+    profiles = _profiles(raw)
+    default_profile = section.get("default_profile") or profiles[0].name
+    if default_profile not in {profile.name for profile in profiles}:
+        raise ConfigError(f"[sessions] default_profile names {default_profile!r}, which is not a profile")
+
+    return SessionsConfig(
+        claude=section.get("claude", "claude").strip(),
+        notes_dir=notes_dir,
+        sensitive_notes_dir=sensitive_notes_dir,
+        checkouts_dir=checkouts_dir,
+        clone_url=clone_url,
+        default_profile=default_profile,
+        max_running=section.get("max_running", SessionsConfig.max_running),
+        models=models,
+        profiles=profiles,
+        prices=_prices(raw),
+    )
+
+
+def _profiles(raw: dict) -> tuple[Profile, ...]:
+    tables = raw.get("profiles", {})
+    if not isinstance(tables, dict):
+        raise ConfigError("[profiles] must be a table of tables, as in [profiles.review]")
+    if not tables:
+        return SessionsConfig.profiles
+    schema = {
+        "label": str,
+        "prompt": str,
+        "model": str,
+        "effort": str,
+        "permission_mode": str,
+        "skills": list,
+        "allowed_tools": list,
+        "max_budget_usd": (int, float),
+    }
+    profiles = []
+    for name, table in tables.items():
+        where = f"profiles.{name}"
+        if not PROFILE_NAME.fullmatch(name):
+            raise ConfigError(f"Profile names use lowercase letters, digits, '-' and '_', not {name!r}")
+        values = _section(tables, name, schema, where=where)
+        _check_model(values.get("model", Profile.model), f"[{where}] model")
+        if values.get("effort", Profile.effort) not in EFFORTS:
+            raise ConfigError(f"[{where}] effort must be one of: {', '.join(EFFORTS)}")
+        if values.get("permission_mode", Profile.permission_mode) not in PERMISSION_MODES:
+            raise ConfigError(f"[{where}] permission_mode must be one of: {', '.join(PERMISSION_MODES)}")
+        budget = values.get("max_budget_usd")
+        if budget is not None and budget <= 0:
+            raise ConfigError(f"[{where}] max_budget_usd must be more than 0; leave it out for no limit")
+        prompt = values.get("prompt", DEFAULT_PROMPT)
+        if not prompt.strip():
+            raise ConfigError(f"[{where}] prompt must not be empty")
+        _check_prompt(prompt, where)
+        profiles.append(
+            Profile(
+                name=name,
+                label=values.get("label") or name.replace("-", " ").replace("_", " ").capitalize(),
+                prompt=prompt,
+                model=values.get("model", Profile.model),
+                effort=values.get("effort", Profile.effort),
+                permission_mode=values.get("permission_mode", Profile.permission_mode),
+                skills=tuple(values.get("skills", ())),
+                allowed_tools=tuple(values.get("allowed_tools", ())),
+                max_budget_usd=float(budget) if budget is not None else None,
+            )
+        )
+    return tuple(profiles)
+
+
+def _prices(raw: dict) -> tuple[tuple[str, Price], ...]:
+    tables = raw.get("prices", {})
+    if not isinstance(tables, dict):
+        raise ConfigError("[prices] must be a table of tables, as in [prices.\"claude-opus-5-5\"]")
+    number = (int, float)
+    schema = {"input": number, "output": number, "cache_read": number, "cache_write_5m": number, "cache_write_1h": number}
+    prices = []
+    for model, table in tables.items():
+        where = f'prices."{model}"'
+        _check_model(model, f"[{where}]")
+        values = _section(tables, model, schema, where=where)
+        missing = [key for key in ("input", "output") if key not in values]
+        if missing:
+            raise ConfigError(f"[{where}] needs {' and '.join(missing)}, in dollars per million tokens")
+        if any(value < 0 for value in values.values()):
+            raise ConfigError(f"[{where}] prices cannot be negative")
+        base = float(values["input"])
+        prices.append(
+            (
+                model,
+                Price(
+                    input=base,
+                    output=float(values["output"]),
+                    cache_read=float(values.get("cache_read", base * 0.1)),
+                    cache_write_5m=float(values.get("cache_write_5m", base * 1.25)),
+                    cache_write_1h=float(values.get("cache_write_1h", base * 2)),
+                ),
+            )
+        )
+    return tuple(prices)
+
+
+def _check_model(model: str, where: str) -> None:
+    if not MODEL_NAME.fullmatch(model):
+        raise ConfigError(f"{where}: {model!r} does not look like a model name")
+
+
+def _check_prompt(prompt: str, where: str) -> None:
+    """Reject a prompt whose placeholders the app cannot fill, before a review is started with it."""
+    try:
+        prompt.format(**{name: "" for name in PROMPT_FIELDS})
+    except (KeyError, IndexError, ValueError) as error:
+        known = ", ".join("{" + name + "}" for name in PROMPT_FIELDS)
+        raise ConfigError(
+            f"[{where}] prompt has a placeholder the app cannot fill ({error}). "
+            f"The placeholders are {known}; write a literal brace as {{{{ or }}}}."
+        ) from error
+
+
+def _is_within(path: Path, parent: Path) -> bool:
+    return path == parent or parent in path.parents
+
+
+def _resolve(value: str, base_dir: Path) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else base_dir / path
+
+
+def _section(raw: dict, name: str, schema: dict, *, where: str | None = None) -> dict:
+    where = where or name
+    section = raw.get(name, {})
+    if not isinstance(section, dict):
+        raise ConfigError(f"[{where}] must be a table")
+    for key, value in section.items():
+        if key not in schema:
+            raise ConfigError(f"Unknown setting {key!r} in [{where}]")
+        wanted = schema[key]
+        if not isinstance(value, wanted) or isinstance(value, bool) and wanted is not bool:
+            kind = "number" if isinstance(wanted, tuple) else wanted.__name__
+            raise ConfigError(f"[{where}] {key} must be a {kind}")
+        if wanted is list and not all(isinstance(item, str) for item in value):
+            raise ConfigError(f"[{where}] {key} must be a list of strings")
+    return dict(section)
+
+
+def _tuples(section: dict) -> dict:
+    return {key: tuple(value) if isinstance(value, list) else value for key, value in section.items()}

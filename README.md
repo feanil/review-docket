@@ -1,0 +1,268 @@
+# pr-app (working name)
+
+Track the pull requests you review, write, or watch: which ones are waiting on you,
+how they group into epics and stacks, and which Claude review session goes with each.
+
+This is early. What exists today is the GitHub sync, the rules that sort pull requests
+into lanes, Claude's reading of each conversation to correct those lanes, a web page that
+shows them, a command-line listing, and starting, watching and opening Claude review
+sessions from the list.
+
+## Setup
+
+Requires Python 3.11 or later, [uv](https://docs.astral.sh/uv/), and a GitHub token.
+The token comes from `GH_TOKEN` or `GITHUB_TOKEN` if set, otherwise from the GitHub CLI
+(`gh auth login`).
+
+```bash
+uv sync
+cp config.example.toml config.toml
+```
+
+Edit `config.toml` to choose what to track. It is per-machine and not committed.
+
+## Use
+
+```bash
+uv run pr-app serve                   # the web app, at http://127.0.0.1:8642
+uv run pr-app sync                    # fetch from GitHub into the local cache
+uv run pr-app list                    # the same lanes, in the terminal
+uv run pr-app list --group-by stack   # or: epic, label, repo
+uv run pr-app show openedx/openedx-core#978
+uv run pr-app sessions                # Claude review sessions started here, with their cost
+uv run pr-app read                    # have Claude read the conversations that changed
+```
+
+While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the config),
+and the page picks up the result by itself. A sync only refetches the details of pull
+requests that changed since the last one; `sync --full` refetches everything.
+
+In the web app, `j` and `k` move between pull requests, `Enter` opens the selected one,
+`g` opens it on GitHub, `c` opens its Claude session (or the panel where one is started),
+`p` pins it, `/` jumps to the search box, and `Esc` closes the detail panel.
+
+## Lanes
+
+Every tracked pull request is in one lane, decided by rules over GitHub's record of who
+did what and when:
+
+| Lane | Meaning |
+|---|---|
+| Your turn | Someone is waiting on you: the author replied or pushed since your review, re-requested it, or you have a review you started and never submitted. On your own pull requests: a reviewer responded, or checks are failing. |
+| Ready to merge | Approved, checks passing, nothing else outstanding. |
+| Their turn | You are waiting on the author, or (on yours) on reviewers. |
+| Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
+| Stalled | It was under review, but nobody has acted for `stalled_after_days`. |
+| Not started | Review has not begun: a request you have not picked up, or your own draft. |
+
+The marker beside each row has two cells: the left is you, the right is them, and a
+filled cell has the next move.
+
+The rules cannot read meaning. When an author pushes commits without replying, the rules
+cannot tell "done" from "still working", so that status is marked **unsure**. Activity by
+bots (accounts GitHub marks as bots, plus any listed under `bots`) never passes the turn.
+Reading meaning is what the next section adds.
+
+You can pin a pull request to the top of its lane, and move one to a different lane by
+hand. A lane you choose holds until someone next acts on the pull request.
+
+A pull request with a Claude review in hand counts as begun: it moves from Not started
+(or Stalled) to Your turn, and stays there for as long as the session has been touched
+within `stalled_after_days`.
+
+## Claude's readings
+
+Turn on `[ai]` in `config.toml` and, after every sync, Claude reads the conversation of
+each pull request that changed and says who has the next move: you, the author, other
+reviewers, or something outside the review. A reading can then correct the lane:
+
+- An author who wrote "ready for another look" hands the turn to you, re-request or not.
+  One who wrote "still working on it" does not, even after pushing.
+- A pull request everyone agrees is waiting on a release, a decision, or another reviewer
+  moves to Blocked.
+- A mention that only says thanks stops counting as your turn.
+- An approval that came with requests ("approved, but please add a note") is your turn
+  if the pull request is yours.
+
+A row whose lane or reason comes from a reading carries a dotted **Claude's reading** tag;
+hover over it for what the rules alone said. The detail panel shows the reading in full,
+the comments it rests on (quoted from the cache, not from Claude), and a **Read again**
+button. "Changed by Claude's reading" in the left rail lists every such row, which is the
+quick way to audit it.
+
+A reading is limited in what it may do, because hiding something that waits on you costs
+more than showing something that does not:
+
+- To take a pull request out of Your turn, it must be at least as sure as the rules were.
+  To disturb an approval, it must be fully sure.
+- It cannot undo a plain fact: a review you started and never submitted, failing checks
+  or conflicts on your own pull request, a label that says blocked.
+- It never starts a review for you. An unstarted pull request stays in Not started unless
+  it is blocked; if the author says it is not ready, the row says so.
+- A stalled pull request comes back to Your turn only when the reading says it is waiting
+  on you, and is at least as sure of that as the rules were of where it stood. (It still
+  says how long it has been quiet.) One waiting on anyone else stays stalled, and the
+  reading only says what it has been waiting on.
+- A reading is of the pull request as it stood. Once the pull request changes, the old
+  reading is dropped until Claude has read it again.
+
+**Cost.** Each call runs Claude Code with no tools, in its safe mode, with the login already
+on the machine. With `model = "sonnet"` a reading costs about one cent, so a first pass
+over 60 pull requests is under a dollar, and later passes only read what changed.
+`haiku` costs about a twentieth of that, but writes at more length and claims more
+confidence than it should. `pr-app read` prints what a pass cost and the total so far.
+
+**What Claude is shown.** The pull request's description, its labels and reviews, the last
+40 things that happened, and the latest replies in open review threads, with bots left out.
+`pr-app read owner/repo#12 --print` shows exactly that for one pull request. Text hidden in
+HTML comments is removed first, the answer must fit a fixed form, and Claude has no tools,
+so the most a hostile comment can do is misplace its own pull request.
+
+## Claude reviews
+
+Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Review**
+button. One click:
+
+1. checks the pull request out, in a clone of the app's own under `var/`;
+2. starts a Claude Code session in your notes folder, with the checkout added to it,
+   and gives it the prompt from the default profile;
+3. runs that first pass in the background, with the model and effort the profile names.
+
+The row shows what is happening, and the detail panel shows the last few things Claude
+did. When the first pass ends, the row turns to **Review ready**. Click it to open the
+session in the Claude desktop app and carry on there; click it again later to jump back
+to the same session.
+
+| On the row | Meaning |
+|---|---|
+| Checking out, Reviewing | The first pass is under way. It can be stopped from the detail panel. |
+| Review ready | The first pass finished, and you have not opened it. |
+| Claude working | You carried on in the desktop app, and Claude is mid-turn there. |
+| Your move | Claude finished a turn there and is waiting for you. |
+| Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
+| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the detail panel. |
+
+### Profiles
+
+A profile is one way of starting a review: a prompt, a model, an effort level, the skills
+to use, and how the unattended first pass treats permissions. `config.example.toml`
+documents every setting. The detail panel lets you pick a profile, and override its model
+and effort, for one review.
+
+### Cost
+
+The first pass reports its exact cost when it ends, as Claude Code computes it. While it
+runs, and for any turns you take later in the desktop app, the figure is an estimate from
+token counts and list prices, and is marked "about". Prices for current models are built
+in; add or correct one under `[prices]`. `max_budget_usd` on a profile stops a first pass
+that reaches that amount.
+
+### Things to know
+
+- **The first pass is unattended.** Nobody is there to approve anything, so the profile's
+  `permission_mode` decides what Claude may do. Running a pull request's tests means running
+  its author's code on your machine.
+- **Sessions start in your notes folder, not in the checkout.** Claude Code runs the hooks
+  in a folder's own `.claude/settings.json` without asking when it is started there
+  unattended. Starting beside the checkout instead means a pull request cannot bring its
+  own hooks or instructions. (Checked with Claude Code 2.1.335.)
+- **The model and name carry over to the desktop app; effort and permission mode do not.**
+  Turns you take in the desktop app use its own settings.
+- **Checkouts are never overwritten.** A checkout with uncommitted changes or commits of
+  its own is left where it is, and the review is told so.
+- **Checkouts take space.** Each one is a full working tree (about 150 MB for
+  openedx-platform). Delete folders under `var/checkouts/` when you are done with them;
+  they are made again when needed.
+- **Sessions belong to one machine.** The notes folder can be shared between machines; the
+  list of sessions cannot.
+- **Removing a session from the list** only forgets it here. The Claude session, its
+  transcript and its notes stay.
+
+## How it finds things
+
+- **Tracked pull requests**: open ones where a review is requested from you or a team you
+  are on, ones you have reviewed or commented on, ones you wrote, and everything in the
+  repositories and epics you watch.
+- **Epics**: an epic is any issue that has sub-issues, whatever its labels. A pull request
+  belongs to an epic when an issue it is linked to sits under that epic. Formal links
+  ("Closes #12", the Development sidebar) are preferred; mentions in either direction are
+  used when there is no formal link, and are marked as inferred.
+- **Stacks**: GitHub's native stacks, pull requests that target another pull request's
+  branch, "depends on #12" style phrases in descriptions, and cross-repository pairs that
+  mention each other.
+
+## Where things are kept
+
+| Directory | Holds | Leaves this machine? |
+|---|---|---|
+| `var/` (`data_dir`) | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
+| `state/` (`state_dir`) | Your pins and lane changes for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
+| `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
+
+## Sensitive pull requests
+
+Pull requests in private repositories (and any repositories you list under `[sensitive]`)
+are treated as sensitive. Nothing about them is written to `state/`, not even their names.
+The web app and `list` hide both the repository and the title unless you ask to see them
+("Show names" in the web app, `--show-sensitive` on the command line), because the name of
+an advisory fork is itself a disclosure. Set `track = false` under `[sensitive]` on a
+machine that should not fetch them at all.
+
+Claude reads the conversations of sensitive pull requests only when `sensitive = true` is
+set under `[ai]`. The readings stay in `var/`, and while names are masked the page shows
+where a reading put the pull request but not what it said.
+
+A Claude review of a sensitive pull request works the same way, with three differences:
+it starts in a notes folder inside `var/` (`sensitive_notes_dir`) rather than in the one
+you share, its session name leaves out the pull request's title, and while names are
+masked the page shows its state and cost but not what Claude is doing.
+
+The web app listens on the loopback address only, refuses requests addressed to any other
+host name, and refuses writes that come from another site.
+
+## How the Claude integration works
+
+Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
+
+- **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...` starts a
+  session under an ID the app chooses, using the Claude Code login on the machine. The
+  prompt goes in on standard input. The process is detached, so a review keeps running if
+  the web app is restarted, and is picked up again from its log.
+- **Cost**: the run's JSON stream ends with `total_cost_usd`.
+- **Open in the desktop app**: `claude --desktop --resume <uuid>` hands the session over
+  as `local_<uuid>`. It needs a terminal, so the app runs it under a pseudo-terminal. It
+  refuses `--session-id`, `--model`, `--effort` and `--name`, which is why the desktop app
+  cannot start the session itself. On Linux it needs 2.1.335 or later; when the `claude`
+  on the PATH is older, the app uses the copy inside the desktop app for this one step.
+- **Return to it**: opening `claude://claude.ai/epitaxy/local_<uuid>` (with `xdg-open`, or
+  `open` on macOS) brings that session to the front.
+- **Afterwards**: the session's transcript under `~/.claude/projects/` says whether Claude
+  is mid-turn or waiting, and carries the token counts that later costs are estimated from.
+
+The link format and the transcript format are not documented, so they may change. Both are
+read defensively: if either stops working, sessions still start and finish, and only the
+jump back or the live state after hand-off is lost.
+
+`spikes/session_spike.py` is the experiment that first proved these pieces.
+
+## Development
+
+```bash
+uv run pytest
+```
+
+| Module | Job |
+|---|---|
+| `sync.py`, `queries.py`, `github.py` | Fetch from GitHub into the cache (`db.py`) |
+| `refs.py`, `grouping.py` | Find references in text; work out epics and stacks |
+| `status.py` | The lane rules, and how far a reading may change them |
+| `ai.py` | What Claude is shown, how it is asked, and the pass that keeps readings current |
+| `state.py` | Pins and lane changes, split between the shared and local stores |
+| `checkout.py` | Check a pull request out without touching your own clones |
+| `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
+| `sessions.py` | The list of review sessions, and the manager that starts and watches them |
+| `views.py` | Shape all of that for display |
+| `web.py`, `templates/`, `static/` | The web app |
+| `cli.py` | The `pr-app` command |
+
+`spikes/` holds throwaway experiments.

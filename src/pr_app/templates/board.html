@@ -1,0 +1,28 @@
+{% extends "layout.html" %}
+{% block title %}{{ board.shown }} pull requests{% endblock %}
+{% block body %}
+<header class="bar">
+  <a class="brand" href="/">pr-app</a>
+  <form class="search" method="get" action="/" role="search">
+    {% for name, value in filters.params(q=None).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <label class="visually-hidden" for="q">Find a pull request</label>
+    <input id="q" type="search" name="q" value="{{ filters.query or '' }}" placeholder="Find by title, repository, or person" autocomplete="off">
+  </form>
+  <div class="sync" id="sync" data-last="{{ sync.last_sync or '' }}" data-running="{{ 'true' if sync.running else 'false' }}" data-generation="{{ sync.generation }}">
+    <span id="sync-text" role="status">
+      {%- if sync.running and sync.phase == "read" %}Claude is reading{% if sync.progress %} {{ sync.progress }}{% endif %}…
+      {%- elif sync.running %}Syncing with GitHub…
+      {%- elif sync.error %}Sync failed: {{ sync.error }}
+      {%- elif sync.read_error %}Synced, but Claude could not read: {{ sync.read_error }}
+      {%- elif board.synced %}Synced {{ board.synced }} ago
+      {%- else %}Never synced{% endif -%}
+    </span>
+    <form method="post" action="/sync" data-sync><button type="submit">Sync now</button></form>
+  </div>
+</header>
+<p id="notice" class="notice" role="alert" hidden></p>
+<div id="board">
+{% include "_board.html" %}
+</div>
+<aside id="drawer" class="drawer" hidden aria-label="Pull request details" tabindex="-1"></aside>
+{% endblock %}

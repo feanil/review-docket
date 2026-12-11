@@ -1,0 +1,551 @@
+"""Everything that touches Claude Code: its command line, its output, and its transcripts.
+
+Three facts shape this module, all checked against Claude Code 2.1.335:
+
+- `claude -p --session-id <uuid>` starts a session under an ID we choose, and its
+  JSON stream ends with the exact cost. That is how a review is started.
+- `claude --desktop --resume <uuid>` hands that session to the Claude desktop app.
+  It refuses `--session-id`, `--model`, `--effort` and `--name`, so the desktop app
+  cannot start the session itself. It needs a terminal, so it runs under a
+  pseudo-terminal here.
+- Once a session continues in the desktop app, the only record of what happens is
+  its transcript, which carries token counts but no cost. Cost from then on is an
+  estimate from list prices.
+
+The transcript format and the `claude://` link are not documented, so everything
+that reads them fails soft: a session whose transcript cannot be read simply shows
+no live state.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import Price
+
+HANDOFF_TIMEOUT = 45
+ACTIVITY_KEPT = 8
+TEXT_WIDTH = 220
+
+# Dollars per million tokens: input, output, cache read, 5-minute cache write, 1-hour cache write.
+# From Anthropic's published prices in December 2026. Override or add models under [prices].
+BUILT_IN_PRICES: dict[str, Price] = {
+    "claude-fable-5-2": Price(8, 40, 0.20, 10, 16),
+    "claude-mythos-5-2": Price(8, 40, 0.20, 10, 16),
+    "claude-fable-5-1": Price(10, 50, 0.25, 12.5, 20),
+    "claude-mythos-5-1": Price(10, 50, 0.25, 12.5, 20),
+    "claude-fable-5": Price(10, 50, 1.0, 12.5, 20),
+    "claude-mythos-5": Price(10, 50, 1.0, 12.5, 20),
+    "claude-opus-5-5": Price(4, 20, 0.20, 5, 8),
+    "claude-sonnet-5-5": Price(2, 10, 0.10, 2.5, 4),
+    "claude-haiku-5-5": Price(0.10, 0.50, 0.01, 0.125, 0.20),
+}
+# Models whose price steps up for long prompts: (prompt tokens above which it applies, multiplier).
+LONG_PROMPT_RATES = {"claude-haiku-5-5": (100_000, 5.0)}
+
+
+# ------------------------------------------------------------ environment
+
+
+def child_env(environ: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for a Claude Code process we start.
+
+    When this app was itself started from inside a Claude session, that session's
+    variables would make the new one behave as its child (some of them switch off
+    the login the user has). Drop them so the result is the same as starting the
+    app from a plain terminal.
+    """
+    env = dict(os.environ if environ is None else environ)
+    if "CLAUDECODE" in env or "CLAUDE_CODE_ENTRYPOINT" in env:
+        env = {
+            key: value
+            for key, value in env.items()
+            if not key.startswith(("CLAUDE", "ANTHROPIC", "MCP_")) and key != "AI_AGENT"
+        }
+    return env
+
+
+def claude_home(environ: dict[str, str] | None = None) -> Path:
+    env = os.environ if environ is None else environ
+    return Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def desktop_home(environ: dict[str, str] | None = None) -> Path:
+    """Where the Claude desktop app keeps its own data."""
+    env = os.environ if environ is None else environ
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Claude"
+    return Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude"
+
+
+# ---------------------------------------------------------------- starting
+
+
+def start_command(
+    claude: str,
+    *,
+    session_id: str,
+    name: str,
+    model: str,
+    effort: str,
+    permission_mode: str,
+    add_dirs: tuple[Path, ...] = (),
+    allowed_tools: tuple[str, ...] = (),
+    max_budget_usd: float | None = None,
+) -> list[str]:
+    """The command that runs a first pass. The prompt goes in on standard input.
+
+    Standard input, not an argument: `--add-dir` and `--allowedTools` each take any
+    number of values, so a prompt placed after them would be read as one more.
+    """
+    command = [
+        claude, "-p",
+        "--session-id", session_id,
+        "--name", name,
+        "--model", model,
+        "--effort", effort,
+        "--permission-mode", permission_mode,
+        "--output-format", "stream-json", "--verbose",
+    ]
+    if max_budget_usd is not None:
+        command += ["--max-budget-usd", f"{max_budget_usd:g}"]
+    if allowed_tools:
+        command += ["--allowedTools", *allowed_tools]
+    if add_dirs:
+        command += ["--add-dir", *(str(path) for path in add_dirs)]
+    return command
+
+
+def session_name(repo: str, number: int, title: str, *, sensitive: bool) -> str:
+    """The name the session carries in Claude's own lists.
+
+    A sensitive pull request's title can describe the flaw it fixes, so it is left out.
+    """
+    name = f"Review {repo.split('/')[-1]}#{number}"
+    if not sensitive and title.strip():
+        name += f": {title}"
+    name = "".join(char if char.isprintable() else " " for char in name)
+    name = " ".join(name.split())
+    return name if len(name) <= 110 else name[:109] + "…"
+
+
+def process_runs_session(pid: int, session_id: str) -> bool:
+    """Say whether `pid` is still the process we started for this session.
+
+    Process IDs are reused, so being alive is not enough: the session ID has to be
+    on its command line.
+    """
+    if pid <= 0:
+        return False
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        return session_id.encode() in raw
+    except FileNotFoundError:
+        if Path("/proc/self").exists():
+            return False
+    except OSError:
+        return False
+    try:  # no /proc (macOS)
+        shown = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return session_id in shown.stdout
+
+
+# ---------------------------------------------------- reading what it wrote
+
+
+@dataclass
+class Usage:
+    """Token counts for one model."""
+
+    input: int = 0
+    output: int = 0
+    cache_read: int = 0
+    cache_write_5m: int = 0
+    cache_write_1h: int = 0
+    long_prompt_input: int = 0      # the same kinds again, for prompts past a price step
+    long_prompt_output: int = 0
+    long_prompt_cache_read: int = 0
+    long_prompt_cache_write_5m: int = 0
+    long_prompt_cache_write_1h: int = 0
+
+    @property
+    def total(self) -> int:
+        return sum(vars(self).values())
+
+    def add(self, model: str, raw: dict) -> None:
+        cache = raw.get("cache_creation") or {}
+        write_1h = int(cache.get("ephemeral_1h_input_tokens") or 0)
+        write_5m = int(cache.get("ephemeral_5m_input_tokens") or 0)
+        written = int(raw.get("cache_creation_input_tokens") or 0)
+        if written > write_1h + write_5m:      # no breakdown given: price it as the cheaper kind
+            write_5m = written - write_1h
+        counts = {
+            "input": int(raw.get("input_tokens") or 0),
+            "output": int(raw.get("output_tokens") or 0),
+            "cache_read": int(raw.get("cache_read_input_tokens") or 0),
+            "cache_write_5m": write_5m,
+            "cache_write_1h": write_1h,
+        }
+        step = LONG_PROMPT_RATES.get(_base_model(model))
+        prompt = counts["input"] + counts["cache_read"] + write_5m + write_1h
+        prefix = "long_prompt_" if step and prompt > step[0] else ""
+        for kind, count in counts.items():
+            setattr(self, prefix + kind, getattr(self, prefix + kind) + count)
+
+
+@dataclass(frozen=True)
+class Activity:
+    at: str | None
+    text: str
+
+
+@dataclass
+class Reading:
+    """What has been learned so far from a stream of Claude Code messages.
+
+    Feed it lines from a headless run's JSON stream, or from a session transcript:
+    the two share the shape of the messages inside.
+    """
+
+    since: str | None = None                 # ignore usage and turns at or before this time
+    usage: dict[str, Usage] = field(default_factory=dict)
+    activity: deque = field(default_factory=lambda: deque(maxlen=ACTIVITY_KEPT))
+    last_kind: str | None = None             # 'ended', 'tool', or 'prompt': how the latest message left things
+    last_at: str | None = None
+    model: str | None = None
+    result: dict | None = None
+    _open_id: str | None = None
+    _open_model: str | None = None
+    _open_usage: dict | None = None
+
+    def feed(self, line: bytes | str, seen_at: str | None = None) -> None:
+        """Take in one line. `seen_at` dates messages that carry no time of their own."""
+        if isinstance(line, str):
+            line = line.encode()
+        # Transcripts hold very large lines that are of no interest. Skip them unparsed.
+        if not any(marker in line for marker in (b'"assistant"', b'"user"', b'"result"', b'"init"')):
+            return
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(entry, dict):
+            return
+        kind = entry.get("type")
+        if kind == "system" and entry.get("subtype") == "init":
+            self.model = entry.get("model") or self.model
+        elif kind == "result":
+            self._close()
+            self.result = entry
+        elif kind in ("assistant", "user"):
+            self._message(kind, entry, seen_at)
+
+    def finish(self) -> None:
+        """Count the message still being assembled. Call when no more lines are coming for now."""
+        self._close()
+
+    def _message(self, kind: str, entry: dict, seen_at: str | None) -> None:
+        at = entry.get("timestamp")
+        if self.since and at and at <= self.since:
+            return
+        at = at or seen_at
+        message = entry.get("message")
+        if not isinstance(message, dict) or entry.get("isMeta"):
+            return
+        sidechain = bool(entry.get("isSidechain") or entry.get("parent_tool_use_id"))
+        content = message.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+
+        if kind == "assistant":
+            # One reply is written as several entries, each repeating the reply's token counts.
+            if message.get("id") != self._open_id:
+                self._close()
+                self._open_id = message.get("id")
+            self._open_model = message.get("model") or self._open_model
+            if isinstance(message.get("usage"), dict):
+                self._open_usage = message["usage"]
+            if sidechain:
+                return
+            self.model = self.model or message.get("model")
+            for block in blocks:
+                text = _describe(block)
+                if text:
+                    self.activity.append(Activity(at, text))
+            stop = message.get("stop_reason")
+            if any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks) or stop == "tool_use":
+                self.last_kind = "tool"
+            elif stop:
+                self.last_kind = "ended"
+            self.last_at = at or self.last_at
+        elif not sidechain:
+            text = " ".join(
+                block.get("text", "") for block in blocks if isinstance(block, dict) and block.get("type") == "text"
+            )
+            self.last_kind = "ended" if "[Request interrupted" in text else "prompt"
+            self.last_at = at or self.last_at
+
+    def _close(self) -> None:
+        if self._open_usage is not None and self._open_model:
+            self.usage.setdefault(self._open_model, Usage()).add(self._open_model, self._open_usage)
+        self._open_id = self._open_model = self._open_usage = None
+
+
+def _describe(block) -> str | None:
+    """One line saying what a piece of Claude's reply did."""
+    if not isinstance(block, dict):
+        return None
+    if block.get("type") == "text":
+        text = " ".join(str(block.get("text") or "").split())
+        return _clip(text) if text else None
+    if block.get("type") != "tool_use":
+        return None
+    name = str(block.get("name") or "a tool")
+    given = block.get("input") if isinstance(block.get("input"), dict) else {}
+    if name == "Bash":
+        return _clip("$ " + " ".join(str(given.get("command") or "").split()))
+    if name in ("Read", "Edit", "Write", "NotebookEdit"):
+        verb = {"Read": "Read", "Write": "Wrote", "Edit": "Edited", "NotebookEdit": "Edited"}[name]
+        return _clip(f"{verb} {given.get('file_path') or given.get('notebook_path') or 'a file'}")
+    if name in ("Grep", "Glob"):
+        return _clip(f"Searched for {given.get('pattern') or '?'}")
+    if name in ("Agent", "Task"):
+        return _clip(f"Started a helper: {given.get('description') or 'no description'}")
+    if name == "Skill":
+        return _clip(f"Loaded the {given.get('skill') or '?'} skill")
+    return _clip(f"Used {name}")
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= TEXT_WIDTH else text[: TEXT_WIDTH - 1] + "…"
+
+
+class Follower:
+    """Reads a growing file a chunk at a time, handing each complete line to a Reading."""
+
+    def __init__(self, reading: Reading) -> None:
+        self.reading = reading
+        self._offsets: dict[Path, int] = {}
+        self._partial: dict[Path, bytes] = {}
+
+    def read(self, path: Path, seen_at: str | None = None) -> bool:
+        """Read whatever `path` has gained. Returns whether there was anything new."""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return False
+        offset = self._offsets.get(path, 0)
+        if size < offset:          # the file was replaced by a shorter one; start over
+            offset = 0
+            self._partial.pop(path, None)
+        if size == offset:
+            return False
+        try:
+            with path.open("rb") as handle:
+                handle.seek(offset)
+                data = handle.read(size - offset)
+        except OSError:
+            return False
+        self._offsets[path] = offset + len(data)
+        lines = (self._partial.pop(path, b"") + data).split(b"\n")
+        if lines[-1]:
+            self._partial[path] = lines[-1]
+        for line in lines[:-1]:
+            if line:
+                self.reading.feed(line, seen_at)
+        return True
+
+
+def find_transcript(session_id: str, home: Path | None = None) -> Path | None:
+    """Find a session's transcript. Claude Code files it under a folder named for the working directory."""
+    projects = (home or claude_home()) / "projects"
+    try:
+        return next(iter(projects.glob(f"*/{session_id}.jsonl")), None)
+    except OSError:
+        return None
+
+
+def helper_transcripts(transcript: Path) -> list[Path]:
+    """The transcripts of helpers (subagents) a session started. Their tokens count toward its cost."""
+    try:
+        return sorted((transcript.parent / transcript.stem / "subagents").glob("*.jsonl"))
+    except OSError:
+        return []
+
+
+# -------------------------------------------------------------------- cost
+
+
+@dataclass(frozen=True)
+class Estimate:
+    usd: float
+    tokens: int
+    unpriced: tuple[str, ...]      # models that were used but have no known price
+
+
+def estimate_cost(usage: dict[str, Usage], prices: tuple[tuple[str, Price], ...] = ()) -> Estimate:
+    """Work out what token counts cost at list prices."""
+    table = {**BUILT_IN_PRICES, **dict(prices)}
+    total = 0.0
+    tokens = 0
+    unpriced = []
+    for model, used in usage.items():
+        tokens += used.total
+        price = _price_for(model, table)
+        if price is None:
+            if used.total:
+                unpriced.append(model)
+            continue
+        step = LONG_PROMPT_RATES.get(_base_model(model), (0, 1.0))[1]
+        for kind in ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h"):
+            rate = getattr(price, kind)
+            total += getattr(used, kind) * rate + getattr(used, "long_prompt_" + kind) * rate * step
+    return Estimate(usd=total / 1_000_000, tokens=tokens, unpriced=tuple(sorted(unpriced)))
+
+
+def _base_model(model: str) -> str:
+    """Strip what Claude Code and the API append to a model name: `[1m]`, a date."""
+    model = model.split("[")[0]
+    return re.sub(r"-\d{8}$", "", model)
+
+
+def _price_for(model: str, table: dict[str, Price]) -> Price | None:
+    if model in table:
+        return table[model]
+    return table.get(_base_model(model))
+
+
+# ---------------------------------------------------------- the desktop app
+
+
+@dataclass(frozen=True)
+class Opened:
+    ok: bool
+    message: str = ""
+
+
+def desktop_knows(session_id: str, home: Path | None = None) -> bool:
+    """Say whether the desktop app already lists this session."""
+    sessions = (home or desktop_home()) / "claude-code-sessions"
+    try:
+        return next(iter(sessions.glob(f"*/*/local_{session_id}.json")), None) is not None
+    except OSError:
+        return False
+
+
+def desktop_link(session_id: str) -> str:
+    return f"claude://claude.ai/epitaxy/local_{session_id}"
+
+
+def focus_in_desktop(session_id: str, run=subprocess.run) -> Opened:
+    """Bring a session the desktop app already lists to the front."""
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    if shutil.which(opener) is None:
+        return Opened(False, f"Could not find `{opener}`, which opens links to the Claude desktop app.")
+    try:
+        done = run(
+            [opener, desktop_link(session_id)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, env=child_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return Opened(False, f"Could not open the Claude desktop app: {error}")
+    return Opened(done.returncode == 0, "" if done.returncode == 0 else "The Claude desktop app did not accept the link.")
+
+
+def bundled_claudes(home: Path | None = None) -> list[str]:
+    """Copies of Claude Code that the desktop app ships, newest first.
+
+    The desktop app keeps its own copy up to date, so it can be newer than the one
+    on the PATH, and on Linux only 2.1.335 and later can hand a session over.
+    """
+    root = (home or desktop_home()) / "claude-code"
+    found = []
+    try:
+        candidates = [*root.glob("*/claude"), *root.glob("*/*/claude")]
+    except OSError:
+        return []
+    for path in candidates:
+        version = tuple(int(part) for part in re.findall(r"\d+", path.relative_to(root).parts[0]))
+        if path.is_file() and os.access(path, os.X_OK):
+            found.append((version, str(path)))
+    return [path for _, path in sorted(found, reverse=True)]
+
+
+def hand_to_desktop(claude: str, session_id: str, cwd: Path, *, fallbacks: list[str] | None = None) -> Opened:
+    """Hand a session to the Claude desktop app, which opens it.
+
+    Tries the configured command first, then the copies the desktop app ships.
+    """
+    tried = []
+    last = "Claude Code is not installed where this app can find it."
+    for command in [claude, *(bundled_claudes() if fallbacks is None else fallbacks)]:
+        resolved = shutil.which(command)
+        if resolved is None or resolved in tried:
+            continue
+        tried.append(resolved)
+        code, output = _run_in_terminal([resolved, "--desktop", "--resume", session_id], cwd)
+        if code == 0:
+            return Opened(True)
+        last = output or f"`claude --desktop` exited with status {code}."
+    return Opened(False, last)
+
+
+def _run_in_terminal(command: list[str], cwd: Path, timeout: float = HANDOFF_TIMEOUT) -> tuple[int, str]:
+    """Run a command that insists on a terminal, and return its exit status and what it printed."""
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen(
+            command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
+            env=child_env(), start_new_session=True, close_fds=True,
+        )
+    except OSError as error:
+        os.close(master)
+        os.close(slave)
+        return 127, str(error)
+    os.close(slave)
+    chunks: list[bytes] = []
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    data = os.read(master, 4096)
+                except OSError:      # the terminal closed: the command is finishing
+                    break
+                if not data:
+                    break
+                if sum(len(chunk) for chunk in chunks) < 16_000:
+                    chunks.append(data)
+            elif process.poll() is not None:
+                break
+        try:
+            code = process.wait(timeout=max(0.0, min(5.0, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+            return 124, "Claude Code did not finish opening the session in time."
+        return code, _plain(b"".join(chunks))
+    finally:
+        os.close(master)
+
+
+def _plain(raw: bytes) -> str:
+    """Terminal output as one plain line: no colour codes, no cursor movement."""
+    text = raw.decode("utf-8", errors="replace")
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[=>]", "", text)
+    return " ".join(text.replace("\r", "\n").split())[:600]

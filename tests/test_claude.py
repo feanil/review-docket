@@ -1,0 +1,266 @@
+import json
+
+import pytest
+
+from pr_app import claude
+from pr_app.claude import Follower, Reading, Usage, estimate_cost
+from pr_app.config import Price
+
+
+def assistant(message_id, blocks, *, at=None, model="claude-opus-5-5", stop=None, usage=None, **extra):
+    entry = {
+        "type": "assistant",
+        "message": {"id": message_id, "model": model, "content": blocks, "stop_reason": stop, "usage": usage or {}},
+        **extra,
+    }
+    if at:
+        entry["timestamp"] = at
+    return json.dumps(entry)
+
+
+def user(blocks, *, at=None, **extra):
+    entry = {"type": "user", "message": {"content": blocks}, **extra}
+    if at:
+        entry["timestamp"] = at
+    return json.dumps(entry)
+
+
+def text(words):
+    return {"type": "text", "text": words}
+
+
+def tool(name, **given):
+    return {"type": "tool_use", "name": name, "input": given}
+
+
+# ------------------------------------------------------------- reading
+
+
+def test_reads_a_headless_run_to_its_result():
+    reading = Reading()
+    for line in [
+        json.dumps({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "session_id": "s"}),
+        assistant("m1", [tool("Bash", command="git  diff\n--stat")], stop="tool_use", usage={"input_tokens": 10, "output_tokens": 5}),
+        user([{"type": "tool_result", "content": "a.py | 2 +-"}]),
+        assistant("m2", [text("All done.")], stop="end_turn", usage={"input_tokens": 20, "output_tokens": 7}),
+        json.dumps({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 1.25, "num_turns": 2}),
+    ]:
+        reading.feed(line, seen_at="2030-01-01T00:00:00Z")
+    assert reading.model == "claude-opus-5-5"
+    assert reading.result["total_cost_usd"] == 1.25
+    assert reading.last_kind == "ended"
+    assert [item.text for item in reading.activity] == ["$ git diff --stat", "All done."]
+    assert reading.activity[0].at == "2030-01-01T00:00:00Z"
+    assert reading.usage["claude-opus-5-5"].input == 30
+    assert reading.usage["claude-opus-5-5"].output == 12
+
+
+def test_counts_a_reply_once_however_many_entries_it_is_written_as():
+    """A transcript writes one entry per piece of a reply, each repeating the reply's token counts."""
+    reading = Reading()
+    usage = {"input_tokens": 100, "output_tokens": 40, "cache_read_input_tokens": 1000}
+    reading.feed(assistant("m1", [text("Looking.")], usage=usage, at="2030-01-01T00:00:01.000Z"))
+    reading.feed(assistant("m1", [tool("Read", file_path="/x/a.py")], usage=usage, stop="tool_use", at="2030-01-01T00:00:02.000Z"))
+    reading.finish()
+    counted = reading.usage["claude-opus-5-5"]
+    assert (counted.input, counted.output, counted.cache_read) == (100, 40, 1000)
+    assert reading.last_kind == "tool"
+    assert [item.text for item in reading.activity] == ["Looking.", "Read /x/a.py"]
+
+
+def test_ignores_everything_up_to_the_cutoff():
+    reading = Reading(since="2030-01-01T10:00:00Z")
+    reading.feed(assistant("m1", [text("First pass.")], stop="end_turn", usage={"output_tokens": 500}, at="2030-01-01T09:59:59.500Z"))
+    # Written in the same second the first pass ended: still the first pass.
+    reading.feed(assistant("m2", [text("Summary.")], stop="end_turn", usage={"output_tokens": 500}, at="2030-01-01T10:00:00.900Z"))
+    reading.finish()
+    assert reading.usage == {}
+    assert reading.last_kind is None
+
+    reading.feed(user([text("And the tests?")], at="2030-01-01T10:05:00.000Z"))
+    assert reading.last_kind == "prompt"
+    reading.feed(assistant("m3", [text("They pass.")], stop="end_turn", usage={"output_tokens": 30}, at="2030-01-01T10:05:09.000Z"))
+    reading.finish()
+    assert reading.last_kind == "ended"
+    assert reading.last_at == "2030-01-01T10:05:09.000Z"
+    assert reading.usage["claude-opus-5-5"].output == 30
+
+
+def test_an_interrupted_turn_is_waiting_not_working():
+    reading = Reading()
+    reading.feed(assistant("m1", [tool("Bash", command="pytest")], stop="tool_use"))
+    assert reading.last_kind == "tool"
+    reading.feed(user([text("[Request interrupted by user for tool use]")]))
+    assert reading.last_kind == "ended"
+
+
+def test_helpers_add_to_the_cost_but_not_to_the_state():
+    reading = Reading()
+    reading.feed(assistant("m1", [text("Done.")], stop="end_turn", usage={"output_tokens": 10}))
+    reading.feed(assistant("h1", [tool("Grep", pattern="TODO")], stop="tool_use", usage={"output_tokens": 99},
+                           model="claude-haiku-5-5", isSidechain=True))
+    reading.finish()
+    assert reading.last_kind == "ended"
+    assert [item.text for item in reading.activity] == ["Done."]
+    assert reading.usage["claude-haiku-5-5"].output == 99
+
+
+def test_skips_lines_it_cannot_use():
+    reading = Reading()
+    for line in ["not json", '{"type": "api-request-blob", "message": "assistant"}', '["assistant"]', user([text("hi")], isMeta=True)]:
+        reading.feed(line)
+    assert reading.last_kind is None and reading.usage == {} and not reading.activity
+
+
+def test_follower_reads_only_what_is_new_and_waits_for_whole_lines(tmp_path):
+    path = tmp_path / "log.jsonl"
+    reading = Reading()
+    follower = Follower(reading)
+    assert follower.read(path) is False                      # not there yet
+
+    first = assistant("m1", [text("One.")], stop="end_turn")
+    second = assistant("m2", [text("Two.")], stop="end_turn")
+    path.write_text(first + "\n" + second[:25])
+    assert follower.read(path) is True
+    assert [item.text for item in reading.activity] == ["One."]
+    assert follower.read(path) is False                      # nothing new
+
+    with path.open("a") as handle:
+        handle.write(second[25:] + "\n")
+    assert follower.read(path) is True
+    assert [item.text for item in reading.activity] == ["One.", "Two."]
+
+
+# ---------------------------------------------------------------- cost
+
+
+def test_estimate_matches_what_claude_code_charged_for_a_real_run():
+    """Token counts and cost from a real Haiku 5.5 run on 2026-12-11."""
+    usage = Usage()
+    usage.add("claude-haiku-5-5", {
+        "input_tokens": 2, "output_tokens": 6, "cache_read_input_tokens": 12328, "cache_creation_input_tokens": 23457,
+        "cache_creation": {"ephemeral_1h_input_tokens": 23457, "ephemeral_5m_input_tokens": 0},
+    })
+    estimate = estimate_cost({"claude-haiku-5-5": usage})
+    assert estimate.usd == pytest.approx(0.00481788)
+    assert estimate.tokens == 2 + 6 + 12328 + 23457
+    assert estimate.unpriced == ()
+
+
+def test_estimate_names_models_it_has_no_price_for():
+    known, unknown = Usage(), Usage()
+    known.add("claude-opus-5-5", {"input_tokens": 1_000_000})
+    unknown.add("claude-next-9", {"output_tokens": 500})
+    estimate = estimate_cost({"claude-opus-5-5": known, "claude-next-9": unknown})
+    assert estimate.usd == pytest.approx(4.0)
+    assert estimate.unpriced == ("claude-next-9",)
+    assert estimate.tokens == 1_000_500
+
+
+def test_configured_prices_override_and_extend_the_built_in_ones():
+    usage = Usage()
+    usage.add("claude-next-9", {"input_tokens": 1_000_000, "output_tokens": 1_000_000})
+    prices = (("claude-next-9", Price(input=3, output=15, cache_read=0.3, cache_write_5m=3.75, cache_write_1h=6)),)
+    assert estimate_cost({"claude-next-9": usage}, prices).usd == pytest.approx(18.0)
+
+
+def test_model_names_with_a_suffix_still_find_their_price():
+    usage = Usage()
+    usage.add("claude-opus-5-5[1m]", {"output_tokens": 1_000_000})
+    assert estimate_cost({"claude-opus-5-5[1m]": usage}).usd == pytest.approx(20.0)
+
+
+def test_long_prompts_cost_more_on_models_that_step_up():
+    short, long = Usage(), Usage()
+    short.add("claude-haiku-5-5", {"input_tokens": 100_000, "output_tokens": 1000})
+    long.add("claude-haiku-5-5", {"input_tokens": 100_001, "output_tokens": 1000})
+    assert estimate_cost({"claude-haiku-5-5": short}).usd == pytest.approx(0.0105)
+    assert estimate_cost({"claude-haiku-5-5": long}).usd == pytest.approx(0.0525005)
+
+
+def test_cache_writes_without_a_breakdown_are_priced_as_the_cheaper_kind():
+    usage = Usage()
+    usage.add("claude-opus-5-5", {"cache_creation_input_tokens": 1_000_000})
+    assert estimate_cost({"claude-opus-5-5": usage}).usd == pytest.approx(5.0)
+
+
+# ------------------------------------------------------- command line
+
+
+def test_start_command_keeps_the_prompt_off_the_command_line():
+    command = claude.start_command(
+        "claude", session_id="1111", name="Review x#1", model="opus", effort="high", permission_mode="auto",
+        add_dirs=("/code/pr-1",), allowed_tools=("Bash(git *)", "Edit"), max_budget_usd=7.5,
+    )
+    assert command[:2] == ["claude", "-p"]
+    assert command[command.index("--session-id") + 1] == "1111"
+    assert command[command.index("--max-budget-usd") + 1] == "7.5"
+    assert command[command.index("--allowedTools") + 1:command.index("--add-dir")] == ["Bash(git *)", "Edit"]
+    # --add-dir takes any number of values, so nothing may follow it.
+    assert command[-2:] == ["--add-dir", "/code/pr-1"]
+    assert "--dangerously-skip-permissions" not in command
+
+
+def test_session_names_leave_out_the_title_of_a_sensitive_pull_request():
+    assert claude.session_name("openedx/core", 12, "Fix\tthe\nparser ", sensitive=False) == "Review core#12: Fix the parser"
+    assert claude.session_name("openedx/core-ghsa-1", 3, "SQL injection in search", sensitive=True) == "Review core-ghsa-1#3"
+    assert len(claude.session_name("o/r", 1, "x" * 500, sensitive=False)) == 110
+
+
+def test_child_environment_drops_a_parent_claude_session():
+    inside = {"PATH": "/bin", "HOME": "/h", "CLAUDECODE": "1", "CLAUDE_CODE_SIMPLE": "1", "ANTHROPIC_BASE_URL": "x",
+              "MCP_TIMEOUT": "1", "AI_AGENT": "claude"}
+    assert claude.child_env(inside) == {"PATH": "/bin", "HOME": "/h"}
+    # Started from a plain terminal, the user's own settings are passed through untouched.
+    plain = {"PATH": "/bin", "ANTHROPIC_API_KEY": "k", "CLAUDE_CONFIG_DIR": "/elsewhere"}
+    assert claude.child_env(plain) == plain
+
+
+def test_finds_transcripts_and_desktop_records_by_session_id(tmp_path):
+    session = "0a0a0a0a-1111-2222-3333-444444444444"
+    transcript = tmp_path / "claude" / "projects" / "-home-me-reviews" / f"{session}.jsonl"
+    helper = transcript.parent / session / "subagents" / "agent-1.jsonl"
+    helper.parent.mkdir(parents=True)
+    transcript.write_text("")
+    helper.write_text("")
+    assert claude.find_transcript(session, tmp_path / "claude") == transcript
+    assert claude.find_transcript("ffffffff-1111-2222-3333-444444444444", tmp_path / "claude") is None
+    assert claude.helper_transcripts(transcript) == [helper]
+
+    record = tmp_path / "desktop" / "claude-code-sessions" / "acct" / "org" / f"local_{session}.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{}")
+    assert claude.desktop_knows(session, tmp_path / "desktop") is True
+    assert claude.desktop_knows("ffffffff-1111-2222-3333-444444444444", tmp_path / "desktop") is False
+    assert claude.desktop_link(session) == f"claude://claude.ai/epitaxy/local_{session}"
+
+
+def test_handing_over_falls_back_to_a_newer_claude(tmp_path):
+    """The command on the PATH may be too old to hand a session over; the desktop app ships a newer one."""
+    old = tmp_path / "old-claude"
+    old.write_text("#!/bin/sh\necho \"--desktop isn't available on this platform\"\nexit 1\n")
+    new = tmp_path / "new-claude"
+    new.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/args\necho Opening session\nexit 0\n")
+    old.chmod(0o755)
+    new.chmod(0o755)
+
+    opened = claude.hand_to_desktop(str(old), "abc", tmp_path, fallbacks=[str(new)])
+    assert opened.ok
+    assert (tmp_path / "args").read_text().strip() == "--desktop --resume abc"
+
+    refused = claude.hand_to_desktop(str(old), "abc", tmp_path, fallbacks=[])
+    assert not refused.ok
+    assert "isn't available on this platform" in refused.message
+
+    missing = claude.hand_to_desktop(str(tmp_path / "nope"), "abc", tmp_path, fallbacks=[])
+    assert not missing.ok and "not installed" in missing.message
+
+
+def test_bundled_copies_are_listed_newest_first(tmp_path):
+    for version in ("2.1.99", "2.1.335", "2.1.400"):
+        binary = tmp_path / "claude-code" / version / "abc123" / "claude"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o755)
+    found = claude.bundled_claudes(tmp_path)
+    assert [path.split("/")[-3] for path in found] == ["2.1.400", "2.1.335", "2.1.99"]

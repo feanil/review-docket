@@ -1,0 +1,164 @@
+{% from "_parts.html" import court, pin_button %}
+{% set view = detail.view %}
+{% set status = view.status %}
+<article class="detail" data-id="{{ view.id }}">
+  <header class="detail-head">
+    <p class="ref">{{ view.ref }}{% if view.url %} <a href="{{ view.url }}" target="_blank" rel="noopener">Open on GitHub</a>{% endif %}</p>
+    <h1>{{ view.title }}</h1>
+  </header>
+
+  <section class="standing" aria-label="Where it stands">
+    <p class="standing-lane">{{ court(view.lane) }}{{ detail.lanes[view.lane] }}{% if status.overridden %} <span class="tag">moved by you</span>{% elif status.read == "moved" %} <span class="tag tag-read">Claude's reading</span>{% endif %}{% if status.confidence == "low" %} <span class="tag tag-unsure">unsure</span>{% endif %}</p>
+    <p class="standing-reason">{{ status.reason }}</p>
+    {% if status.evidence %}
+    <ul class="evidence">
+      {% for item in status.evidence %}
+      <li>{% if item.url and not view.hidden %}<a href="{{ item.url }}" target="_blank" rel="noopener">{{ item.text }}</a>{% elif not view.hidden %}{{ item.text }}{% else %}Hidden while masked{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% set reading = detail.reading %}
+    {% if reading %}
+    <div class="reading reading-{{ reading.state }}">
+      <h2>Claude's reading of the conversation</h2>
+      {% if reading.state == "read" %}
+        <p><strong>{{ reading.move }}</strong>{% if reading.waiting_on %} Waiting on {{ reading.waiting_on }}.{% endif %} <span class="tag">{{ reading.confidence }} confidence</span></p>
+        {% if view.hidden %}<p class="fine">Its reasons are hidden while masked.</p>{% else %}<p class="reading-reason">{{ reading.reason }}</p>{% endif %}
+        {% if reading.quotes %}
+        <ul class="evidence">
+          {% for who, when, text, url, spoken in reading.quotes %}
+          <li>@{{ who }}{% if spoken %}, {{ when }} ago: {% if url %}<a href="{{ url }}" target="_blank" rel="noopener">“{{ text }}”</a>{% else %}“{{ text }}”{% endif %}{% else %} {{ text }} {{ when }} ago.{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if not reading.current %}<p class="fine">Out of date: the pull request has changed since Claude read it, so this reading is not being used. It is read again after each sync.</p>
+        {% elif reading.effect %}<p class="fine">{{ reading.effect }}{% if reading.rules_reason and not view.hidden %} The rules alone say: {{ reading.rules_reason }}{% endif %}</p>
+        {% else %}<p class="fine">The lane and the reason above are the rules' own; this reading did not change them.</p>{% endif %}
+        <p class="fine">Read {{ reading.read }} ago{% if reading.model %} by {{ reading.model }}{% endif %}{% if reading.cost %}, for {{ reading.cost }}{% endif %}.</p>
+      {% elif reading.state == "failed" %}
+        <p class="session-error">Claude could not read this {{ reading.read }} ago{% if reading.error %}: {{ reading.error }}{% else %}.{% endif %}</p>
+      {% elif reading.state == "withheld" %}
+        <p class="fine">Not read: this pull request is sensitive, and <code>sensitive</code> under <code>[ai]</code> is off.</p>
+      {% else %}
+        <p class="fine">Not read yet. Conversations are read after each sync.</p>
+      {% endif %}
+      {% if reading.state != "withheld" %}
+      <form method="post" action="/pr/{{ view.id }}/read" data-sync><button type="submit">{{ "Read again" if reading.state == "read" else "Read now" }}</button></form>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if status.notes %}<p class="standing-notes">{% for note in status.notes %}<span class="tag{% if note in ('checks failing', 'merge conflicts') %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}</p>{% endif %}
+
+    <div class="standing-acts">
+      {{ pin_button(view.id, view.pinned) }}
+      <form method="post" action="/pr/{{ view.id }}/lane" data-async class="move">
+        <label for="move-lane">Move to</label>
+        <select id="move-lane" name="lane">
+          {% for lane in lane_order %}<option value="{{ lane }}"{% if lane == view.lane %} selected{% endif %}>{{ detail.lanes[lane] }}</option>{% endfor %}
+        </select>
+        <button type="submit">Move</button>
+      </form>
+      {% if detail.choice.lane %}
+      <form method="post" action="/pr/{{ view.id }}/lane" data-async>
+        <input type="hidden" name="lane" value="">
+        <button type="submit">Let the rules decide</button>
+      </form>
+      {% endif %}
+    </div>
+    <p class="fine">A lane you choose holds until someone next acts on the pull request.</p>
+  </section>
+
+  <section class="claude-panel" aria-label="Claude review">
+    <h2>Claude review</h2>
+    <div id="session-list" data-pr="{{ view.id }}">
+    {% include "_sessions.html" %}
+    </div>
+    {% if not detail.launch.enabled %}
+    <p class="fine">To start reviews from here, set <code>notes_dir</code> under <code>[sessions]</code> in config.toml.</p>
+    {% else %}
+    <form method="post" action="/pr/{{ view.id }}/session" data-async class="start">
+      <label>Profile
+        <select name="profile">
+          {% for profile in detail.launch.profiles %}<option value="{{ profile.name }}"{% if profile.name == detail.launch.default_profile %} selected{% endif %}>{{ profile.label }} ({{ profile.model }}, {{ profile.effort }})</option>{% endfor %}
+        </select>
+      </label>
+      <label>Model
+        <select name="model">
+          <option value="">As the profile says</option>
+          {% for model in detail.launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Effort
+        <select name="effort">
+          <option value="">As the profile says</option>
+          {% for effort in detail.launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="primary">{{ "Start another review" if detail.sessions else "Start review" }}</button>
+    </form>
+    <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. When it finishes, open it in the Claude desktop app to carry on.</p>
+    {% endif %}
+  </section>
+
+  <dl class="facts">
+    {% if view.author %}<dt>Author</dt><dd>@{{ view.author }}</dd>{% endif %}
+    {% if detail.branch %}<dt>Branch</dt><dd>{{ detail.branch }}</dd>{% endif %}
+    <dt>Size</dt><dd>{{ detail.size }}</dd>
+    <dt>Checks</dt><dd>{{ view.ci or "none reported" }}{% if detail.row.mergeable == "CONFLICTING" %}, with merge conflicts{% endif %}</dd>
+    {% if detail.reviews %}
+    <dt>Reviews</dt>
+    <dd>{% for login, what, when in detail.reviews %}@{{ login }} {{ what }} {{ when }} ago{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>
+    {% endif %}
+    {% if detail.requested %}<dt>Asked to review</dt><dd>{{ detail.requested | join(", ") }}</dd>{% endif %}
+    {% if view.labels %}<dt>Labels</dt><dd>{{ view.labels | join(", ") }}</dd>{% endif %}
+    {% for inferred, path in detail.epic_paths %}
+    <dt>Epic{% if inferred %} <span class="fine">(inferred)</span>{% endif %}</dt>
+    <dd>{% for step in path %}<span class="path-step">{{ step }}</span>{% endfor %}</dd>
+    {% endfor %}
+    <dt>Threads</dt>
+    <dd>
+      {% if detail.threads.total %}{{ detail.threads.open }} of {{ detail.threads.total }} still open{% if detail.threads.yours_to_answer %}, {{ detail.threads.yours_to_answer }} last answered by someone else{% endif %}
+      {% else %}None from people{% endif %}{% if detail.threads.from_bots %} ({{ detail.threads.from_bots }} more from bots){% endif %}
+    </dd>
+    <dt>Tracked because</dt>
+    <dd>{{ detail.tracked_because | join(", ") | replace("_", " ") or "it is related to one you track" }}</dd>
+  </dl>
+
+  {% if detail.stack %}
+  <section class="stack" aria-label="Related pull requests">
+    <h2>{{ "Stack, bottom first" if detail.stack_kind == "stack" else "Related set" }}</h2>
+    <ol class="plain">
+      {% for member in detail.stack %}
+      <li{% if member.current %} class="is-current" aria-current="true"{% endif %}>
+        <span class="marker">{{ member.marker }}</span>
+        {% if member.lane %}{{ court(member.lane) }}{% else %}<span class="court court-untracked" role="img" aria-label="Not tracked"></span>{% endif %}
+        <span class="stack-what">
+          {% if member.lane and not member.current %}<a href="/pr/{{ member.id }}" data-detail>{{ member.title }}</a>{% else %}{{ member.title }}{% endif %}
+          <span class="fine">{{ member.ref }}{% if member.is_draft %}, draft{% endif %}{% if not member.lane %}, not tracked{% endif %}</span>
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% if detail.stack_kind == "stack" %}<p class="fine">A “~” marks a pull request the stack mentions but that has no position in it.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  <section class="activity" aria-label="Recent activity">
+    <h2>Recent activity</h2>
+    {% if detail.events %}
+    <ol class="plain events">
+      {% for event in detail.events %}
+      <li class="{{ 'from-bot' if event.is_bot else '' }}">
+        <time datetime="{{ event.at }}" title="{{ event.at }}">{{ event.when }}</time>
+        <div>
+          <p><span class="who">{% if event.who %}@{{ event.who }}{% else %}Someone{% endif %}</span> {{ event.what }}{% if event.is_bot %} <span class="tag">bot</span>{% endif %}{% if event.url %} <a href="{{ event.url }}" target="_blank" rel="noopener">view</a>{% endif %}</p>
+          {% if event.text %}<p class="quote">{{ event.text }}</p>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="fine">Nothing recorded yet.</p>
+    {% endif %}
+  </section>
+</article>

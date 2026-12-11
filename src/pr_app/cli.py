@@ -1,0 +1,291 @@
+"""Command-line entry point: sync from GitHub, list what is tracked, and serve the web app."""
+
+from __future__ import annotations
+
+import argparse
+import sqlite3
+import sys
+from datetime import datetime, timezone
+
+from . import ai, db
+from .config import Config, ConfigError, load_config
+from .github import GitHubClient, GitHubError, find_token
+from .sessions import SessionStore, describe
+from .state import StateStore
+from .status import LANE_TITLES, LANES
+from .sync import Syncer
+from .views import GROUPINGS, ROLES, Filters, PrView, build_board, build_detail
+
+TITLE_WIDTH = 64
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="pr-app", description=__doc__)
+    parser.add_argument("--config", help="path to config.toml (default: ./config.toml)")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    sync = commands.add_parser("sync", help="fetch tracked pull requests from GitHub")
+    sync.add_argument("--full", action="store_true", help="refetch details even if unchanged")
+    sync.add_argument("--no-read", action="store_true", help="do not have Claude read what changed afterwards")
+
+    read = commands.add_parser("read", help="have Claude read the conversations that have changed")
+    read.add_argument("ref", nargs="?", help="only this pull request (owner/repo#number), read afresh")
+    read.add_argument("--all", action="store_true", help="read every conversation again, changed or not")
+    read.add_argument("--dry-run", action="store_true", help="say what would be read, without asking Claude")
+    read.add_argument("--print", action="store_true", dest="show_case", help="with a ref: print what Claude would be shown, and stop")
+
+    serve = commands.add_parser("serve", help="run the web app on this machine")
+    serve.add_argument("--port", type=int, help="port to listen on (default: from config)")
+    serve.add_argument("--no-sync", action="store_true", help="do not sync with GitHub in the background")
+
+    listing = commands.add_parser("list", help="list tracked pull requests by lane")
+    listing.add_argument("--group-by", choices=GROUPINGS, default="none", help="group within each lane")
+    listing.add_argument("--lane", choices=LANES, help="only this lane")
+    listing.add_argument("--role", choices=ROLES)
+    listing.add_argument("--repo", help="only this repository (owner/name)")
+    listing.add_argument("--label", help="only pull requests with this label")
+    listing.add_argument("--author", help="only pull requests by this user")
+    listing.add_argument("--show-sensitive", action="store_true", help="name sensitive pull requests instead of hiding them")
+
+    show = commands.add_parser("show", help="show one pull request in detail")
+    show.add_argument("ref", help="owner/repo#number")
+    show.add_argument("--events", type=int, default=15, help="how many recent timeline events to show")
+    show.add_argument("--show-sensitive", action="store_true")
+
+    sessions = commands.add_parser("sessions", help="list the Claude review sessions started from this machine")
+    sessions.add_argument("--show-sensitive", action="store_true", help="name sensitive pull requests instead of hiding them")
+
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+        if args.command == "serve":
+            return run_serve(config, port=args.port, background_sync=not args.no_sync)
+        if args.command == "sessions":
+            return run_sessions(config, show_sensitive=args.show_sensitive)
+        conn = db.connect(config.cache_db_path)
+        if args.command == "sync":
+            code = run_sync(config, conn, full=args.full)
+            if code == 0 and config.ai.enabled and config.ai.after_sync and not args.no_read:
+                return run_read(config, conn, ref=None, everything=False, dry_run=False, show_case=False)
+            return code
+        if args.command == "read":
+            return run_read(config, conn, ref=args.ref, everything=args.all, dry_run=args.dry_run, show_case=args.show_case)
+        store = StateStore(config.state_dir, config.local_state_dir)
+        if args.command == "list":
+            return run_list(conn, config, store, args)
+        return run_show(conn, config, store, args)
+    except (ConfigError, GitHubError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+def run_sync(config: Config, conn: sqlite3.Connection, *, full: bool) -> int:
+    with GitHubClient(find_token()) as github:
+        stats = Syncer(config, conn, github, log=print).run(full=full)
+    print(
+        f"Tracking {stats.tracked} open pull requests: fetched details for {stats.fetched}, "
+        f"{stats.unchanged} unchanged, {stats.no_longer_tracked} no longer tracked."
+    )
+    if stats.skipped_sensitive:
+        print(f"Skipped {stats.skipped_sensitive} sensitive pull requests (sensitive.track is off).")
+    print(f"GitHub: {stats.requests} requests, {stats.cost} rate-limit points, {stats.remaining} left this hour.")
+    for warning in stats.warnings:
+        print(f"warning: {warning}")
+    return 0
+
+
+def run_read(
+    config: Config, conn: sqlite3.Connection, *, ref: str | None, everything: bool, dry_run: bool, show_case: bool
+) -> int:
+    """Have Claude read conversations, and say what it cost."""
+    if not config.ai.enabled:
+        print("Claude does not read conversations until `enabled = true` is set under [ai] in config.toml.")
+        return 1
+    only = None
+    if ref:
+        repo, _, number = ref.partition("#")
+        found = number.isdigit() and conn.execute(
+            "SELECT id, is_sensitive FROM pull_requests WHERE repo = ? COLLATE NOCASE AND number = ? AND tracked = 1",
+            (repo, int(number)),
+        ).fetchone()
+        if not found:
+            print(f"{ref} is not a tracked pull request in the cache.", file=sys.stderr)
+            return 1
+        if found["is_sensitive"] and not config.ai.sensitive:
+            print("That pull request is sensitive, and `sensitive` under [ai] is off.", file=sys.stderr)
+            return 1
+        only = found["id"]
+        if show_case:
+            case = ai.build_case(conn, only, db.get_meta(conn, "viewer") or "", config.status.bots)
+            print(case.prompt("(today's date)"))
+            return 0
+
+    reading = ai.ReadingPass(config, conn)
+    cases, waiting = reading.due(only=only, force=everything or bool(only))
+    if dry_run or not cases:
+        print(f"{len(cases)} to read, {waiting.unchanged} unchanged since Claude last read them.")
+        if waiting.skipped_sensitive:
+            print(f"{waiting.skipped_sensitive} sensitive pull requests are not read ([ai] sensitive is off).")
+        return 0
+
+    print(f"Claude ({config.ai.model}) is reading {len(cases)} conversation{'' if len(cases) == 1 else 's'}…")
+    stats = reading.run(only=only, force=everything or bool(only), progress=lambda done, total: print(f"  {done} of {total}", end="\r"))
+    print(" " * 20, end="\r")
+    if stats.error:
+        print(f"error: {stats.summary()}", file=sys.stderr)
+        return 1
+    spent = float(db.get_meta(conn, "ai_spent_usd") or 0)
+    print(f"{stats.summary()} That cost ${stats.cost_usd:.2f}; ${spent:.2f} on reading so far.")
+    if stats.skipped_sensitive:
+        print(f"{stats.skipped_sensitive} sensitive pull requests were not read ([ai] sensitive is off).")
+    return 0
+
+
+def run_serve(config: Config, *, port: int | None, background_sync: bool) -> int:
+    import uvicorn
+
+    from .web import create_app
+
+    port = port or config.server.port
+    print(f"Serving on http://127.0.0.1:{port}  (Ctrl+C to stop)")
+    # Loopback only: the cache can hold sensitive pull requests.
+    uvicorn.run(create_app(config, background_sync=background_sync), host="127.0.0.1", port=port, log_level="warning")
+    return 0
+
+
+def run_sessions(config: Config, *, show_sensitive: bool) -> int:
+    """List sessions as they were last recorded. The web app is what keeps the records current."""
+    found = SessionStore(config.sessions_db_path).all()
+    if not found:
+        print("No Claude sessions have been started from this machine.")
+        return 0
+    now = datetime.now(timezone.utc)
+    known = total = 0.0
+    for session in found:
+        view = describe(session, now)
+        ref = "(sensitive)" if session.is_sensitive and not show_sensitive else f"{session.repo}#{session.number}"
+        print(f"{view.label:<16}{ref}  {view.profile}, {view.model} at {view.effort} effort  {view.cost or 'no cost yet'}")
+        print(f"    {view.sentence}  claude --resume {session.id}")
+        spent = (session.run_cost_usd if session.run_cost_usd is not None else session.run_estimate_usd or 0.0)
+        total += spent + (session.later_cost_usd or 0.0)
+        known += session.run_cost_usd or 0.0
+    print(f"\n{len(found)} sessions, about ${total:.2f} in all (${known:.2f} of it reported exactly by Claude Code).")
+    return 0
+
+
+def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
+    filters = Filters(
+        group_by=args.group_by,
+        role=args.role,
+        repo=args.repo,
+        label=args.label,
+        author=args.author.lstrip("@") if args.author else None,
+    )
+    board = build_board(conn, config, store, filters, show_sensitive=args.show_sensitive)
+    if not board.last_sync:
+        print("Nothing synced yet. Run `pr-app sync` first.")
+        return 1
+
+    print(f"{board.shown} of {board.total} pull requests, synced {board.synced} ago.")
+    for lane in board.lanes:
+        if args.lane and lane.key != args.lane:
+            continue
+        if not lane.groups:
+            continue
+        print(f"\n{lane.title} ({lane.count})  {lane.hint}")
+        for group in lane.groups:
+            indent = "  "
+            if group.title:
+                print(f"  {group.title} ({len(group.rows)})")
+                if group.note:
+                    print(f"      {group.note}")
+                indent = "    "
+            for row in group.rows:
+                print(_row_text(row, indent))
+    return 0
+
+
+def _row_text(row: PrView, indent: str) -> str:
+    title = row.title if len(row.title) <= TITLE_WIDTH else row.title[: TITLE_WIDTH - 1] + "…"
+    flags = [*(["pinned"] if row.pinned else []), *row.status.notes]
+    if row.status.confidence == "low":
+        flags.append("unsure")
+    if row.status.read:
+        flags.append("Claude's reading")
+    tail = f"  [{', '.join(flags)}]" if flags else ""
+    return (
+        f"{indent}{row.ref}  {title}  @{row.author or '?'}  {row.updated} ago{tail}\n"
+        f"{indent}    {row.status.reason}"
+    )
+
+
+def run_show(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
+    repo, _, number = args.ref.partition("#")
+    if not number.isdigit():
+        print("error: expected owner/repo#number", file=sys.stderr)
+        return 1
+    found = conn.execute(
+        "SELECT id FROM pull_requests WHERE repo = ? COLLATE NOCASE AND number = ?", (repo, int(number))
+    ).fetchone()
+    detail = found and build_detail(
+        conn, config, store, found["id"], show_sensitive=args.show_sensitive, event_limit=args.events
+    )
+    if not detail:
+        print(f"{args.ref} is not a tracked, open pull request in the cache. Has `pr-app sync` run?")
+        return 1
+
+    view, status = detail.view, detail.view.status
+    print(f"{view.ref}  {view.title}")
+    if view.url:
+        print(view.url)
+    print(f"\n{LANE_TITLES[view.lane]}{' (moved by you)' if status.overridden else ''}: {status.reason}")
+    for item in status.evidence:
+        print(f"  - {item.text}" + (f"  {item.url}" if item.url and not view.hidden else ""))
+    if status.notes:
+        print(f"  notes: {', '.join(status.notes)}")
+    reading = detail.reading
+    if reading and reading.state == "read":
+        print(f"\nClaude's reading ({reading.confidence} confidence, {reading.read} ago): {reading.move}")
+        if reading.reason:
+            print(f"  {reading.reason}")
+        for who, when, text, _, spoken in reading.quotes:
+            print(f"  - @{who}, {when} ago: {text[:120]}" if spoken else f"  - @{who} {text[:120]} {when} ago")
+        if not reading.current:
+            print("  Out of date: the pull request has changed since.")
+        elif reading.rules_reason:
+            print(f"  The rules alone say: {reading.rules_reason}")
+
+    print()
+    facts = [
+        ("author", f"@{view.author}" if view.author else ""),
+        ("branch", detail.branch),
+        ("size", detail.size),
+        ("checks", view.ci or "none reported"),
+        ("reviews", "; ".join(f"@{login} {what} {when} ago" for login, what, when in detail.reviews)),
+        ("asked to review", ", ".join(detail.requested)),
+        ("labels", ", ".join(view.labels)),
+        ("threads", f"{detail.threads['open']} of {detail.threads['total']} open"),
+        ("tracked because", ", ".join(detail.tracked_because).replace("_", " ")),
+    ]
+    for inferred, path in detail.epic_paths:
+        facts.append(("epic (inferred)" if inferred else "epic", " > ".join(path)))
+    for name, value in facts:
+        if value:
+            print(f"{name + ':':<17}{value}")
+
+    if detail.stack:
+        print(f"\n{'Stack, bottom first' if detail.stack_kind == 'stack' else 'Related set'}:")
+        for member in detail.stack:
+            where = LANE_TITLES[member.lane].lower() if member.lane else "not tracked"
+            print(f"  {member.marker:>3} {'*' if member.current else ' '} {member.ref}  {member.title[:TITLE_WIDTH]}  ({where})")
+
+    if detail.events:
+        print("\nRecent activity, newest first:")
+    for event in detail.events:
+        who = f"@{event.who}" if event.who else "someone"
+        print(f"  {event.when:>4}  {who} {event.what}" + (f": {event.text[:100]}" if event.text else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

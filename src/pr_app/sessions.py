@@ -1,0 +1,849 @@
+"""Claude review sessions: starting one for a pull request, watching it, and opening it.
+
+A review starts as a headless Claude Code run that this app owns: it picks the
+session ID, the model and the effort, and reads the exact cost when the run ends.
+The run is detached, so it survives the web app being restarted; whoever is
+running next picks it up again from its log.
+
+Once the first pass has finished, the session can be handed to the Claude desktop
+app. From then on this module only watches the session's transcript, to say
+whether Claude is working or waiting, and to estimate what later turns cost.
+
+Session records live in their own database in the data directory. They are about
+this machine's Claude sessions, so they never sync, and deleting the GitHub cache
+does not lose them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import threading
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import checkout as checkouts
+from . import claude
+from .config import EFFORTS, MODEL_NAME, Config, Profile
+
+SCHEMA_VERSION = 1
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
+    pr_id             TEXT NOT NULL,
+    repo              TEXT NOT NULL,
+    number            INTEGER NOT NULL,
+    is_sensitive      INTEGER NOT NULL DEFAULT 0,
+    name              TEXT NOT NULL,
+    profile           TEXT NOT NULL,
+    profile_label     TEXT NOT NULL,
+    model             TEXT NOT NULL,         -- as asked for, e.g. 'opus'
+    resolved_model    TEXT,                  -- as Claude Code reported it, e.g. 'claude-opus-5-5'
+    effort            TEXT NOT NULL,
+    permission_mode   TEXT NOT NULL,
+    state             TEXT NOT NULL,         -- preparing, running, finished, failed, stopped
+    error             TEXT,
+    note              TEXT,                  -- something the user should know that is not an error
+    cwd               TEXT,
+    checkout          TEXT,
+    head_sha          TEXT,
+    pid               INTEGER,
+    created_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    stop_requested_at TEXT,
+    run_cost_usd      REAL,                  -- exact, as Claude Code reported it for the first pass
+    run_estimate_usd  REAL,                  -- from token counts, while the first pass is running
+    run_turns         INTEGER,
+    run_summary       TEXT,                  -- how the first pass ended, in Claude's words
+    opened_at         TEXT,                  -- when it was first opened in the desktop app
+    later_state       TEXT,                  -- 'working' or 'waiting', once the session continues elsewhere
+    later_at          TEXT,
+    later_cost_usd    REAL,                  -- an estimate, for turns after the first pass
+    later_tokens      INTEGER NOT NULL DEFAULT 0,
+    later_unpriced    TEXT,                  -- models used later that have no known price
+    activity          TEXT NOT NULL DEFAULT '[]',
+    revision          INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
+"""
+
+ACTIVE_STATES = ("preparing", "running")
+STOP_GRACE = timedelta(seconds=8)
+QUIET_AFTER = timedelta(minutes=3)
+# Fields that change what the board shows. Changing any of them tells open pages to redraw it.
+# Costs and activity that move while Claude works are left out: the board would never sit still.
+BOARD_FIELDS = frozenset({"state", "error", "run_cost_usd", "opened_at", "later_state", "finished_at", "started_at"})
+
+
+class SessionError(Exception):
+    """A session could not be started, stopped or opened. The message is for the user."""
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    pr_id: str
+    repo: str
+    number: int
+    is_sensitive: bool
+    name: str
+    profile: str
+    profile_label: str
+    model: str
+    resolved_model: str | None
+    effort: str
+    permission_mode: str
+    state: str
+    error: str | None
+    note: str | None
+    cwd: str | None
+    checkout: str | None
+    head_sha: str | None
+    pid: int | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    stop_requested_at: str | None
+    run_cost_usd: float | None
+    run_estimate_usd: float | None
+    run_turns: int | None
+    run_summary: str | None
+    opened_at: str | None
+    later_state: str | None
+    later_at: str | None
+    later_cost_usd: float | None
+    later_tokens: int
+    later_unpriced: str | None
+    activity: tuple[tuple[str | None, str], ...]
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in ACTIVE_STATES
+
+    @property
+    def touched_at(self) -> str:
+        """When anything last happened in this session."""
+        return max(filter(None, (self.created_at, self.started_at, self.finished_at, self.opened_at, _plain_time(self.later_at))))
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _plain_time(timestamp: str | None) -> str | None:
+    """Drop fractions of a second, so that times from Claude's transcripts compare with ours."""
+    if not timestamp:
+        return None
+    return timestamp[:19] + "Z" if len(timestamp) > 20 else timestamp
+
+
+def _parse(timestamp: str) -> datetime:
+    return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+# ------------------------------------------------------------------- store
+
+
+class SessionStore:
+    """The session records. Each call opens its own connection, so any thread may use it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._ready = False
+        self._setup = threading.Lock()
+
+    @contextmanager
+    def _db(self):
+        """A connection for one piece of work: committed if it succeeds, and always closed."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        try:
+            if not self._ready:
+                with self._setup:
+                    version = conn.execute("PRAGMA user_version").fetchone()[0]
+                    if version > SCHEMA_VERSION:
+                        raise RuntimeError(
+                            f"{self.path} was written by a newer version of this app (schema {version})."
+                        )
+                    if version != SCHEMA_VERSION:
+                        conn.execute("PRAGMA journal_mode = WAL")
+                        conn.executescript(SCHEMA)
+                        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                    self._ready = True
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def add(self, **values) -> Session:
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        with self._db() as conn:
+            conn.execute(f"INSERT INTO sessions ({columns}, revision) VALUES ({marks}, 1)", list(values.values()))
+        return self.get(values["id"])
+
+    def update(self, session_id: str, **values) -> None:
+        if not values:
+            return
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        bump = ", revision = revision + 1" if BOARD_FIELDS & set(values) else ""
+        with self._db() as conn:
+            conn.execute(f"UPDATE sessions SET {assignments}{bump} WHERE id = ?", [*values.values(), session_id])
+
+    def remove(self, session_id: str) -> None:
+        with self._db() as conn:
+            conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+
+    def get(self, session_id: str) -> Session | None:
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        return _session(row) if row else None
+
+    def all(self) -> list[Session]:
+        with self._db() as conn:
+            rows = conn.execute("SELECT * FROM sessions ORDER BY created_at DESC, rowid DESC").fetchall()
+        return [_session(row) for row in rows]
+
+    def by_pr(self) -> dict[str, list[Session]]:
+        """Every session, newest first, keyed by the pull request it reviews."""
+        found: dict[str, list[Session]] = {}
+        for session in self.all():
+            found.setdefault(session.pr_id, []).append(session)
+        return found
+
+    def for_pr(self, pr_id: str) -> list[Session]:
+        return self.by_pr().get(pr_id, [])
+
+    def in_states(self, *states: str) -> list[Session]:
+        marks = ", ".join("?" for _ in states)
+        with self._db() as conn:
+            rows = conn.execute(f"SELECT * FROM sessions WHERE state IN ({marks}) ORDER BY created_at, rowid", states).fetchall()
+        return [_session(row) for row in rows]
+
+    def version(self) -> tuple[str, bool]:
+        """A value that changes whenever the board should redraw, and whether anything is in motion."""
+        with self._db() as conn:
+            count, total, moving = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(revision), 0), "
+                "COALESCE(SUM(state IN ('preparing', 'running') OR COALESCE(later_state, '') = 'working'), 0) FROM sessions"
+            ).fetchone()
+        return f"{count}.{total}", bool(moving)
+
+
+def _session(row: sqlite3.Row) -> Session:
+    values = dict(row)
+    values.pop("revision")
+    values["is_sensitive"] = bool(values["is_sensitive"])
+    try:
+        values["activity"] = tuple((at, text) for at, text in json.loads(values["activity"] or "[]"))
+    except (ValueError, TypeError):
+        values["activity"] = ()
+    return Session(**values)
+
+
+# ----------------------------------------------------------------- manager
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """What starting a review needs to know about a pull request."""
+
+    id: str
+    repo: str
+    number: int
+    title: str
+    url: str
+    author: str
+    base_ref: str
+    head_ref: str
+    is_sensitive: bool
+
+
+def launch(command: list[str], *, cwd: Path, prompt_path: Path, log_path: Path, error_path: Path):
+    """Start a headless Claude Code run, detached from this process, and return its handle."""
+    with prompt_path.open("rb") as prompt, log_path.open("ab") as log, error_path.open("ab") as errors:
+        return subprocess.Popen(
+            command, cwd=cwd, stdin=prompt, stdout=log, stderr=errors,
+            env=claude.child_env(), start_new_session=True, close_fds=True,
+        )
+
+
+class SessionManager:
+    """Starts review sessions and keeps their records current."""
+
+    def __init__(
+        self,
+        config: Config,
+        *,
+        store: SessionStore | None = None,
+        prepare=checkouts.prepare,
+        launcher=launch,
+        hand_over=claude.hand_to_desktop,
+        focus=claude.focus_in_desktop,
+        desktop_knows=claude.desktop_knows,
+        find_transcript=claude.find_transcript,
+        is_running=claude.process_runs_session,
+        kill=os.killpg,
+        spawn=None,
+        clock=now_utc,
+    ) -> None:
+        self.config = config
+        self.store = store or SessionStore(config.sessions_db_path)
+        self._prepare = prepare
+        self._launch = launcher
+        self._hand_over = hand_over
+        self._focus = focus
+        self._desktop_knows = desktop_knows
+        self._find_transcript = find_transcript
+        self._is_running = is_running
+        self._kill = kill
+        self._spawn = spawn or _in_background
+        self._now = clock
+        self._lock = threading.Lock()
+        self._repo_locks: dict[str, threading.Lock] = {}
+        self._handles: dict[str, subprocess.Popen] = {}
+        self._preparing: set[str] = set()
+        self._runs: dict[str, claude.Follower] = {}
+        self._later: dict[str, claude.Follower] = {}
+        self._transcripts: dict[str, Path] = {}
+        self._stop = threading.Event()
+        self._ticks = 0
+
+    # ----------------------------------------------------------- starting
+
+    @property
+    def enabled(self) -> bool:
+        return self.config.sessions.notes_dir is not None
+
+    def start(self, pr: PullRequest, *, profile: str | None = None, model: str | None = None, effort: str | None = None) -> Session:
+        """Record a new review session and begin preparing it. Returns at once."""
+        settings = self.config.sessions
+        if not self.enabled:
+            raise SessionError("Set notes_dir under [sessions] in config.toml to start reviews from here.")
+        chosen = settings.profile(profile)
+        if chosen is None:
+            raise SessionError(f"There is no review profile called {profile!r}.")
+        model = (model or chosen.model).strip()
+        effort = (effort or chosen.effort).strip()
+        if not MODEL_NAME.fullmatch(model):
+            raise SessionError(f"{model!r} does not look like a model name.")
+        if effort not in EFFORTS:
+            raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
+        if not pr.base_ref:
+            raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
+
+        with self._lock:
+            active = self.store.in_states(*ACTIVE_STATES)
+            if any(session.pr_id == pr.id for session in active):
+                raise SessionError("A review of this pull request is already running.")
+            if len(active) >= settings.max_running:
+                raise SessionError(
+                    f"{len(active)} reviews are already running, which is the limit (max_running). "
+                    "Wait for one to finish, or stop one."
+                )
+            session = self.store.add(
+                id=str(uuid.uuid4()),
+                pr_id=pr.id,
+                repo=pr.repo,
+                number=pr.number,
+                is_sensitive=int(pr.is_sensitive),
+                name=claude.session_name(pr.repo, pr.number, pr.title, sensitive=pr.is_sensitive),
+                profile=chosen.name,
+                profile_label=chosen.label,
+                model=model,
+                effort=effort,
+                permission_mode=chosen.permission_mode,
+                state="preparing",
+                created_at=self._now(),
+            )
+            self._preparing.add(session.id)
+        self._spawn(self._prepare_and_launch, session, pr, chosen)
+        return session
+
+    def _prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        try:
+            self._do_prepare_and_launch(session, pr, profile)
+        except (SessionError, checkouts.CheckoutError, OSError) as error:
+            self.store.update(session.id, state="failed", error=str(error), finished_at=self._now())
+        except Exception as error:  # noqa: BLE001 - a session must never be left "preparing" forever
+            self.store.update(
+                session.id, state="failed", error=f"{error.__class__.__name__}: {error}", finished_at=self._now()
+            )
+        finally:
+            self._preparing.discard(session.id)
+
+    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        config = self.config
+        notes_dir = config.notes_dir_for(sensitive=pr.is_sensitive)
+        repo_name = pr.repo.split("/")[-1]
+        (notes_dir / repo_name).mkdir(parents=True, exist_ok=True)
+
+        with self._repo_lock(pr.repo):
+            tree = self._prepare(
+                repos_dir=config.repos_dir,
+                checkouts_dir=config.checkouts_dir,
+                clone_url=config.sessions.clone_url,
+                repo=pr.repo,
+                number=pr.number,
+                base_ref=pr.base_ref,
+            )
+        if self._stop_was_asked(session.id):
+            self.store.update(session.id, state="stopped", finished_at=self._now())
+            return
+
+        prompt = render_prompt(profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha)
+        if tree.note:
+            prompt += f"\n\nNote: {tree.note}\n"
+        logs = config.session_logs_dir
+        logs.mkdir(parents=True, exist_ok=True)
+        prompt_path = logs / f"{session.id}.prompt.txt"
+        prompt_path.write_text(prompt, encoding="utf-8")
+
+        command = claude.start_command(
+            config.sessions.claude,
+            session_id=session.id,
+            name=session.name,
+            model=session.model,
+            effort=session.effort,
+            permission_mode=session.permission_mode,
+            add_dirs=(tree.path,),
+            allowed_tools=profile.allowed_tools,
+            max_budget_usd=profile.max_budget_usd,
+        )
+        try:
+            handle = self._launch(
+                command,
+                cwd=notes_dir,
+                prompt_path=prompt_path,
+                log_path=logs / f"{session.id}.jsonl",
+                error_path=logs / f"{session.id}.err",
+            )
+        except FileNotFoundError as error:
+            raise SessionError(
+                f"Could not run {config.sessions.claude!r}. Install Claude Code, or set `claude` under [sessions]."
+            ) from error
+        self._handles[session.id] = handle
+        self.store.update(
+            session.id,
+            state="running",
+            pid=handle.pid,
+            cwd=str(notes_dir),
+            checkout=str(tree.path),
+            head_sha=tree.head_sha,
+            note=tree.note or None,
+            started_at=self._now(),
+        )
+
+    def _repo_lock(self, repo: str) -> threading.Lock:
+        with self._lock:
+            return self._repo_locks.setdefault(repo.lower(), threading.Lock())
+
+    def _stop_was_asked(self, session_id: str) -> bool:
+        session = self.store.get(session_id)
+        return session is None or session.stop_requested_at is not None
+
+    # ------------------------------------------------- stopping, removing
+
+    def stop(self, session_id: str) -> None:
+        session = self._require(session_id)
+        if not session.is_active:
+            return
+        # The watcher sees the request on its next pass, and ends the run if one has started by then.
+        self.store.update(session_id, stop_requested_at=self._now())
+        if session.state == "running":
+            self._signal(session, signal.SIGTERM)
+
+    def remove(self, session_id: str) -> None:
+        """Forget a session here. The Claude session itself, and its notes, are left alone."""
+        session = self._require(session_id)
+        if session.is_active:
+            raise SessionError("Stop the review before removing it.")
+        self.store.remove(session_id)
+        for kept in (self._runs, self._later, self._transcripts, self._handles):
+            kept.pop(session_id, None)
+        for suffix in (".jsonl", ".err", ".prompt.txt"):
+            (self.config.session_logs_dir / f"{session_id}{suffix}").unlink(missing_ok=True)
+
+    def _signal(self, session: Session, signum: int) -> None:
+        if not session.pid or not self._alive(session):
+            return
+        try:
+            self._kill(session.pid, signum)    # the run's whole process group: it and anything it started
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def _alive(self, session: Session) -> bool:
+        handle = self._handles.get(session.id)
+        if handle is not None:
+            return handle.poll() is None
+        return bool(session.pid) and self._is_running(session.pid, session.id)
+
+    def _require(self, session_id: str) -> Session:
+        session = self.store.get(session_id)
+        if session is None:
+            raise SessionError("That session is not in the list any more.")
+        return session
+
+    # ------------------------------------------------------------ opening
+
+    def open(self, session_id: str) -> None:
+        """Bring the session up in the Claude desktop app, handing it over first if need be."""
+        session = self._require(session_id)
+        if session.is_active:
+            raise SessionError("The first pass is still running here. Open it once it finishes, or stop it first.")
+        if not session.cwd:
+            raise SessionError("This session never started, so there is nothing to open.")
+        if self._desktop_knows(session.id):
+            opened = self._focus(session.id)
+        else:
+            if self._find_transcript(session.id) is None:
+                raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
+            opened = self._hand_over(self.config.sessions.claude, session.id, Path(session.cwd))
+        if not opened.ok:
+            raise SessionError(opened.message or "The Claude desktop app did not open the session.")
+        if not session.opened_at:
+            self.store.update(session.id, opened_at=self._now())
+
+    # ----------------------------------------------------------- watching
+
+    def run_forever(self, interval: float = 1.0) -> None:
+        while not self._stop.wait(interval):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - keep watching; one bad pass must not end it
+                pass
+
+    def start_watching(self) -> None:
+        threading.Thread(target=self.run_forever, daemon=True, name="pr-app-sessions").start()
+
+    def stop_watching(self) -> None:
+        self._stop.set()
+
+    def tick(self, *, transcripts: bool | None = None) -> None:
+        """One pass over the sessions: read what running ones wrote, and close out any that ended."""
+        self._ticks += 1
+        for session in self.store.in_states("running"):
+            self._watch_run(session)
+        for session in self.store.in_states("preparing"):
+            # Nothing here is preparing it, so the app was restarted partway through.
+            if session.id not in self._preparing and session.created_at < _ago(self._now(), timedelta(seconds=20)):
+                self.store.update(
+                    session.id, state="failed", finished_at=self._now(),
+                    error="The app was restarted while it was getting the code ready. Start the review again.",
+                )
+        if transcripts if transcripts is not None else self._ticks % 5 == 0:
+            for session in self.store.in_states("finished", "stopped", "failed"):
+                self._watch_transcript(session)
+
+    def _watch_run(self, session: Session) -> None:
+        logs = self.config.session_logs_dir
+        follower = self._runs.get(session.id)
+        if follower is None:
+            follower = self._runs[session.id] = claude.Follower(claude.Reading())
+        log_path = logs / f"{session.id}.jsonl"
+        changed = follower.read(log_path, self._now())
+        reading = follower.reading
+        alive = self._alive(session)
+
+        if alive:
+            if session.stop_requested_at:
+                patient = session.stop_requested_at >= _ago(self._now(), STOP_GRACE)
+                self._signal(session, signal.SIGTERM if patient else signal.SIGKILL)
+            if changed:
+                estimate = claude.estimate_cost(_with_open(reading), self.config.sessions.prices)
+                self.store.update(
+                    session.id,
+                    activity=_activity_json(reading),
+                    run_estimate_usd=estimate.usd or None,
+                    resolved_model=reading.model or session.resolved_model,
+                )
+            return
+
+        follower.read(log_path, self._now())    # whatever arrived between the read and the exit
+        reading.finish()
+        self._handles.pop(session.id, None)
+        self._runs.pop(session.id, None)
+        finished_at = _file_time(log_path) or self._now()
+        result = reading.result or {}
+        values = {
+            "finished_at": finished_at,
+            "pid": None,
+            "activity": _activity_json(reading),
+            "resolved_model": reading.model or session.resolved_model,
+            "run_cost_usd": result.get("total_cost_usd"),
+            "run_turns": result.get("num_turns"),
+            "run_summary": _clip(str(result.get("result") or ""), 4000) or None,
+        }
+        if values["run_cost_usd"] is None:
+            estimate = claude.estimate_cost(reading.usage, self.config.sessions.prices)
+            values["run_estimate_usd"] = estimate.usd or None
+        if session.stop_requested_at:
+            values["state"] = "stopped"
+        elif result and not result.get("is_error") and result.get("subtype", "success") == "success":
+            values["state"] = "finished"
+        else:
+            values["state"] = "failed"
+            values["error"] = _failure(result, logs / f"{session.id}.err")
+        self.store.update(session.id, **values)
+
+    def _watch_transcript(self, session: Session) -> None:
+        """See whether a session has carried on somewhere else (the desktop app, usually) since its first pass."""
+        if not session.finished_at or not session.cwd:
+            return
+        path = self._transcripts.get(session.id)
+        if path is None:
+            path = self._find_transcript(session.id)
+            if path is None:
+                return
+            self._transcripts[session.id] = path
+        follower = self._later.get(session.id)
+        if follower is None:
+            follower = self._later[session.id] = claude.Follower(claude.Reading(since=session.finished_at))
+        changed = follower.read(path)
+        for helper in claude.helper_transcripts(path):
+            changed = follower.read(helper) or changed
+        reading = follower.reading
+        state = {"ended": "waiting", "tool": "working", "prompt": "working"}.get(reading.last_kind or "")
+        if state is None:
+            return
+        if state == "working" and reading.last_at and _parse(reading.last_at) < _parse(self._now()) - QUIET_AFTER:
+            state = "quiet"     # mid-task, but silent: perhaps waiting for an approval
+        if not changed and state == session.later_state:
+            return
+        estimate = claude.estimate_cost(_with_open(reading), self.config.sessions.prices)
+        values = {
+            "later_at": reading.last_at,
+            "later_cost_usd": round(estimate.usd, 4) if estimate.usd else None,
+            "later_tokens": estimate.tokens,
+            "later_unpriced": ", ".join(estimate.unpriced) or None,
+        }
+        if state != session.later_state:
+            values["later_state"] = state
+        if reading.activity:
+            values["activity"] = _activity_json(reading)
+        self.store.update(session.id, **values)
+
+
+def _in_background(work, *args) -> None:
+    threading.Thread(target=work, args=args, daemon=True, name="pr-app-session-start").start()
+
+
+def render_prompt(profile: Profile, pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str) -> str:
+    """Fill in a profile's prompt for one pull request."""
+    owner, _, repo_name = pr.repo.partition("/")
+    prompt = profile.prompt.format(
+        url=pr.url,
+        repo=pr.repo,
+        owner=owner,
+        repo_name=repo_name,
+        number=pr.number,
+        title=pr.title,
+        author=pr.author,
+        base=pr.base_ref,
+        head=pr.head_ref,
+        head_sha=head_sha,
+        checkout=checkout,
+        notes_dir=notes_dir,
+    ).rstrip()
+    if len(profile.skills) == 1:
+        prompt += f"\n\nUse the {profile.skills[0]} skill for this."
+    elif profile.skills:
+        prompt += "\n\nUse these skills for this: " + ", ".join(profile.skills) + "."
+    return prompt + "\n"
+
+
+def _with_open(reading: claude.Reading) -> dict[str, claude.Usage]:
+    """The reading's token counts, including the reply still being written."""
+    if reading._open_usage is None or not reading._open_model:
+        return reading.usage
+    usage = {model: claude.Usage(**vars(counts)) for model, counts in reading.usage.items()}
+    usage.setdefault(reading._open_model, claude.Usage()).add(reading._open_model, reading._open_usage)
+    return usage
+
+
+def _activity_json(reading: claude.Reading) -> str:
+    return json.dumps([[item.at, item.text] for item in reading.activity])
+
+
+def _failure(result: dict, error_path: Path) -> str:
+    """Say why a first pass failed, from its result or from what it printed on the way out."""
+    subtype = str(result.get("subtype") or "")
+    if "budget" in subtype:
+        return "It reached the profile's spending limit (max_budget_usd) before finishing."
+    if "max_turns" in subtype:
+        return "It reached its turn limit before finishing."
+    said = str(result.get("result") or "").strip()
+    if said:
+        return _clip(" ".join(said.split()), 500)
+    try:
+        printed = " ".join(error_path.read_text(encoding="utf-8", errors="replace")[-2000:].split())
+    except OSError:
+        printed = ""
+    return _clip(printed, 500) if printed else "Claude Code exited without saying why."
+
+
+def _clip(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def _ago(now: str, span: timedelta) -> str:
+    return (_parse(now) - span).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _file_time(path: Path) -> str | None:
+    try:
+        modified = path.stat().st_mtime
+    except OSError:
+        return None
+    return datetime.fromtimestamp(modified, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ------------------------------------------------------------- for display
+
+
+@dataclass(frozen=True)
+class SessionView:
+    """A session, in the words the pages use."""
+
+    id: str
+    kind: str                 # preparing, running, ready, working, waiting, quiet, open, failed, stopped
+    label: str                # two or three words, for a row
+    sentence: str             # what is going on, in full
+    profile: str
+    model: str
+    effort: str
+    started: str | None       # how long ago, e.g. '4m'
+    cost: str | None          # '$1.84', or 'about $2.10'
+    cost_detail: str | None
+    can_open: bool
+    can_stop: bool
+    can_remove: bool
+    live: bool                # whether it is worth polling for changes
+    needs_you: bool
+    touched_at: str
+    activity: tuple[tuple[str, str], ...]
+    error: str | None
+    note: str | None
+    summary: str | None
+    is_sensitive: bool
+
+
+def describe(session: Session, now: datetime, *, age=None) -> SessionView:
+    """Turn a session record into what the pages say about it."""
+    age = age or _short_age
+    kind, label, sentence = _standing(session, now, age)
+    cost, cost_detail = _cost(session)
+    has_run = session.started_at is not None
+    return SessionView(
+        id=session.id,
+        kind=kind,
+        label=label,
+        sentence=sentence,
+        profile=session.profile_label,
+        model=session.resolved_model or session.model,
+        effort=session.effort,
+        started=age(session.started_at or session.created_at, now),
+        cost=cost,
+        cost_detail=cost_detail,
+        can_open=has_run and not session.is_active,
+        can_stop=session.is_active and session.stop_requested_at is None,
+        can_remove=not session.is_active,
+        live=session.is_active or kind == "working",
+        needs_you=kind in ("ready", "waiting", "quiet"),
+        touched_at=session.touched_at,
+        activity=tuple((_brief_age(at, now) if at else "", text) for at, text in session.activity),
+        error=session.error,
+        note=session.note,
+        summary=session.run_summary,
+        is_sensitive=session.is_sensitive,
+    )
+
+
+def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
+    if session.state == "preparing":
+        return "preparing", "Checking out", "Getting the pull request's code ready."
+    if session.state == "running":
+        if session.stop_requested_at:
+            return "running", "Stopping", "Stopping the first pass."
+        return "running", "Reviewing", f"Claude started a first pass {age(session.started_at, now)} ago."
+    if session.state == "failed" and not session.later_state:
+        return "failed", "Failed", "The first pass did not finish."
+    if session.state == "stopped" and not session.later_state:
+        return "stopped", "Stopped", "You stopped the first pass."
+
+    if session.later_state == "quiet":
+        return (
+            "quiet", "Check on Claude",
+            f"Claude was mid-task but has written nothing for {age(session.later_at, now)}. "
+            "It may be waiting for your approval.",
+        )
+    if session.later_state == "working":
+        return "working", "Claude working", "Claude is working in this session."
+    if session.later_state == "waiting":
+        return "waiting", "Your move", f"Claude finished its turn {age(session.later_at, now)} ago and is waiting for you."
+    if session.opened_at:
+        return "open", "Opened", f"The first pass finished {age(session.finished_at, now)} ago, and you have opened it."
+    return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."
+
+
+def _cost(session: Session) -> tuple[str | None, str | None]:
+    """What a session has cost, for a row, and the same with its working shown."""
+    later = session.later_cost_usd or 0.0
+    extra = (
+        f" That leaves out {session.later_tokens:,} tokens used on {session.later_unpriced}, which has no listed price."
+        if session.later_unpriced
+        else ""
+    )
+    if session.run_cost_usd is not None:
+        if later or session.later_unpriced:
+            return (
+                _about(session.run_cost_usd + later),
+                f"{_dollars(session.run_cost_usd)} for the first pass, as Claude Code reported it, "
+                f"and {_about(later)} since, estimated from token counts.{extra}",
+            )
+        return _dollars(session.run_cost_usd), "For the first pass, as Claude Code reported it."
+    if session.run_estimate_usd is not None:
+        when = "so far" if session.is_active else "in all"
+        return _about(session.run_estimate_usd + later), f"Estimated from token counts {when}.{extra}"
+    return None, None
+
+
+def _dollars(amount: float) -> str:
+    return "under $0.01" if 0 < amount < 0.01 else f"${amount:.2f}"
+
+
+def _about(amount: float) -> str:
+    """An estimated amount. "About" would add nothing to "under $0.01"."""
+    return _dollars(amount) if 0 < amount < 0.01 else f"about {_dollars(amount)}"
+
+
+def _short_age(timestamp: str | None, now: datetime) -> str:
+    if not timestamp:
+        return "?"
+    seconds = max((now - _parse(timestamp)).total_seconds(), 0)
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit}"
+    return "under a minute" if seconds < 60 else "1m"
+
+
+def _brief_age(timestamp: str, now: datetime) -> str:
+    """An age narrow enough for a column: now, 4m, 2h, 3d."""
+    return "now" if (now - _parse(timestamp)).total_seconds() < 60 else _short_age(timestamp, now)
+
+
+def foremost(views: list[SessionView]) -> SessionView | None:
+    """The session a row should show when a pull request has several: anything in motion, else the newest."""
+    for wanted in (("preparing", "running"), ("working", "quiet"), ("ready", "waiting")):
+        for view in views:
+            if view.kind in wanted:
+                return view
+    return views[0] if views else None

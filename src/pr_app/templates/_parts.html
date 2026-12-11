@@ -1,0 +1,82 @@
+{% set lane_titles = {
+  "your_turn": "Your turn", "ready": "Ready to merge", "their_turn": "Their turn",
+  "blocked": "Blocked", "stalled": "Stalled", "not_started": "Not started"
+} %}
+
+{% macro court(lane) -%}
+<span class="court court-{{ lane }}" role="img" aria-label="{{ lane_titles[lane] }}"></span>
+{%- endmacro %}
+
+{% macro pin_button(pr_id, pinned) -%}
+<form method="post" action="/pr/{{ pr_id }}/pin" data-async>
+  <input type="hidden" name="pinned" value="{{ '0' if pinned else '1' }}">
+  <button type="submit" class="pin" aria-pressed="{{ 'true' if pinned else 'false' }}" title="{{ 'Unpin' if pinned else 'Pin to the top of its lane' }}">{{ 'Pinned' if pinned else 'Pin' }}</button>
+</form>
+{%- endmacro %}
+
+{# The row's way into Claude: start a review, watch one, or open the session. #}
+{% macro session_control(row, launch) -%}
+{% set session = row.session %}
+{% if session and session.can_open %}
+<form method="post" action="/session/{{ session.id }}/open" data-async data-quiet>
+  <button type="submit" class="claude claude-{{ session.kind }}" title="{{ session.sentence }} Opens it in the Claude desktop app.">{{ session.label }}</button>
+</form>
+{% elif session %}
+<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail title="{{ session.sentence }}">{{ session.label }}</a>
+{% elif launch.enabled %}
+<form method="post" action="/pr/{{ row.id }}/session" data-async>
+  <button type="submit" class="claude claude-start" title="Start a Claude review: {{ launch.hint }}">Review</button>
+</form>
+{% endif %}
+{% if session and session.cost %}<span class="cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro pr_row(row, link, launch) %}
+<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}>
+  {{ court(row.lane) }}
+  <div class="what">
+    <p class="headline">
+      <a class="title{% if row.hidden %} is-masked{% endif %}" href="/pr/{{ row.id }}" data-detail>{{ row.title }}</a>
+      {% for note in row.status.notes %}<span class="tag{% if note in ('checks failing', 'merge conflicts') %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}
+    </p>
+    <p class="reason">{{ row.status.reason }}{% if row.status.confidence == "low" %} <span class="tag tag-unsure" title="The rules cannot tell whether the author is finished.">unsure</span>{% endif %}{% if row.status.read %} <span class="tag tag-read" title="{% if row.status.read == 'moved' %}Claude's reading of the conversation decided this lane.{% elif row.status.read == 'settled' %}Claude's reading settled a case the rules were unsure of.{% else %}From Claude's reading of the conversation. The lane is the rules' own.{% endif %}{% if not row.hidden %} The rules alone say: {{ row.status.rules_reason }}{% endif %}">Claude's reading</span>{% endif %}</p>
+    <p class="sub">
+      <span class="ref">{{ row.ref }}</span>
+      {% if row.author %}<a class="chip" href="{{ link(author=row.author) }}">@{{ row.author }}</a>{% endif %}
+      {% for epic in row.epics %}<a class="chip" href="{{ link(epic=epic.key) }}" title="{{ epic.ref }}{% if epic.inferred %} (inferred from a mention){% endif %}">{{ epic.title }}{% if epic.inferred %}?{% endif %}</a>{% endfor %}
+      {% if row.stack %}<a class="chip" href="{{ link(group='stack') }}">{% if row.stack.position %}{{ row.stack.position }} of {{ row.stack.size }} in a stack{% elif row.stack.kind == 'stack' %}beside a stack of {{ row.stack.size - 1 }}{% else %}one of a set of {{ row.stack.size }}{% endif %}</a>{% endif %}
+      {% for name in row.labels[:4] %}<a class="chip chip-label" href="{{ link(label=name) }}">{{ name }}</a>{% endfor %}
+    </p>
+  </div>
+  <div class="meta">
+    {% if row.ci %}<span class="ci ci-{{ row.ci }}">checks {{ row.ci }}</span>{% endif %}
+    <span class="age" title="Last activity by a person">{{ row.updated }} ago</span>
+  </div>
+  <div class="claude-cell">{{ session_control(row, launch) }}</div>
+  <div class="acts">
+    {{ pin_button(row.id, row.pinned) }}
+    {% if row.url %}<a class="out" href="{{ row.url }}" target="_blank" rel="noopener">GitHub</a>{% endif %}
+  </div>
+</article>
+{% endmacro %}
+
+{% macro facet_list(title, name, facets, selected, link) %}
+{% macro facet_item(facet, name, selected, link) %}
+<li><a href="{{ link(**{name: None if selected == facet.value else facet.value}) }}"{% if selected == facet.value %} aria-current="true"{% endif %} title="{{ facet.hint }}"><span class="facet-name">{{ facet.label }}</span> <span class="count">{{ facet.count }}</span></a></li>
+{% endmacro %}
+{% if facets %}
+{% set shown = 7 %}
+<h2>{{ title }}</h2>
+<ul class="plain facet">
+  {% for facet in facets[:shown] %}{{ facet_item(facet, name, selected, link) }}{% endfor %}
+</ul>
+{% if facets|length > shown %}
+<details class="more"{% if selected in facets[shown:]|map(attribute="value") %} open{% endif %}>
+  <summary>{{ facets|length - shown }} more</summary>
+  <ul class="plain facet">
+    {% for facet in facets[shown:] %}{{ facet_item(facet, name, selected, link) }}{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endif %}
+{% endmacro %}

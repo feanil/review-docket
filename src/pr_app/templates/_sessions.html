@@ -1,0 +1,31 @@
+{# The Claude sessions for one pull request, newest first. Redrawn by the page while one is in motion. #}
+{% set masked = detail.view.hidden %}
+{% if detail.sessions %}
+<ol class="plain sessions" data-live="{{ 'true' if detail.sessions | selectattr('live') | list else 'false' }}">
+  {% for session in detail.sessions %}
+  <li class="session session-{{ session.kind }}">
+    <p class="session-state"><span class="claude-mark claude-{{ session.kind }}">{{ session.label }}</span>{% if session.cost %}<span class="session-cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}</p>
+    <p>{{ session.sentence }}</p>
+    <p class="fine">{{ session.profile }}, with {{ session.model }} at {{ session.effort }} effort. Started {{ session.started }} ago.</p>
+    {% if session.cost_detail %}<p class="fine">Cost: {{ session.cost_detail }}</p>{% endif %}
+    {% if session.error %}<p class="session-error">{% if masked %}It failed. The reason is hidden while masked.{% else %}{{ session.error }}{% endif %}</p>{% endif %}
+    {% if session.note and not masked %}<p class="fine">{{ session.note }}</p>{% endif %}
+    {% if session.activity and not masked and session.kind in ("running", "working", "quiet") %}
+    <ol class="plain doing" aria-label="What Claude did last">
+      {% for when, text in session.activity %}<li><span class="fine">{{ when }}</span> {{ text }}</li>{% endfor %}
+    </ol>
+    {% endif %}
+    {% if session.summary and not masked and session.kind in ("ready", "open") %}
+    <details class="said"><summary>What Claude said at the end of the first pass</summary><p>{{ session.summary }}</p></details>
+    {% endif %}
+    <div class="session-acts">
+      {% if session.can_open %}<form method="post" action="/session/{{ session.id }}/open" data-async data-quiet><button type="submit"{% if session.needs_you %} class="primary"{% endif %}>Open in Claude</button></form>{% endif %}
+      {% if session.can_stop %}<form method="post" action="/session/{{ session.id }}/stop" data-async><button type="submit">Stop</button></form>{% endif %}
+      {% if session.can_remove %}<form method="post" action="/session/{{ session.id }}/remove" data-async><button type="submit" class="quiet" title="Takes it off this list. The Claude session and its notes are kept.">Remove from this list</button></form>{% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% elif detail.launch.enabled %}
+<p class="fine">No Claude session for this pull request yet.</p>
+{% endif %}
