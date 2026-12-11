@@ -31,6 +31,8 @@
       {% for lane in board.lanes %}<li>{{ court(lane.key) }} {{ lane.title }}</li>{% endfor %}
     </ul>
 
+    <p class="keys-hint"><button type="button" class="quiet" data-keys title="Or press ?">Keyboard shortcuts</button></p>
+
     <form method="post" action="/sensitive" class="sensitive" data-async>
       <input type="hidden" name="show" value="{{ '0' if board.show_sensitive else '1' }}">
       {% if board.show_sensitive %}

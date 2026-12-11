@@ -426,13 +426,38 @@
     if (scroll) row.scrollIntoView({ block: "nearest" });
   }
 
+  // The list of keys, shown on "?". It is a <dialog>, so Esc and its own button close it unaided.
+  const keys = document.getElementById("keys");
+
+  function showKeys() {
+    if (!keys || keys.open) return;
+    keys.querySelector("[data-desktop]")?.toggleAttribute("hidden", !inDesktop);
+    keys.showModal();
+  }
+
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest?.("[data-keys]");
+    if (opener) {
+      opener.blur();        // or closing the list would hand the focus back to a button, where the keys are off
+      showKeys();
+    } else if (event.target === keys) {
+      keys.close();         // a click on the dimmed page around it
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
+    if (keys?.open) return;       // while the list of keys is up, the keys in it do nothing
     if (event.key === "Escape") {
       closeDrawer();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target.closest?.("input, select, textarea, button")) return;
+    if (event.key === "?") {
+      event.preventDefault();
+      showKeys();
+      return;
+    }
     const all = rows();
     const current = document.querySelector(".row.is-cursor");
     const index = all.indexOf(current);

@@ -27,19 +27,21 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtCore import QByteArray, QEvent, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
     QLineEdit,
     QMainWindow,
+    QProgressBar,
     QSizePolicy,
     QSplitter,
     QStackedWidget,
     QStyle,
     QToolBar,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +51,16 @@ LIST_SHARE = 0.42          # how much of the window the list takes until the div
 KEEP_OPEN = 12             # how many pull requests keep a pane, unless the configuration says otherwise
 SHOW_PATH = "/shell/show"  # the page "goes" here to ask for a pull request; see ListPage
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
+ICON = Path(__file__).parent / "static" / "icon.svg"
+# What an empty view shows before its page has drawn anything, by side and by the desktop's
+# light or dark setting. Each is the colour the page itself is about to be (this app's own
+# background; GitHub's), so that a page coming in is a change of content and not a flash.
+BLANK = {
+    "list": {"light": "#eef1f5", "dark": "#1a1f26"},
+    "github": {"light": "#ffffff", "dark": "#0d1117"},
+}
+# The sizes a browser steps through when you zoom, as fractions of the page's own size.
+ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0)
 
 # Tells the page script it is inside this window, so it asks for panes here and not for a pop-up.
 IN_DESKTOP = "window.reviewDocketDesktop = true;"
@@ -128,7 +140,13 @@ class DocketWindow(QMainWindow):
         self.base = base
         self.keep_open = max(keep_open, 1)
         self._state_path = data_dir / "desktop" / "window.json"
-        self.remember_layout = True        # turned off for a self-check, which sets a layout of its own
+        self.remember = True               # turned off for a self-check, which sets a layout of its own
+        self._kept = self._read_state()
+        # How far each side is zoomed. The GitHub panes share one size: it suits your eyes, not one page.
+        kept_zoom = self._kept.get("zoom")
+        kept_zoom = kept_zoom if isinstance(kept_zoom, dict) else {}
+        self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in ("list", "github")}
+        self._zooming = False              # set while this window changes a zoom itself
         self.setWindowTitle(APP_NAME)
 
         # One browser profile for every view, kept with the rest of this machine's data.
@@ -143,7 +161,9 @@ class DocketWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.welcome = QWebEngineView()
         self.welcome.setPage(GitHubPage(self.profile, self.welcome))
+        self._tint(self.welcome, "github")
         self.welcome.setHtml(WELCOME, QUrl("about:blank"))
+        self._keep_zoom(self.welcome, "github")
         self.stack.addWidget(self.welcome)
 
         self.list = QWebEngineView()
@@ -155,7 +175,9 @@ class DocketWindow(QMainWindow):
         flag.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         list_page.scripts().insert(flag)
         self.list.setPage(list_page)
+        self._tint(self.list, "list")
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
+        self._keep_zoom(self.list, "list")
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
@@ -164,6 +186,11 @@ class DocketWindow(QMainWindow):
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.setCentralWidget(self.splitter)
+
+        for keys, steps in (("Ctrl++", 1), ("Ctrl+=", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
+            QShortcut(QKeySequence(keys), self, lambda steps=steps: self.step_zoom(steps))
+        # Follow the desktop if it goes from light to dark, or back, while the window is open.
+        QApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self._tint_all())
 
         self._restore()
         self._refresh_bar()
@@ -184,8 +211,13 @@ class DocketWindow(QMainWindow):
             # GitHub's "copy" buttons write to the clipboard from script.
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
             view.setPage(page)
+            self._tint(view, "github")
+            self._keep_zoom(view, "github")
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.view() else None)
             view.loadFinished.connect(lambda _ok, view=view: self._refresh_bar() if view is self.view() else None)
+            view.loadStarted.connect(lambda view=view: self._loading(view, 1))
+            view.loadProgress.connect(lambda percent, view=view: self._loading(view, percent))
+            view.loadFinished.connect(lambda _ok, view=view: self._loading(view, 100))
             self.stack.addWidget(view)
         else:
             del self.panes[key]
@@ -234,6 +266,80 @@ class DocketWindow(QMainWindow):
         script = f"window.reviewDocketPanes && window.reviewDocketPanes({json.dumps(self.current)}, {json.dumps(list(self.panes))})"
         self.list.page().runJavaScript(script)
 
+    # ------------------------------------------- while a page comes in
+
+    def _tint(self, view: QWebEngineView, side: str) -> None:
+        """Have an empty view show the colour its page is about to be, not a white sheet."""
+        view.setProperty("side", side)
+        view.page().setBackgroundColor(QColor(BLANK[side]["dark" if _is_dark() else "light"]))
+
+    def _tint_all(self) -> None:
+        for view in (self.list, self.welcome, *self.panes.values()):
+            self._tint(view, view.property("side"))
+
+    def _loading(self, view: QWebEngineView, percent: int) -> None:
+        """Note how far a pane has got with loading, and show it if that pane is the one on show."""
+        view.setProperty("loading", percent)
+        if view is self.view():
+            self._show_progress()
+
+    def _show_progress(self) -> None:
+        percent = self.view().property("loading") if self.current is not None else None
+        self.progress.setValue(percent if isinstance(percent, int) and 0 < percent < 100 else 0)
+
+    # -------------------------------------------------------------- zoom
+
+    def _keep_zoom(self, view: QWebEngineView, side: str) -> None:
+        """Give a view its side's remembered zoom, keep it there, and notice when you change it."""
+        view.setZoomFactor(self.zoom[side])
+        # A page can come up at its own size again after loading. Put ours back if it has.
+        view.loadFinished.connect(lambda _ok, view=view, side=side: self._apply_zoom(view, side))
+        view.page().zoomFactorChanged.connect(lambda factor, view=view, side=side: self._noticed_zoom(view, side, factor))
+
+    def _apply_zoom(self, view: QWebEngineView, side: str) -> None:
+        """Bring one view to its side's zoom, if it is not there already."""
+        if abs(view.zoomFactor() - self.zoom[side]) > 0.004:
+            self._zooming = True
+            try:
+                view.setZoomFactor(self.zoom[side])
+            finally:
+                self._zooming = False
+
+    def _noticed_zoom(self, view: QWebEngineView, side: str, factor: float) -> None:
+        """A view's zoom changed without the keys below: Ctrl and the wheel, or a pinch."""
+        if self._zooming or view.page().isLoading():
+            return        # our own doing, or a page settling as it loads: not a choice of yours
+        self._set_zoom(side, factor)
+
+    def zoom_side(self) -> str:
+        """Which side the zoom keys act on: the one you last clicked or typed in."""
+        focused = QApplication.focusWidget()
+        return "list" if focused is not None and (focused is self.list or self.list.isAncestorOf(focused)) else "github"
+
+    def step_zoom(self, steps: int, side: str | None = None) -> None:
+        """Zoom one side a step in (1) or out (-1), or back to the page's own size (0)."""
+        side = side or self.zoom_side()
+        now = self.zoom[side]
+        if steps == 0:
+            wanted = 1.0
+        elif steps > 0:
+            wanted = next((step for step in ZOOM_STEPS if step > now + 0.004), ZOOM_STEPS[-1])
+        else:
+            wanted = next((step for step in reversed(ZOOM_STEPS) if step < now - 0.004), ZOOM_STEPS[0])
+        self._set_zoom(side, wanted)
+
+    def _set_zoom(self, side: str, factor: float) -> None:
+        """Make `factor` the zoom of a whole side, remember it, and say what it now is."""
+        factor = _a_zoom(factor)
+        changed = abs(factor - self.zoom[side]) > 0.004
+        self.zoom[side] = factor
+        for view in (self.list,) if side == "list" else (self.welcome, *self.panes.values()):
+            self._apply_zoom(view, side)
+        if changed:
+            self._save_state(layout=False)
+            name = "The list" if side == "list" else "GitHub"
+            QToolTip.showText(QCursor.pos(), f"{name}: {round(factor * 100)}%", self, QRect(), 1500)
+
     # ------------------------------------------------- the strip above
 
     def _github_side(self) -> QWidget:
@@ -277,11 +383,23 @@ class DocketWindow(QMainWindow):
             keys=Qt.Modifier.CTRL | Qt.Key.Key_W,
         )
 
+        # A line under the strip that fills as the pane on show loads. It keeps its place when idle,
+        # so nothing below it jumps.
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(3)
+        self.progress.setStyleSheet(
+            "QProgressBar { border: 0; background: transparent; } QProgressBar::chunk { background: palette(highlight); }"
+        )
+        self.progress.setAccessibleName("How far the GitHub pane has loaded")
+
         side = QWidget()
         layout = QVBoxLayout(side)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(bar)
+        layout.addWidget(self.progress)
         layout.addWidget(self.stack, 1)
         return side
 
@@ -299,40 +417,56 @@ class DocketWindow(QMainWindow):
         self.address.setText(shown)
         self.address.setCursorPosition(0)        # show the start of a long address, not its tail
         self.address.setToolTip(shown)
+        self._show_progress()
 
     def _open_outside(self) -> None:
         url = self.view().url()
         if url.scheme() in ("http", "https"):
             QDesktopServices.openUrl(url)
 
-    # ------------------------------------------- remembering the layout
+    # ----------------------------- remembering the layout and the zoom
+
+    def _read_state(self) -> dict:
+        try:
+            kept = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return kept if isinstance(kept, dict) else {}
 
     def _restore(self) -> None:
         try:
-            kept = json.loads(self._state_path.read_text(encoding="utf-8"))
-            geometry = QByteArray.fromBase64(kept["geometry"].encode())
-            sizes = [int(size) for size in kept["splitter"]]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            kept = None
-        if kept and len(sizes) == 2 and min(sizes) > 0 and self.restoreGeometry(geometry):
+            geometry = QByteArray.fromBase64(self._kept["geometry"].encode())
+            sizes = [int(size) for size in self._kept["splitter"]]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            sizes = None
+        if sizes and len(sizes) == 2 and min(sizes) > 0 and self.restoreGeometry(geometry):
             self.splitter.setSizes(sizes)
             return
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(int(screen.width() * 0.92), int(screen.height() * 0.9))
         self.splitter.setSizes([int(self.width() * LIST_SHARE), int(self.width() * (1 - LIST_SHARE))])
 
-    def closeEvent(self, event) -> None:  # noqa: N802
-        if not self.remember_layout:
-            super().closeEvent(event)
+    def _save_state(self, *, layout: bool) -> None:
+        """Write down the zoom, and with `layout` the window's size and the divider's place as well.
+
+        The zoom is saved the moment it changes, so that it survives the window being killed.
+        The layout is only read off the window when it closes.
+        """
+        if not self.remember:
             return
+        state = {**self._kept, "zoom": dict(self.zoom)}
+        if layout:
+            state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+            state["splitter"] = self.splitter.sizes()
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            self._state_path.write_text(
-                json.dumps({"geometry": bytes(self.saveGeometry().toBase64()).decode(), "splitter": self.splitter.sizes()}),
-                encoding="utf-8",
-            )
+            self._state_path.write_text(json.dumps(state), encoding="utf-8")
         except OSError:
-            pass      # the layout not being remembered is no reason to refuse to close
+            return        # not being remembered is no reason to stop working, or to refuse to close
+        self._kept = state
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._save_state(layout=True)
         super().closeEvent(event)
 
     def release(self) -> None:
@@ -345,6 +479,21 @@ class DocketWindow(QMainWindow):
         self.current = None
         # Carry the deletions out now, not whenever the event loop next turns: by then the profile may be gone.
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def _is_dark() -> bool:
+    """Say whether the desktop is set to dark. Where Qt cannot tell, go by the colours it was given."""
+    scheme = QApplication.styleHints().colorScheme()
+    if scheme == Qt.ColorScheme.Unknown:
+        return QApplication.palette().window().color().lightness() < 128
+    return scheme == Qt.ColorScheme.Dark
+
+
+def _a_zoom(value) -> float:
+    """A zoom worth keeping: a number within what the browser allows, or the page's own size."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not ZOOM_STEPS[0] <= value <= ZOOM_STEPS[-1]:
+        return 1.0
+    return round(float(value), 2)
 
 
 def _discard(view: QWebEngineView) -> None:
@@ -364,7 +513,8 @@ def run(base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, check: Path | 
     """
     app = QApplication.instance() or QApplication(["review-docket"])
     app.setApplicationName(APP_NAME)
-    app.setDesktopFileName("review-docket")
+    app.setDesktopFileName("review-docket")       # matches the launcher's file name, so the desktop pairs them
+    app.setWindowIcon(QIcon(str(ICON)))
     window = DocketWindow(base, data_dir, keep_open)
     window.show()
     if check is not None:
@@ -405,7 +555,7 @@ def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:
         QTimer.singleShot(9000, finish)        # long enough for GitHub to answer and draw
 
     # A window of an ordinary size, whatever screen (or none) this runs on. It is not your layout to keep.
-    window.remember_layout = False
+    window.remember = False
     window.resize(1680, 1000)
     window.splitter.setSizes([int(1680 * LIST_SHARE), int(1680 * (1 - LIST_SHARE))])
 

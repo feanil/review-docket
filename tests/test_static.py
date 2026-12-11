@@ -25,7 +25,7 @@ def test_every_function_the_script_calls_is_defined_in_it():
 
 def test_the_script_has_each_part_the_pages_rely_on():
     for name in ("refreshBoard", "openDrawer", "closeDrawer", "post", "checkSessions", "refreshSessionList", "checkSync",
-                 "watchSync", "applySearch", "openBeside", "markBeside"):
+                 "watchSync", "applySearch", "openBeside", "markBeside", "showKeys"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
 
 
@@ -44,3 +44,12 @@ def test_in_the_desktop_window_the_script_asks_for_a_pane_and_selects_the_row():
     assert "window.reviewDocketPanes = " in beside                      # how the window says what is open
     assert "setCursor(row, false)" in beside                            # going to a review selects its row
     assert 'link.dataset.beside === "exact"' in beside
+
+
+def test_a_question_mark_opens_the_list_of_keys_but_not_while_typing():
+    handler = SCRIPT.split('document.addEventListener("keydown", (event) => {')[1]
+    guard = handler.index('closest?.("input, select, textarea, button")')
+    question = handler.index('event.key === "?"')
+    assert guard < question                         # in the search box, "?" is just a character
+    assert handler.index("if (keys?.open) return;") < handler.index('event.key === "Escape"')
+    assert "keys.showModal()" in SCRIPT             # a real dialog: Esc and focus are the browser's job

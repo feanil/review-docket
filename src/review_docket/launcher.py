@@ -1,0 +1,154 @@
+"""Put Review Docket in the desktop's list of applications.
+
+On a Linux desktop (GNOME, KDE and the rest) an application is listed when there
+is a small text file describing it in a folder the desktop watches. This module
+writes that file. It records how to start the desktop window from where the app
+is installed now, so it has to be written again if the project folder moves.
+
+The window gives the desktop the same name as the file ("review-docket"), which
+is how a running window is matched to its entry: one icon, not two.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+NAME = "review-docket"
+ICON = Path(__file__).parent / "static" / "icon.svg"
+# Characters that make an argument need quoting on a launcher's Exec line.
+RESERVED = set(" \t\n\"'\\><~|&;$*?#()`")
+
+
+class LauncherError(Exception):
+    """The launcher could not be written. The message is for the user."""
+
+
+def applications_dir(environ: dict[str, str] | None = None) -> Path:
+    """Where this user's own launchers live."""
+    env = os.environ if environ is None else environ
+    return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+
+
+def exec_argument(argument: str) -> str:
+    """Write one argument the way a launcher's Exec line needs it.
+
+    Three layers apply, innermost first: a percent sign is a field code unless
+    doubled; an argument with a reserved character goes in double quotes, with a
+    backslash before a quote, backtick, dollar or backslash inside it; and a
+    backslash in any launcher value is itself written twice.
+    """
+    if "\n" in argument or "\r" in argument:
+        raise LauncherError("A launcher cannot hold a path or setting with a line break in it.")
+    argument = argument.replace("%", "%%")
+    if argument and not set(argument) & RESERVED:
+        return argument
+    quoted = "".join("\\" + char if char in '"`$\\' else char for char in argument)
+    return '"' + quoted.replace("\\", "\\\\") + '"'
+
+
+def start_command(config_path: Path, *, uv: str | None = None, project: Path | None = None) -> list[str]:
+    """The command that opens the desktop window, with nothing left to a shell's settings.
+
+    From a checkout, it goes through uv, which also makes sure the desktop extra is
+    installed each time. Otherwise it runs this Python directly.
+    """
+    project = Path(__file__).resolve().parents[2] if project is None else project
+    uv = shutil.which("uv") if uv is None else uv
+    if uv and (project / "pyproject.toml").is_file():
+        return [uv, "run", "--project", str(project), "--extra", "desktop", NAME, "--config", str(config_path), "app"]
+    return [sys.executable, "-m", "review_docket.cli", "--config", str(config_path), "app"]
+
+
+def carried_path(path: str, *, environment: str | None = None) -> str:
+    """The PATH to hand the app: the terminal's own, with each folder said once.
+
+    `uv run` puts its environment's folder at the front for whatever it runs, and
+    the launcher is usually installed that way. That entry is uv's, not the
+    terminal's, and uv adds it again every time the app starts; so it is left out.
+    """
+    if environment is None:
+        environment = sys.prefix if sys.prefix != sys.base_prefix else ""
+    own = str(Path(environment) / "bin") if environment else None
+    kept: list[str] = []
+    for folder in path.split(os.pathsep):
+        if folder and folder != own and folder not in kept:
+            kept.append(folder)
+    return os.pathsep.join(kept)
+
+
+def entry(command: list[str], *, path: str, working_dir: Path, icon: Path = ICON) -> str:
+    """The launcher file's contents.
+
+    `path` is the PATH the app is started with. A desktop starts applications with
+    a shorter one than a terminal has, and this app needs git, gh and claude; so it
+    carries along the PATH of the terminal that installed it.
+    """
+    line = " ".join(exec_argument(part) for part in ["env", f"PATH={path}", *command])
+    value = lambda text: str(text).replace("\\", "\\\\")       # noqa: E731 - the escape every string value takes
+    return "\n".join(
+        [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=Review Docket",
+            "GenericName=Pull Request Tracker",
+            "Comment=Pull requests waiting on you, with GitHub beside the list",
+            f"Exec={line}",
+            f"Path={value(working_dir)}",
+            f"Icon={value(icon)}",
+            "Terminal=false",
+            "Categories=Development;",
+            "Keywords=GitHub;pull request;review;code review;",
+            "StartupNotify=true",
+            f"StartupWMClass={NAME}",
+            "",
+        ]
+    )
+
+
+def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path:
+    """Write the launcher, and return where it was written."""
+    if sys.platform != "linux":
+        raise LauncherError("The launcher is for Linux desktops. On a Mac, start the window with `review-docket app`.")
+    env = os.environ if environ is None else environ
+    config_path = config_path.resolve()
+    if not config_path.is_file():
+        raise LauncherError(f"There is no configuration file at {config_path} for the launcher to use.")
+    folder = applications_dir(env)
+    target = folder / f"{NAME}.desktop"
+    text = entry(start_command(config_path), path=carried_path(env.get("PATH", os.defpath)), working_dir=config_path.parent)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        target.chmod(0o644)
+    except OSError as error:
+        raise LauncherError(f"Could not write {target}: {error}") from error
+    _refresh(folder)
+    return target
+
+
+def remove(*, environ: dict[str, str] | None = None) -> Path | None:
+    """Take the launcher away again. Returns where it was, or None if there was none."""
+    folder = applications_dir(environ)
+    target = folder / f"{NAME}.desktop"
+    if not target.is_file():
+        return None
+    try:
+        target.unlink()
+    except OSError as error:
+        raise LauncherError(f"Could not remove {target}: {error}") from error
+    _refresh(folder)
+    return target
+
+
+def _refresh(folder: Path) -> None:
+    """Nudge the desktop to reread its launchers. It usually notices unaided; this is belt and braces."""
+    tool = shutil.which("update-desktop-database")
+    if tool:
+        try:
+            subprocess.run([tool, str(folder)], capture_output=True, timeout=20, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass

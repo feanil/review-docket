@@ -25,6 +25,7 @@ Edit `config.toml` to choose what to track. It is per-machine and not committed.
 
 ```bash
 uv run --extra desktop review-docket app     # the desktop window: the list beside GitHub
+uv run review-docket launcher                # add that window to your desktop's list of applications
 uv run review-docket serve                   # the web app alone, at http://127.0.0.1:8642
 uv run review-docket sync                    # fetch from GitHub into the local cache
 uv run review-docket list                    # the same lanes, in the terminal
@@ -64,8 +65,25 @@ before its **GitHub** button.
   kept under `var/desktop/`, on this machine only; delete that folder to sign out.
 - **Back, forward and reload** for the pane on show are above it (Alt+Left, Alt+Right, F5),
   with its address, and **Open in browser** hands the page to your usual browser.
+- **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
+  you last clicked in, and Ctrl+0 puts it back. The list has one zoom and the GitHub panes
+  share another; both are saved as you change them and are there the next time you open
+  the window.
 - **It serves itself.** The window runs the web app on a thread of its own, or joins one
   that is already serving on the same port.
+- **No white flash.** A pane that has not drawn its page yet is the colour that page is
+  about to be (dark when your desktop is dark), and a thin line under the strip fills as
+  the page loads.
+- **One window at a time.** A second launch says the window is already open and stops,
+  because two windows would share one browser profile.
+
+**In your list of applications.** On a Linux desktop, `uv run review-docket launcher` adds
+Review Docket to the applications GNOME (or any other desktop) lists, with its own icon, so
+it starts and pins like anything else. It writes one file,
+`~/.local/share/applications/review-docket.desktop`, which records where this checkout and
+its `config.toml` are, and the `PATH` of the terminal you ran it from (a desktop starts
+applications with a shorter one, and the app needs `git`, `gh` and `claude`). Run it again
+if you move the folder; `uv run review-docket launcher --remove` takes it out.
 
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub pane is a browser view of its own, with
@@ -84,7 +102,7 @@ it costs nothing and never calls GitHub.
 In the web app, `j` and `k` move between pull requests, `Enter` opens the selected one,
 `g` opens it in the GitHub window, `c` opens its Claude session (or the panel where one is started),
 `p` pins it, `s` snoozes it (or wakes a snoozed one), `/` jumps to the search box, and
-`Esc` closes the detail panel.
+`Esc` closes the detail panel. Press `?` for the full list on screen.
 
 ## Lanes
 
@@ -330,6 +348,7 @@ uv run pytest
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
 | `desktop.py` | The desktop window: two browser views, the list and GitHub, side by side |
+| `launcher.py` | The entry in the desktop's list of applications |
 | `cli.py` | The `review-docket` command |
 
 `spikes/` holds throwaway experiments.

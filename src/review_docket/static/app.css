@@ -84,23 +84,30 @@ select {
 
 /* ------------------------------------------------------------- top bar */
 
+/* Search at the left, the name in the middle, the sync at the right. The two outer columns are
+   the same width whatever is in them, so the name sits at the true centre of the bar. */
 .bar {
   position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; gap: 1.25rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 1rem;
   padding: 0.6rem 1.25rem;
   background: var(--paper);
   border-bottom: 1px solid var(--rule);
 }
-.brand { font-weight: 700; letter-spacing: -0.01em; text-decoration: none; }
-.search { flex: 1; max-width: 34rem; }
+.brand { justify-self: center; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
+.search { position: relative; justify-self: start; width: 100%; max-width: 26rem; }
+.search-icon {
+  position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%);
+  color: var(--ink-3); pointer-events: none;
+}
+.search:focus-within .search-icon { color: var(--ink); }
 .search input {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 0.35rem 0.6rem;
+  padding: 0.35rem 0.6rem 0.35rem 1.95rem;
 }
-.sync { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; color: var(--ink-2); }
+.sync { justify-self: end; min-width: 0; display: flex; align-items: center; gap: 0.75rem; color: var(--ink-2); text-align: right; }
 .sync[data-running="true"] button { opacity: 0.5; pointer-events: none; }
 
 /* --------------------------------------------------------------- shell */
@@ -408,6 +415,31 @@ button[disabled] { opacity: 0.55; cursor: progress; }
 .events .from-bot { color: var(--ink-3); }
 .quote { color: var(--ink-2); margin-top: 0.1rem; overflow-wrap: anywhere; max-width: 70ch; }
 
+/* ---------------------------------------------------- keyboard shortcuts */
+
+.keys {
+  width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 3rem);
+  padding: 1.1rem 1.4rem 1.2rem;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); border-top: 2px solid var(--ink); border-radius: 0 0 8px 8px;
+  box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.3);
+}
+.keys::backdrop { background: rgb(0 0 0 / 0.45); }
+.keys h2 { font-size: 1.2rem; font-weight: 720; letter-spacing: -0.015em; margin-bottom: 0.6rem; }
+.keys h3 { font-size: 1rem; font-weight: 700; margin: 1rem 0 0.4rem; padding-top: 0.8rem; border-top: 1px solid var(--rule); }
+.keys dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.4rem 1.25rem; align-items: baseline; }
+.keys dt { color: var(--ink-3); white-space: nowrap; }
+.keys dd { color: var(--ink-2); }
+.keys .fine { margin-top: 0.9rem; }
+.keys-close { float: right; margin: -0.15rem 0 0.4rem 1rem; }
+kbd {
+  display: inline-block; min-width: 1.5em; padding: 0 0.35em;
+  font: 600 0.93em/1.5 var(--font); text-align: center; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px;
+}
+.keys-hint { margin-top: 1.25rem; }
+.keys-hint button { margin-left: -0.6rem; }
+
 /* --------------------------------------------------------- small screens */
 
 @media (max-width: 960px) {
@@ -426,7 +458,7 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   .claude-cell .cost { padding-right: 0; }
   .claude-summary { display: block; margin-left: 0; }
   .lane-head { flex-wrap: wrap; gap: 0.1rem 1rem; }
-  .bar { flex-wrap: wrap; gap: 0.5rem 1rem; }
+  .bar { gap: 0.5rem 0.75rem; }
 }
 
 /* A narrow pane, as when the list sits beside GitHub in the desktop window with the divider pulled
@@ -435,6 +467,7 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   .lanes { padding: 0.5rem 0.8rem 2rem; }
   .rail { margin: 0 0.8rem 3rem; }
   .bar { padding: 0.5rem 0.8rem; }
+  .sync { gap: 0.4rem; font-size: 0.93rem; }
   .row { grid-template-columns: 1.4rem auto minmax(0, 1fr); column-gap: 0.6rem; }
   .row .what, .row .meta { grid-column: 2 / -1; grid-row: auto; }
   .row .meta { justify-content: flex-start; }

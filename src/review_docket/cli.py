@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import ai, db
-from .config import Config, ConfigError, load_config
+from . import launcher
+from .config import Config, ConfigError, find_config_path, load_config
 from .github import GitHubClient, GitHubError, find_token
 from .sessions import SessionStore, describe
 from .state import StateStore
@@ -49,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     desktop.add_argument("--no-sync", action="store_true", help="do not sync with GitHub in the background")
     desktop.add_argument("--check", metavar="PICTURE", help=argparse.SUPPRESS)    # see desktop.run
 
+    launch = commands.add_parser("launcher", help="add Review Docket to the desktop's list of applications (Linux)")
+    launch.add_argument("--remove", action="store_true", help="take it out of the list again")
+
     listing = commands.add_parser("list", help="list tracked pull requests by lane")
     listing.add_argument("--group-by", choices=GROUPINGS, default="none", help="group within each lane")
     listing.add_argument("--lane", choices=LANES, help="only this lane")
@@ -68,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
+        if args.command == "launcher":
+            return run_launcher(args.config, remove=args.remove)
         config = load_config(args.config)
         if args.command == "serve":
             return run_serve(config, port=args.port, background_sync=not args.no_sync)
@@ -87,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "list":
             return run_list(conn, config, store, args)
         return run_show(conn, config, store, args)
-    except (ConfigError, GitHubError) as error:
+    except (ConfigError, GitHubError, launcher.LauncherError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
@@ -186,6 +192,18 @@ def run_sessions(config: Config, *, show_sensitive: bool) -> int:
     return 0
 
 
+def run_launcher(config: str | None, *, remove: bool) -> int:
+    """Add the desktop window to the list of applications, or take it out."""
+    if remove:
+        gone = launcher.remove()
+        print(f"Removed {gone}." if gone else "Review Docket was not in the list of applications.")
+        return 0
+    written = launcher.install(find_config_path(config))
+    print(f"Review Docket is now in your list of applications ({written}).")
+    print("It starts the desktop window from this folder with this configuration. If you move the folder, run this again.")
+    return 0
+
+
 def run_app(config: Config, *, port: int | None, background_sync: bool, check: str | None = None) -> int:
     """Open the desktop window: the list on the left, GitHub on the right."""
     try:
@@ -196,6 +214,11 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
             "    uv sync --extra desktop",
             file=sys.stderr,
         )
+        return 1
+
+    held = None if check else hold_window_lock(config)
+    if held is False:
+        print("Review Docket's window is already open.", file=sys.stderr)
         return 1
 
     port = port or config.server.port
@@ -216,6 +239,25 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
     finally:
         if server is not None:
             server.should_exit = True
+
+
+def hold_window_lock(config: Config):
+    """Claim the desktop window for this process. Returns the lock to keep hold of, or False if another has it.
+
+    Two windows would share one browser profile, sign-in and all, and browsers do not
+    take kindly to that. The lock lasts as long as the returned file stays open.
+    """
+    import fcntl
+
+    path = config.data_dir / "desktop" / "lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    return handle
 
 
 def who_is_serving(port: int) -> str | None:

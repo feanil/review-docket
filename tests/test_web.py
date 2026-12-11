@@ -222,3 +222,42 @@ def test_a_failed_sync_is_reported_not_raised(tmp_path):
             break
     assert state["error"] == "GitHub rejected the token"
     assert "Nothing has been fetched yet" in client.get("/").text
+
+
+def test_the_top_bar_has_search_at_the_left_the_name_in_the_middle_and_sync_at_the_right(site):
+    client, _, _ = site
+    html = client.get("/").text
+    bar = html.split('<header class="bar">')[1].split("</header>")[0]
+    assert bar.index('class="search"') < bar.index('class="brand"') < bar.index('class="sync"')
+    assert '<a class="brand" href="/">Review Docket</a>' in bar
+    # The magnifying glass is drawn in the page itself: nothing is fetched for it, and it takes the text's colour.
+    search = bar.split('class="search"')[1].split("</form>")[0]
+    assert '<svg class="search-icon"' in search and 'aria-hidden="true"' in search and 'stroke="currentColor"' in search
+    assert search.index("<svg") < search.index('<input id="q"')
+    # The page for one pull request keeps the name in the middle too.
+    detail = client.get("/pr/PR1").text.split('<header class="bar">')[1].split("</header>")[0]
+    assert detail.index("Back to all pull requests") < detail.index('class="brand"')
+
+
+def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
+    client, _, _ = site
+    html = client.get("/").text
+    keys = html.split('<dialog id="keys"')[1].split("</dialog>")[0]
+    for key in ("j", "k", "Enter", "o", "g", "c", "p", "s", "/", "Esc", "?"):
+        assert f"<kbd>{key}</kbd>" in keys, key
+    assert "Keyboard shortcuts" in keys and 'method="dialog"' in keys          # it closes without any script
+    assert "<dialog id=\"keys\" class=\"keys\" aria-labelledby=\"keys-title\">" in html
+    assert " open" not in html.split('<dialog id="keys"')[1].split(">")[0]      # shut until asked for
+    # The desktop window's own keys are listed, but hidden unless the page is in that window.
+    assert "<div data-desktop hidden>" in keys and "<kbd>Ctrl</kbd> <kbd>W</kbd>" in keys
+    # And there is a way to it for someone who does not know the key.
+    assert 'data-keys title="Or press ?">Keyboard shortcuts</button>' in html
+    assert '<dialog id="keys"' not in client.get("/?partial=1").text           # once per page, not per redraw
+
+
+def test_the_app_has_an_icon(site):
+    client, _, _ = site
+    assert '<link rel="icon" type="image/svg+xml" href="/static/icon.svg">' in client.get("/").text
+    icon = client.get("/static/icon.svg")
+    assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
+    assert "<script" not in icon.text

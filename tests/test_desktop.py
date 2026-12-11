@@ -341,3 +341,224 @@ def test_the_layout_is_remembered_between_runs(qt, tmp_path):
     fresh = a_window(tmp_path)
     assert fresh.splitter.count() == 2
     fresh.release()
+
+
+# -------------------------------------------------------------------- zoom
+
+
+@needs_qt
+def test_each_side_is_zoomed_on_its_own_and_in_the_steps_a_browser_uses(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        assert window.zoom == {"list": 1.0, "github": 1.0}
+        window.step_zoom(1, "list")
+        window.step_zoom(1, "list")
+        assert window.zoom == {"list": 1.25, "github": 1.0}                # two sizes up, as from 100% to 125%
+        assert window.list.zoomFactor() == pytest.approx(1.25)
+        assert window.welcome.zoomFactor() == pytest.approx(1.0)           # the other side is left alone
+
+        window.step_zoom(-1, "list")
+        assert window.zoom["list"] == 1.1
+        window.step_zoom(0, "list")
+        assert window.zoom["list"] == 1.0 and window.list.zoomFactor() == pytest.approx(1.0)
+
+        # It stops at the ends of the scale.
+        for _ in range(30):
+            window.step_zoom(1, "list")
+        assert window.zoom["list"] == 5.0
+        for _ in range(30):
+            window.step_zoom(-1, "list")
+        assert window.zoom["list"] == 0.25
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_every_github_pane_shares_one_zoom_including_ones_opened_later(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        window.show_pane("PR1", to("PR1"))
+        first = window.view()
+        window.step_zoom(1, "github")
+        window.step_zoom(1, "github")
+        assert first.zoomFactor() == pytest.approx(1.25)
+        assert window.welcome.zoomFactor() == pytest.approx(1.25)
+        assert window.list.zoomFactor() == pytest.approx(1.0)
+
+        window.show_pane("PR2", to("PR2"))                                  # a pane that did not exist when you zoomed
+        assert window.view().zoomFactor() == pytest.approx(1.25)
+
+        # Zooming with Ctrl and the wheel is noticed too, and the hidden panes follow.
+        window.view().setZoomFactor(1.35)
+        qt.processEvents()
+        window._noticed_zoom(window.view(), "github", 1.35)
+        assert window.zoom["github"] == 1.35 and first.zoomFactor() == pytest.approx(1.35)
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_zoom_is_remembered_from_one_run_to_the_next(qt, tmp_path):
+    first = a_window(tmp_path)
+    first.resize(700, 500)
+    first.splitter.setSizes([250, 450])
+    first.show()
+    qt.processEvents()
+    first.close()                                   # the layout is written down as the window closes
+    first.release()
+    layout = json.loads((tmp_path / "desktop" / "window.json").read_text())
+    assert layout["zoom"] == {"list": 1.0, "github": 1.0}
+
+    second = a_window(tmp_path)
+    second.step_zoom(1, "list")
+    second.step_zoom(1, "list")
+    second.step_zoom(1, "github")
+    # Written down at once, not at closing time, and without disturbing the layout saved before.
+    kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
+    assert kept["zoom"] == {"list": 1.25, "github": 1.1}
+    assert (kept["geometry"], kept["splitter"]) == (layout["geometry"], layout["splitter"])
+    second.release()                                # as if it had been killed: no closing, no farewell
+
+    third = a_window(tmp_path)
+    try:
+        assert third.zoom == {"list": 1.25, "github": 1.1}
+        assert third.list.zoomFactor() == pytest.approx(1.25)
+        third.show_pane("PR1", to("PR1"))
+        assert third.view().zoomFactor() == pytest.approx(1.1)
+    finally:
+        third.release()
+
+
+@needs_qt
+def test_a_zoom_the_window_set_itself_or_a_page_still_loading_is_not_taken_for_a_choice(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        window.step_zoom(1, "github")
+        window._zooming = True
+        window._noticed_zoom(window.welcome, "github", 3.0)
+        window._zooming = False
+        assert window.zoom["github"] == 1.1
+        # A view that comes up at another size as its page loads is put back afterwards.
+        window._zooming = True                      # stands in for "this change was not yours"
+        window.welcome.setZoomFactor(1.0)
+        qt.processEvents()
+        window._zooming = False
+        assert window.zoom["github"] == 1.1
+        window._apply_zoom(window.welcome, "github")
+        assert window.welcome.zoomFactor() == pytest.approx(1.1)
+    finally:
+        window.release()
+
+
+@needs_qt
+@pytest.mark.parametrize("kept", ['{"zoom": {"list": 99, "github": "big"}}', '{"zoom": 3}', '{"zoom": {"list": true}}', "[1, 2]", "{not json"])
+def test_a_damaged_zoom_setting_falls_back_to_the_pages_own_size(qt, tmp_path, kept):
+    (tmp_path / "desktop").mkdir()
+    (tmp_path / "desktop" / "window.json").write_text(kept)
+    window = a_window(tmp_path)
+    try:
+        assert window.zoom == {"list": 1.0, "github": 1.0}
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_a_self_check_leaves_no_zoom_or_layout_behind(qt, tmp_path):
+    window = a_window(tmp_path)
+    window.remember = False
+    window.step_zoom(1, "list")
+    window.show()
+    qt.processEvents()
+    window.close()
+    window.release()
+    assert not (tmp_path / "desktop" / "window.json").exists()
+
+
+@needs_qt
+def test_the_zoom_keys_act_on_the_github_side_unless_the_list_has_the_focus(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        assert window.zoom_side() == "github"
+        window.step_zoom(1)
+        assert window.zoom == {"list": 1.0, "github": 1.1}
+    finally:
+        window.release()
+
+
+# --------------------------------------------------- one window, and its look
+
+
+def test_only_one_window_may_hold_the_browser_profile(tmp_path, fake_window, monkeypatch, capsys):
+    config = parse_config({}, base_dir=tmp_path)
+    first = cli.hold_window_lock(config)
+    assert first not in (None, False)
+    assert cli.hold_window_lock(config) is False
+
+    # A second launch says so and leaves the first alone.
+    monkeypatch.setattr(cli, "serve_in_background", lambda *args: pytest.fail("it must not start anything"))
+    assert cli.run_app(config, port=free_port(), background_sync=False) == 1
+    assert fake_window == [] and "already open" in capsys.readouterr().err
+
+    first.close()                                   # the first window has gone
+    again = cli.hold_window_lock(config)
+    assert again not in (None, False)
+    again.close()
+
+
+@needs_qt
+def test_an_empty_view_is_the_colour_its_page_will_be_not_white(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    monkeypatch.setattr(desktop, "_is_dark", lambda: True)
+    window = a_window(tmp_path)
+    try:
+        window.show_pane("PR1", to("PR1"))
+        assert window.view().page().backgroundColor().name() == "#0d1117"      # GitHub's dark background
+        assert window.welcome.page().backgroundColor().name() == "#0d1117"
+        assert window.list.page().backgroundColor().name() == "#1a1f26"        # this app's own dark background
+
+        # The desktop goes light while the window is open: every view follows, old and new.
+        monkeypatch.setattr(desktop, "_is_dark", lambda: False)
+        window._tint_all()
+        assert window.view().page().backgroundColor().name() == "#ffffff"
+        assert window.list.page().backgroundColor().name() == "#eef1f5"
+        window.show_pane("PR2", to("PR2"))
+        assert window.view().page().backgroundColor().name() == "#ffffff"
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_the_loading_line_follows_the_pane_on_show(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        assert window.progress.value() == 0 and not window.progress.isTextVisible()
+        window.show_pane("PR1", to("PR1"))
+        first = window.view()
+        window._loading(first, 40)
+        assert window.progress.value() == 40
+
+        window.show_pane("PR2", to("PR2"))
+        second = window.view()
+        window._loading(second, 100)                # this one has finished
+        assert window.progress.value() == 0         # a full line is no line: it rests empty
+        window._loading(first, 75)                  # the hidden one loads on, unseen
+        assert window.progress.value() == 0
+
+        window.show_pane("PR1", to("PR1"))          # back to it: the line shows where it has got to
+        assert window.progress.value() == 75
+        window.close_pane()
+        window.close_pane()
+        assert window.current is None and window.progress.value() == 0
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_the_window_icon_is_a_real_picture(qt):
+    from PySide6.QtGui import QIcon
+
+    from review_docket.desktop import ICON
+
+    assert ICON.is_file()
+    assert not QIcon(str(ICON)).pixmap(64, 64).isNull()
