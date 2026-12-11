@@ -3,7 +3,7 @@
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}">
   <header class="detail-head">
-    <p class="ref">{{ view.ref }}{% if view.url %} <a href="{{ view.url }}" target="_blank" rel="noopener">Open on GitHub</a>{% endif %}</p>
+    <p class="ref">{{ view.ref }}{% if view.url %} <a href="{{ view.url }}" target="_blank" rel="noopener" data-beside>Open on GitHub</a>{% endif %}</p>
     <h1>{{ view.title }}</h1>
   </header>
 
@@ -14,7 +14,7 @@
     {% if status.evidence %}
     <ul class="evidence">
       {% for item in status.evidence %}
-      <li>{% if item.url and not view.hidden %}<a href="{{ item.url }}" target="_blank" rel="noopener">{{ item.text }}</a>{% elif not view.hidden %}{{ item.text }}{% else %}Hidden while masked{% endif %}</li>
+      <li>{% if item.url and not view.hidden %}<a href="{{ item.url }}" target="_blank" rel="noopener" data-beside="exact">{{ item.text }}</a>{% elif not view.hidden %}{{ item.text }}{% else %}Hidden while masked{% endif %}</li>
       {% endfor %}
     </ul>
     {% endif %}
@@ -28,7 +28,7 @@
         {% if reading.quotes %}
         <ul class="evidence">
           {% for who, when, text, url, spoken in reading.quotes %}
-          <li>@{{ who }}{% if spoken %}, {{ when }} ago: {% if url %}<a href="{{ url }}" target="_blank" rel="noopener">“{{ text }}”</a>{% else %}“{{ text }}”{% endif %}{% else %} {{ text }} {{ when }} ago.{% endif %}</li>
+          <li>@{{ who }}{% if spoken %}, {{ when }} ago: {% if url %}<a href="{{ url }}" target="_blank" rel="noopener" data-beside="exact">“{{ text }}”</a>{% else %}“{{ text }}”{% endif %}{% else %} {{ text }} {{ when }} ago.{% endif %}</li>
           {% endfor %}
         </ul>
         {% endif %}
@@ -153,7 +153,7 @@
       <li class="{{ 'from-bot' if event.is_bot else '' }}">
         <time datetime="{{ event.at }}" title="{{ event.at }}">{{ event.when }}</time>
         <div>
-          <p><span class="who">{% if event.who %}@{{ event.who }}{% else %}Someone{% endif %}</span> {{ event.what }}{% if event.is_bot %} <span class="tag">bot</span>{% endif %}{% if event.url %} <a href="{{ event.url }}" target="_blank" rel="noopener">view</a>{% endif %}</p>
+          <p><span class="who">{% if event.who %}@{{ event.who }}{% else %}Someone{% endif %}</span> {{ event.what }}{% if event.is_bot %} <span class="tag">bot</span>{% endif %}{% if event.url %} <a href="{{ event.url }}" target="_blank" rel="noopener" data-beside="exact">view</a>{% endif %}</p>
           {% if event.text %}<p class="quote">{{ event.text }}</p>{% endif %}
         </div>
       </li>

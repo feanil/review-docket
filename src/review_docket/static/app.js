@@ -32,6 +32,7 @@
     if (mine !== boardAsked) return;      // a newer request is on its way; its answer is the one to show
     board.innerHTML = html;
     restoreGroups();
+    markBeside();
     if (cursor) setCursor(document.querySelector(`.row[data-id="${CSS.escape(cursor)}"]`), false);
   }
 
@@ -99,6 +100,84 @@
       applySearch();
     });
   }
+
+  // ------------------------------------------- GitHub, beside the list
+
+  // GitHub does not allow its pages inside another page, so it cannot be a pane of this one.
+  //
+  // In the desktop window it does not have to be: the window shows GitHub in panes of its
+  // own beside this page, one for each pull request, and each keeps its place while another
+  // is on show. This page only has to say which pull request is wanted. It does that by
+  // "going" to an address the window answers itself, so the page never actually leaves.
+  //
+  // In a browser the nearest thing is one window of its own, placed to the right of this
+  // one and reused for every pull request. It is found again by name, which only works while
+  // it still knows this page opened it; that is why it is opened without "noopener". These
+  // links lead only to github.com: the server refuses to link anywhere else.
+  const inDesktop = window.reviewDocketDesktop === true;
+  const BESIDE = "review-docket-github";
+  let beside = null;
+  let withPanes = new Set();      // pull requests that have a pane kept open, in the desktop window
+
+  function besideShape() {
+    const screenLeft = screen.availLeft ?? 0;
+    const screenTop = screen.availTop ?? 0;
+    const edge = window.screenX + window.outerWidth;             // this window's right edge
+    const room = screenLeft + screen.availWidth - edge;
+    if (room >= 640) {
+      // There is room to the right of the list: take all of it, at the list's own height.
+      return `popup=yes,left=${edge},top=${window.screenY},width=${room},height=${window.outerHeight}`;
+    }
+    // Otherwise take the right half of the screen. The list is yours to move to the left half.
+    const half = Math.floor(screen.availWidth / 2);
+    return `popup=yes,left=${screenLeft + screen.availWidth - half},top=${screenTop},width=${half},height=${screen.availHeight}`;
+  }
+
+  // Show a pull request on GitHub. `exact` means go to this very address (a link to one comment);
+  // without it, a pane that is already open for the pull request is shown as it was left.
+  function openBeside(address, id, exact = false) {
+    if (inDesktop) {
+      const ask = new URLSearchParams({ to: address, id: id || "", exact: exact ? "1" : "" });
+      location.assign(`/shell/show?${ask}`);     // the window answers this and tells us what is open
+      return;
+    }
+    const fresh = !beside || beside.closed;
+    beside = window.open(address, BESIDE, fresh ? besideShape() : "");
+    if (!beside) {
+      say("The browser stopped the GitHub window from opening. Allow pop-ups for this page, or hold Ctrl (Cmd on a Mac) as you click to use a tab.");
+      return;
+    }
+    beside.focus();
+    if (id) sessionStorage.setItem("beside", id);
+    markBeside();
+  }
+
+  // The desktop window calls this whenever its panes change: which one is on show, and which exist.
+  window.reviewDocketPanes = (showing, open) => {
+    withPanes = new Set(open);
+    if (showing) sessionStorage.setItem("beside", showing);
+    else sessionStorage.removeItem("beside");
+    markBeside();
+  };
+
+  // Mark the row whose pull request is showing on GitHub, and those with a pane waiting.
+  function markBeside() {
+    const showing = sessionStorage.getItem("beside");
+    for (const row of document.querySelectorAll(".row")) {
+      row.classList.toggle("is-beside", row.dataset.id === showing);
+      row.classList.toggle("has-pane", withPanes.has(row.dataset.id));
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[data-beside]");
+    // A modified click keeps its usual meaning: a new tab, a new window, a download.
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const row = link.closest(".row");
+    if (row) setCursor(row, false);       // the review you went to is the one you are on
+    openBeside(link.href, row?.dataset.id || (drawer?.contains(link) ? openId : null), link.dataset.beside === "exact");
+  });
 
   // ------------------------------------------------------------ drawer
 
@@ -366,7 +445,7 @@
       event.preventDefault();
       openDrawer(current.dataset.id, current.querySelector("a[data-detail]"));
     } else if (event.key === "g" && current?.dataset.url) {
-      window.open(current.dataset.url, "_blank", "noopener");
+      openBeside(new URL(current.dataset.url, location.href).href, current.dataset.id);
     } else if (event.key === "p" && current) {
       current.querySelector("form[data-async] button.pin")?.click();
     } else if (event.key === "s" && current) {
@@ -384,4 +463,5 @@
   });
 
   restoreGroups();
+  markBeside();
 })();

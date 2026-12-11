@@ -24,5 +24,23 @@ def test_every_function_the_script_calls_is_defined_in_it():
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
-    for name in ("refreshBoard", "openDrawer", "closeDrawer", "post", "checkSessions", "refreshSessionList", "checkSync", "watchSync"):
+    for name in ("refreshBoard", "openDrawer", "closeDrawer", "post", "checkSessions", "refreshSessionList", "checkSync",
+                 "watchSync", "applySearch", "openBeside", "markBeside"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
+
+
+def test_github_opens_in_a_named_window_not_a_frame():
+    """GitHub refuses to be framed, so the script must never try. It reuses one window, found by name."""
+    assert "<iframe" not in SCRIPT and "createElement(\"iframe\")" not in SCRIPT
+    assert 'window.open(address, BESIDE' in SCRIPT
+    # The window can only be found again by name while it knows who opened it.
+    assert '"noopener"' not in SCRIPT.split("function openBeside")[1].split("function markBeside")[0]
+
+
+def test_in_the_desktop_window_the_script_asks_for_a_pane_and_selects_the_row():
+    beside = SCRIPT.split("GitHub, beside the list")[1].split("------ drawer")[0]
+    assert "window.reviewDocketDesktop === true" in beside
+    assert "location.assign(`/shell/show?${ask}`)" in beside           # answered by the window, never loaded
+    assert "window.reviewDocketPanes = " in beside                      # how the window says what is open
+    assert "setCursor(row, false)" in beside                            # going to a review selects its row
+    assert 'link.dataset.beside === "exact"' in beside

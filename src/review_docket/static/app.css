@@ -253,6 +253,15 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .pin:hover, .snooze:hover { color: var(--ink); border-color: var(--rule); }
 .pin[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); font-weight: 650; }
 .out { color: var(--ink-2); }
+/* The row whose pull request is showing in the GitHub window: a bar on the edge nearest that window. */
+.row.is-beside { box-shadow: inset -3px 0 0 var(--ink); }
+.row.is-beside.is-cursor { box-shadow: inset -3px 0 0 var(--ink), -0.5rem 0 0 var(--iris-wash); }
+.row.is-beside .out { color: var(--ink); font-weight: 700; }
+/* A pull request with a GitHub pane kept open in the desktop window: going back to it loses nothing. */
+.row.has-pane .out::before {
+  content: ""; display: inline-block; width: 0.42rem; height: 0.42rem; margin-right: 0.3rem;
+  border-radius: 50%; background: currentColor; vertical-align: 0.1em;
+}
 
 /* ------------------------------------------------------ Claude sessions */
 
@@ -418,6 +427,25 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   .claude-summary { display: block; margin-left: 0; }
   .lane-head { flex-wrap: wrap; gap: 0.1rem 1rem; }
   .bar { flex-wrap: wrap; gap: 0.5rem 1rem; }
+}
+
+/* A narrow pane, as when the list sits beside GitHub in the desktop window with the divider pulled
+   left. The buttons drop to a line of their own under the text, so the title keeps the full width. */
+@media (max-width: 640px) {
+  .lanes { padding: 0.5rem 0.8rem 2rem; }
+  .rail { margin: 0 0.8rem 3rem; }
+  .bar { padding: 0.5rem 0.8rem; }
+  .row { grid-template-columns: 1.4rem auto minmax(0, 1fr); column-gap: 0.6rem; }
+  .row .what, .row .meta { grid-column: 2 / -1; grid-row: auto; }
+  .row .meta { justify-content: flex-start; }
+  /* The Claude control and the row's own buttons share the last line. */
+  .row .claude-cell { grid-column: 2; grid-row: auto; display: flex; align-items: baseline; gap: 0.5rem; margin-left: -0.5rem; }
+  .row .acts { grid-column: 3; grid-row: auto; justify-content: flex-start; flex-wrap: wrap; gap: 0.1rem 0.4rem; }
+  .claude-cell .cost { padding-right: 0; }
+  .controls { align-items: flex-start; }
+  .segmented { flex-wrap: wrap; }
+  .lane-head h2 { font-size: 1.2rem; }
+  summary.lane-head .hint { display: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

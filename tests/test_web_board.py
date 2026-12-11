@@ -1,5 +1,6 @@
 """How the board is laid out: collapsible lanes, the fold of long-quiet rows, search, and who is blocking."""
 
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -281,9 +282,9 @@ def test_a_masked_row_still_opens_its_page_on_github_without_naming_it(tmp_path)
     html = client.get("/").text
     masked = html.split('data-id="PR7"')[1].split("</article>")[0]
     assert 'data-url="/pr/PR7/github"' in html                          # so the g key works on it too
-    assert '<a class="out" href="/pr/PR7/github" target="_blank" rel="noopener">GitHub</a>' in masked
+    assert '<a class="out" href="/pr/PR7/github" target="_blank" rel="noopener" data-beside>GitHub</a>' in masked
     assert "ghsa" not in html                                           # the address gives nothing away
-    assert '<a href="/pr/PR7/github" target="_blank" rel="noopener">Open on GitHub</a>' in client.get("/pr/PR7").text
+    assert '<a href="/pr/PR7/github" target="_blank" rel="noopener" data-beside>Open on GitHub</a>' in client.get("/pr/PR7").text
 
     sent = client.get("/pr/PR7/github", follow_redirects=False)
     assert (sent.status_code, sent.headers["location"]) == (302, f"https://github.com/{ADVISORY}/pull/1")
@@ -409,3 +410,26 @@ def test_a_snoozed_row_is_never_folded_and_a_sensitive_one_stays_local(tmp_path)
     local = sorted(str(path.relative_to(config.local_state_dir)) for path in config.local_state_dir.rglob("*.json"))
     assert shared == ["prs/openedx/openedx-core/3.json"]
     assert local == ["prs/openedx/openedx-core-ghsa-1234-abcd/1.json"]
+
+
+# ------------------------------------------------------ GitHub beside the list
+
+
+def test_every_link_to_github_is_marked_for_the_window_beside_the_list(tmp_path):
+    """The page script sends marked links to one reused window. Unmarked, a link would open a tab of its own."""
+    client, _, _, _ = a_turn_of_mine(tmp_path)
+    for path in ("/", "/pr/PR1"):
+        html = client.get(path).text
+        # Straight to GitHub, or by way of this app for a masked row.
+        links = re.findall(r'<a[^>]*href="(?:https://github\.com/|/pr/[^"]+/github")[^>]*>', html)
+        assert links, path
+        for link in links:
+            assert 'target="_blank" rel="noopener" data-beside' in link, link
+    # The row's button and the panel's heading name the pull request: its pane comes forward as it was left.
+    # Links to one comment are marked "exact": the pane is sent to that comment.
+    detail = client.get("/pr/PR1").text
+    assert 'data-beside>Open on GitHub</a>' in detail
+    assert detail.count('data-beside="exact"') == detail.count("data-beside") - 1 >= 1
+    assert 'data-beside="exact"' not in client.get("/").text
+    # Without the script, each still opens safely in a tab of its own.
+    assert 'href="https://github.com/openedx/openedx-core/pull/1" target="_blank" rel="noopener" data-beside>GitHub</a>' in client.get("/").text

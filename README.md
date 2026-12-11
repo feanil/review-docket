@@ -24,7 +24,8 @@ Edit `config.toml` to choose what to track. It is per-machine and not committed.
 ## Use
 
 ```bash
-uv run review-docket serve                   # the web app, at http://127.0.0.1:8642
+uv run --extra desktop review-docket app     # the desktop window: the list beside GitHub
+uv run review-docket serve                   # the web app alone, at http://127.0.0.1:8642
 uv run review-docket sync                    # fetch from GitHub into the local cache
 uv run review-docket list                    # the same lanes, in the terminal
 uv run review-docket list --group-by stack   # or: epic, label, repo
@@ -37,11 +38,51 @@ While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the
 and the page picks up the result by itself. A sync only refetches the details of pull
 requests that changed since the last one; `sync --full` refetches everything.
 
+### The desktop window
+
+`review-docket app` opens Review Docket as a window of its own, with the list on the left
+and GitHub on the right. Choose **GitHub** on a row (or press `g`) and that pull request
+loads on the right, and its row is selected. Drag the divider to give either side more
+room; the window remembers its size and the divider's place.
+
+**Each pull request keeps a pane of its own.** Open one, go to "Files changed", start a
+comment, then choose another row: the first is not closed, only hidden. Choose it again
+and it is exactly as you left it, the half-written comment included. In the list, the row
+on show carries a bar on its right edge, and every row with a pane kept open has a dot
+before its **GitHub** button.
+
+- **Twelve panes are kept** (`keep_open` under `[desktop]`). Open a thirteenth and the one
+  you have not looked at for longest is closed. Each pane is a live GitHub page and takes a
+  few hundred megabytes. **Close pane** (Ctrl+W) closes the one on show.
+- **Panes last as long as the window.** Quit the app and they are gone; what you had
+  submitted to GitHub is of course kept there.
+- **A link to one comment** (in a row's detail panel) takes that pull request's pane to the
+  comment. The row's own GitHub button never moves a pane that is already open.
+- **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
+  default. `uv run --extra desktop review-docket app` installs it the first time.
+- **The panes have their own sign-in.** Sign in to GitHub in a pane once. The sign-in is
+  kept under `var/desktop/`, on this machine only; delete that folder to sign out.
+- **Back, forward and reload** for the pane on show are above it (Alt+Left, Alt+Right, F5),
+  with its address, and **Open in browser** hands the page to your usual browser.
+- **It serves itself.** The window runs the web app on a thread of its own, or joins one
+  that is already serving on the same port.
+
+It has to be a window of its own because GitHub does not allow its pages to be shown
+inside another page. In this window each GitHub pane is a browser view of its own, with
+GitHub as its whole page, so that rule does not apply.
+
+### In a browser
+
+`review-docket serve` is the same list as a web page. There GitHub cannot sit beside it in
+the same window, so every GitHub link loads into one separate window instead, which opens
+to the right of the list and is reused from one pull request to the next. Hold Ctrl (Cmd on
+a Mac) as you click to get a tab instead.
+
 The search box narrows the list as you type. It only looks through the local cache, so
 it costs nothing and never calls GitHub.
 
 In the web app, `j` and `k` move between pull requests, `Enter` opens the selected one,
-`g` opens it on GitHub, `c` opens its Claude session (or the panel where one is started),
+`g` opens it in the GitHub window, `c` opens its Claude session (or the panel where one is started),
 `p` pins it, `s` snoozes it (or wakes a snoozed one), `/` jumps to the search box, and
 `Esc` closes the detail panel.
 
@@ -216,7 +257,7 @@ that reaches that amount.
 
 | Directory | Holds | Leaves this machine? |
 |---|---|---|
-| `var/` (`data_dir`) | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
+| `var/` (`data_dir`) | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
 | `state/` (`state_dir`) | Your pins and lane changes for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
 | `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
 
@@ -288,6 +329,7 @@ uv run pytest
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
+| `desktop.py` | The desktop window: two browser views, the list and GitHub, side by side |
 | `cli.py` | The `review-docket` command |
 
 `spikes/` holds throwaway experiments.

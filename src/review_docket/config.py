@@ -145,6 +145,11 @@ class AiConfig:
 
 
 @dataclass(frozen=True)
+class DesktopConfig:
+    keep_open: int = 12      # how many pull requests keep a GitHub pane in the desktop window
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path
     state_dir: Path
@@ -155,6 +160,7 @@ class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     ai: AiConfig = field(default_factory=AiConfig)
+    desktop: DesktopConfig = field(default_factory=DesktopConfig)
 
     @property
     def cache_db_path(self) -> Path:
@@ -220,7 +226,7 @@ def load_config(explicit: str | None = None) -> Config:
 def parse_config(raw: dict, base_dir: Path) -> Config:
     """Build a Config from parsed TOML, rejecting keys and values we do not understand."""
     known_sections = {
-        "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai",
+        "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai", "desktop",
     }
     unknown = set(raw) - known_sections
     if unknown:
@@ -281,7 +287,15 @@ def parse_config(raw: dict, base_dir: Path) -> Config:
         server=ServerConfig(**server),
         sessions=_sessions(raw, base_dir, data_dir, state_dir),
         ai=_ai(raw),
+        desktop=_desktop(raw),
     )
+
+
+def _desktop(raw: dict) -> DesktopConfig:
+    section = _section(raw, "desktop", {"keep_open": int})
+    if not 1 <= section.get("keep_open", DesktopConfig.keep_open) <= 50:
+        raise ConfigError("[desktop] keep_open must be between 1 and 50")
+    return DesktopConfig(**section)
 
 
 def _ai(raw: dict) -> AiConfig:

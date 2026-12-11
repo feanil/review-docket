@@ -72,7 +72,7 @@
   <div class="acts">
     {{ snooze_button(row.id, row.lane) }}
     {{ pin_button(row.id, row.pinned) }}
-    {% if row.url %}<a class="out" href="{{ row.url }}" target="_blank" rel="noopener">GitHub</a>{% endif %}
+    {% if row.url %}<a class="out" href="{{ row.url }}" target="_blank" rel="noopener" data-beside>GitHub</a>{% endif %}
   </div>
 </article>
 {% endmacro %}

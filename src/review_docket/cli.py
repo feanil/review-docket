@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import json
+import socket
 import sqlite3
 import sys
+import threading
+import time
+import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import ai, db
 from .config import Config, ConfigError, load_config
@@ -38,6 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, help="port to listen on (default: from config)")
     serve.add_argument("--no-sync", action="store_true", help="do not sync with GitHub in the background")
 
+    desktop = commands.add_parser("app", help="open Review Docket as a desktop window, with GitHub beside the list")
+    desktop.add_argument("--port", type=int, help="port for the app's own server (default: from config)")
+    desktop.add_argument("--no-sync", action="store_true", help="do not sync with GitHub in the background")
+    desktop.add_argument("--check", metavar="PICTURE", help=argparse.SUPPRESS)    # see desktop.run
+
     listing = commands.add_parser("list", help="list tracked pull requests by lane")
     listing.add_argument("--group-by", choices=GROUPINGS, default="none", help="group within each lane")
     listing.add_argument("--lane", choices=LANES, help="only this lane")
@@ -60,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         if args.command == "serve":
             return run_serve(config, port=args.port, background_sync=not args.no_sync)
+        if args.command == "app":
+            return run_app(config, port=args.port, background_sync=not args.no_sync, check=args.check)
         if args.command == "sessions":
             return run_sessions(config, show_sensitive=args.show_sensitive)
         conn = db.connect(config.cache_db_path)
@@ -171,6 +184,73 @@ def run_sessions(config: Config, *, show_sensitive: bool) -> int:
         known += session.run_cost_usd or 0.0
     print(f"\n{len(found)} sessions, about ${total:.2f} in all (${known:.2f} of it reported exactly by Claude Code).")
     return 0
+
+
+def run_app(config: Config, *, port: int | None, background_sync: bool, check: str | None = None) -> int:
+    """Open the desktop window: the list on the left, GitHub on the right."""
+    try:
+        from . import desktop
+    except ImportError:
+        print(
+            "The desktop window needs Qt's web view, which is an optional extra (about 700 MB). Install it with:\n"
+            "    uv sync --extra desktop",
+            file=sys.stderr,
+        )
+        return 1
+
+    port = port or config.server.port
+    base = f"http://127.0.0.1:{port}"
+    server = None
+    already = who_is_serving(port)
+    if already == "docket":
+        print(f"Using the Review Docket that is already serving at {base}.")
+    elif already == "other":
+        print(f"error: something else is using port {port}. Stop it, or choose another with --port.", file=sys.stderr)
+        return 1
+    else:
+        server = serve_in_background(config, port, background_sync)
+    try:
+        return desktop.run(
+            base, config.data_dir, keep_open=config.desktop.keep_open, check=Path(check) if check else None
+        )
+    finally:
+        if server is not None:
+            server.should_exit = True
+
+
+def who_is_serving(port: int) -> str | None:
+    """Say what answers on a local port: 'docket' for this app, 'other' for anything else, None for nothing."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            pass
+    except OSError:
+        return None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/sync/status", timeout=3) as answer:
+            said = json.load(answer)
+    except (OSError, ValueError):
+        return "other"
+    return "docket" if isinstance(said, dict) and "generation" in said else "other"
+
+
+def serve_in_background(config: Config, port: int, background_sync: bool):
+    """Run the web app on a thread of this process, and return once it is answering."""
+    import uvicorn
+
+    from .web import create_app
+
+    # Loopback only, as with `serve`: the cache can hold sensitive pull requests.
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(config, background_sync=background_sync), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True, name="review-docket-server")
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        raise ConfigError(f"The app's own server did not start on port {port}.")
+    return server
 
 
 def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
