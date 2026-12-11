@@ -4,10 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pr_app import ai, db
-from pr_app.ai import AnalystError, Answer, ClaudeAnalyst, ReadingPass, build_case, load_verdict, load_verdicts, parse_answer
-from pr_app.config import parse_config
-from pr_app.sync import Syncer
+from review_docket import ai, db
+from review_docket.ai import AnalystError, Answer, ClaudeAnalyst, ReadingPass, build_case, load_verdict, load_verdicts, parse_answer
+from review_docket.config import parse_config
+from review_docket.sync import Syncer
 
 from .fakes import FakeGitHub, pr_node
 

@@ -522,7 +522,7 @@ class SessionManager:
                 pass
 
     def start_watching(self) -> None:
-        threading.Thread(target=self.run_forever, daemon=True, name="pr-app-sessions").start()
+        threading.Thread(target=self.run_forever, daemon=True, name="review-docket-sessions").start()
 
     def stop_watching(self) -> None:
         self._stop.set()
@@ -633,7 +633,7 @@ class SessionManager:
 
 
 def _in_background(work, *args) -> None:
-    threading.Thread(target=work, args=args, daemon=True, name="pr-app-session-start").start()
+    threading.Thread(target=work, args=args, daemon=True, name="review-docket-session-start").start()
 
 
 def render_prompt(profile: Profile, pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str) -> str:

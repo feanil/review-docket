@@ -49,7 +49,7 @@ class GitHubClient:
             headers={
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",
-                "User-Agent": "pr-app",
+                "User-Agent": "review-docket",
             },
             timeout=httpx.Timeout(90.0, connect=15.0),
             transport=transport,

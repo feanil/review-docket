@@ -3,10 +3,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from pr_app import db
-from pr_app.config import parse_config
-from pr_app.sync import Syncer
-from pr_app.web import SyncManager, create_app
+from review_docket import db
+from review_docket.config import parse_config
+from review_docket.sync import Syncer
+from review_docket.web import SyncManager, create_app
 
 from .fakes import FakeGitHub, issue_node, pr_node
 

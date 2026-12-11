@@ -21,11 +21,15 @@
 
   // ------------------------------------------------------------- board
 
+  let boardAsked = 0;
+
   async function refreshBoard() {
     if (!board) return;
+    const mine = ++boardAsked;
     const cursor = document.querySelector(".row.is-cursor")?.dataset.id;
     const html = await partial(location.href);
     await released();
+    if (mine !== boardAsked) return;      // a newer request is on its way; its answer is the one to show
     board.innerHTML = html;
     restoreGroups();
     if (cursor) setCursor(document.querySelector(`.row[data-id="${CSS.escape(cursor)}"]`), false);
@@ -48,18 +52,53 @@
     return pressed ? new Promise((resume) => onRelease.push(resume)) : Promise.resolve();
   }
 
+  // Lanes, groups and folds are all <details>. Each remembers how it was left, in this
+  // browser, whenever that differs from how the page draws it (the fold of long-quiet rows
+  // starts closed; everything else starts open).
+  const startsOpen = (details) => !details.classList.contains("fold");
+
   function restoreGroups() {
-    for (const group of document.querySelectorAll("details.group[data-key]")) {
-      if (localStorage.getItem(`closed:${group.dataset.key}`)) group.open = false;
+    for (const details of document.querySelectorAll("details[data-key]")) {
+      const kept = localStorage.getItem(`fold:${details.dataset.key}`);
+      if (kept) details.open = kept === "open";
     }
   }
 
   document.addEventListener("toggle", (event) => {
-    const group = event.target;
-    if (!(group instanceof HTMLDetailsElement) || !group.dataset.key) return;
-    if (group.open) localStorage.removeItem(`closed:${group.dataset.key}`);
-    else localStorage.setItem(`closed:${group.dataset.key}`, "1");
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement) || !details.dataset.key) return;
+    const key = `fold:${details.dataset.key}`;
+    if (details.open === startsOpen(details)) localStorage.removeItem(key);
+    else localStorage.setItem(key, details.open ? "open" : "closed");
   }, true);
+
+  // ------------------------------------------------------------ search
+
+  // Search only looks through what is already on this machine, so it can answer as you type.
+  const search = document.getElementById("q");
+  let searchTimer = null;
+
+  function applySearch() {
+    clearTimeout(searchTimer);
+    const address = new URL(location.href);
+    const words = search.value.trim();
+    if (words === (address.searchParams.get("q") || "")) return;
+    if (words) address.searchParams.set("q", words);
+    else address.searchParams.delete("q");
+    history.replaceState(null, "", address);
+    refreshBoard();
+  }
+
+  if (search && board) {
+    search.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(applySearch, 80);
+    });
+    search.form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      applySearch();
+    });
+  }
 
   // ------------------------------------------------------------ drawer
 
@@ -296,8 +335,9 @@
 
   // ---------------------------------------------------------- keyboard
 
+  // The rows that can be seen: not those inside a lane, group or fold that is closed.
   function rows() {
-    return [...document.querySelectorAll(".row")].filter((row) => row.offsetParent !== null);
+    return [...document.querySelectorAll(".row")].filter((row) => !row.closest("details:not([open])"));
   }
 
   function setCursor(row, scroll = true) {
@@ -313,7 +353,7 @@
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.target.closest("input, select, textarea, button")) return;
+    if (event.target.closest?.("input, select, textarea, button")) return;
     const all = rows();
     const current = document.querySelector(".row.is-cursor");
     const index = all.indexOf(current);
@@ -329,6 +369,9 @@
       window.open(current.dataset.url, "_blank", "noopener");
     } else if (event.key === "p" && current) {
       current.querySelector("form[data-async] button.pin")?.click();
+    } else if (event.key === "s" && current) {
+      // Snooze a row in Your turn, or wake a snoozed one. Rows elsewhere have no such button.
+      current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
       // Open the row's Claude session. With none yet, show the panel where one is started.
       const control = current.querySelector(".claude:not(.claude-start)");

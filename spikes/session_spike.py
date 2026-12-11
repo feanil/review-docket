@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Spike: drive a Claude Code session from an outside process.
 
-Answers four questions for the PR app:
+Answers four questions for the Review Docket:
 
 1. Can we start a session under a session ID that we choose?
 2. Do hooks reach a local HTTP listener, and what do they carry?
@@ -128,7 +128,7 @@ def main() -> int:
     parser.add_argument("--cwd", default=os.getcwd())
     parser.add_argument("--model", default="haiku")
     parser.add_argument("--effort", default="low")
-    parser.add_argument("--name", default="pr-app spike (safe to delete)")
+    parser.add_argument("--name", default="review-docket spike (safe to delete)")
     parser.add_argument("--prompt", default="Reply with exactly: spike ok")
     parser.add_argument("--resume", help="skip the headless run and use this session ID")
     parser.add_argument("--open-desktop", action="store_true")

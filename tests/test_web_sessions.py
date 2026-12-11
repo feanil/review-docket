@@ -1,13 +1,14 @@
 """The web app's side of Claude review sessions, with Claude Code itself faked."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from pr_app import db
-from pr_app.sync import Syncer
-from pr_app.web import SyncManager, create_app
+from review_docket import db
+from review_docket.sync import Syncer
+from review_docket.web import SyncManager, create_app
 
 from .fakes import FakeGitHub, pr_node
 from .test_sessions import World, said
@@ -43,6 +44,7 @@ def site(tmp_path):
         background_sync=False,
         watch_sessions=False,
         allowed_hosts=("testserver",),
+        clock=lambda: datetime(2030, 1, 1, 12, 5, tzinfo=timezone.utc),     # the fake world's own time
     )
     return TestClient(app), world
 
@@ -69,7 +71,7 @@ def test_every_row_offers_a_review_and_says_what_one_click_starts(site):
 
 
 def test_reviews_are_not_offered_until_a_notes_folder_is_configured(tmp_path):
-    from pr_app.config import parse_config
+    from review_docket.config import parse_config
 
     config = parse_config({}, base_dir=tmp_path)
     client = TestClient(create_app(config, background_sync=False, watch_sessions=False, allowed_hosts=("testserver",)))

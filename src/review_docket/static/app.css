@@ -150,6 +150,28 @@ ul.legend li { display: flex; align-items: center; gap: 0.5rem; }
   padding-bottom: 0.35rem;
   border-bottom: 1px solid var(--ink-3);
 }
+/* A lane with rows is a disclosure: its heading opens and closes it. */
+summary.lane-head { cursor: pointer; list-style: none; }
+summary.lane-head::-webkit-details-marker { display: none; }
+summary.lane-head h2::before {
+  content: ""; flex: none; width: 0; height: 0; margin-right: -0.15rem;
+  border-left: 0.42rem solid var(--ink-3);
+  border-top: 0.3rem solid transparent; border-bottom: 0.3rem solid transparent;
+}
+details.lane[open] > summary.lane-head h2::before { transform: rotate(90deg); }
+details.lane:not([open]) > summary.lane-head { border-bottom-style: dashed; }
+details.lane:not([open]) > summary.lane-head .hint { display: none; }
+
+/* Rows nobody has touched in a long while, folded away at the foot of their lane. */
+.fold > summary {
+  cursor: pointer; padding: 0.5rem 0 0.55rem 2.15rem;
+  color: var(--ink-2); border-bottom: 1px solid var(--rule);
+}
+.fold > summary:hover { color: var(--ink); }
+.fold > summary .count { color: inherit; font-weight: 650; }
+.fold[open] > summary { border-bottom-style: dashed; }
+.fold .row { opacity: 0.86; }
+.fold .row:hover, .fold .row.is-cursor { opacity: 1; }
 .lane-head h2 { font-size: 1.4rem; font-weight: 720; letter-spacing: -0.015em; display: flex; align-items: center; gap: 0.6rem; }
 .lane-head .count { font-size: 1.05rem; }
 .hint { color: var(--ink-3); }
@@ -197,6 +219,17 @@ ul.legend li { display: flex; align-items: center; gap: 0.5rem; }
 .chip:hover { color: var(--ink); text-decoration: underline; }
 .chip-label::before { content: "#"; opacity: 0.6; }
 
+/* Who a blocked pull request waits on. Set apart at the same place on every row, so
+   that running an eye down the lane reads as a list of names. */
+.blockers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.45rem; margin: 0.1rem 0 0.15rem; }
+.blockers-label { color: var(--ink-3); font-size: 0.93rem; }
+.blocker {
+  font-weight: 700; color: var(--ink);
+  padding: 0 0.4rem; border-radius: 4px;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-3) 22%, transparent) 0 1.5px, transparent 1.5px 5px);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+
 .tag {
   font-size: 0.86rem; line-height: 1.3;
   padding: 0 0.4rem;
@@ -216,8 +249,8 @@ ul.legend li { display: flex; align-items: center; gap: 0.5rem; }
 .ci-fail { color: var(--red); font-weight: 650; }
 
 .acts { display: flex; align-items: center; gap: 0.6rem; }
-.pin { color: var(--ink-3); border-color: transparent; background: none; padding: 0.1rem 0.45rem; }
-.pin:hover { color: var(--ink); border-color: var(--rule); }
+.pin, .snooze { color: var(--ink-3); border-color: transparent; background: none; padding: 0.1rem 0.45rem; }
+.pin:hover, .snooze:hover { color: var(--ink); border-color: var(--rule); }
 .pin[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); font-weight: 650; }
 .out { color: var(--ink-2); }
 
@@ -305,6 +338,11 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   background: repeating-linear-gradient(135deg, var(--ink-3) 0 1.5px, transparent 1.5px 4px);
 }
 .court-stalled::before, .court-stalled::after { border-style: dotted; }
+/* Snoozed: your cell is dashed (you set it aside), theirs is faint (nobody has moved since). */
+.court-snoozed::before { border-style: dashed; }
+.court-snoozed::after { border-color: var(--rule); }
+.lane-snoozed .row { opacity: 0.86; }
+.lane-snoozed .row:hover, .lane-snoozed .row.is-cursor { opacity: 1; }
 .court-untracked::before, .court-untracked::after { border-color: var(--rule); }
 
 /* -------------------------------------------------------------- drawer */

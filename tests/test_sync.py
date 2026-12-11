@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from pr_app import db, grouping
-from pr_app.config import parse_config
-from pr_app.sync import Syncer
+from review_docket import db, grouping
+from review_docket.config import parse_config
+from review_docket.sync import Syncer
 
 from .fakes import FakeGitHub, issue_node, pr_node, stub_of
 

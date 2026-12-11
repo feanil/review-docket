@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from pr_app.checkout import Checkout, CheckoutError
-from pr_app.claude import Opened
-from pr_app.config import parse_config
-from pr_app.sessions import PullRequest, SessionError, SessionManager, describe, foremost, render_prompt
+from review_docket.checkout import Checkout, CheckoutError
+from review_docket.claude import Opened
+from review_docket.config import parse_config
+from review_docket.sessions import PullRequest, SessionError, SessionManager, describe, foremost, render_prompt
 
 PR = PullRequest(
     id="PR1", repo="acme/widgets", number=7, title="Fix the parser", url="https://github.com/acme/widgets/pull/7",

@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "pr-app",
+      "name": "review-docket",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "pr-app", "serve", "--port", "8642"],
+      "runtimeArgs": ["run", "review-docket", "serve", "--port", "8642"],
       "port": 8642
     }
   ]

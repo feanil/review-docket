@@ -66,15 +66,11 @@
     <p class="empty-state">No pull requests match these filters. <a href="/">Show everything</a></p>
     {% endif %}
 
-    {% for lane in board.lanes %}
-    <section class="lane lane-{{ lane.key }}{% if not lane.groups %} lane-empty{% endif %}" aria-labelledby="lane-{{ lane.key }}">
-      <header class="lane-head">
-        <h2 id="lane-{{ lane.key }}">{{ court(lane.key) }}{{ lane.title }} <span class="count">{{ lane.count }}</span></h2>
-        <p class="hint">{{ lane.hint }}</p>
-      </header>
-      {% for group in lane.groups %}
+    {# Rows of one lane, under their group headings when the lane is grouped. #}
+    {% macro lane_rows(lane, groups, prefix) %}
+      {% for group in groups %}
         {% if group.title %}
-        <details class="group" open data-key="{{ lane.key }}:{{ filters.group_by }}:{{ group.key }}">
+        <details class="group" open data-key="{{ prefix }}{{ lane.key }}:{{ filters.group_by }}:{{ group.key }}">
           <summary>{{ group.title }} <span class="count">{{ group.rows|length }}</span></summary>
           {% if group.note %}<p class="group-note">{{ group.note }}</p>{% endif %}
           {% for row in group.rows %}{{ pr_row(row, link, board.launch) }}{% endfor %}
@@ -83,7 +79,30 @@
           {% for row in group.rows %}{{ pr_row(row, link, board.launch) }}{% endfor %}
         {% endif %}
       {% endfor %}
+    {% endmacro %}
+
+    {% for lane in board.lanes %}
+    {% if not lane.count %}
+    <section class="lane lane-{{ lane.key }} lane-empty" aria-labelledby="lane-{{ lane.key }}">
+      <header class="lane-head">
+        <h2 id="lane-{{ lane.key }}">{{ court(lane.key) }}{{ lane.title }} <span class="count">0</span></h2>
+      </header>
     </section>
+    {% else %}
+    <details class="lane lane-{{ lane.key }}" open data-key="lane:{{ lane.key }}">
+      <summary class="lane-head">
+        <h2 id="lane-{{ lane.key }}">{{ court(lane.key) }}{{ lane.title }} <span class="count">{{ lane.count }}</span></h2>
+        <span class="hint">{{ lane.hint }}</span>
+      </summary>
+      {{ lane_rows(lane, lane.groups, "") }}
+      {% if lane.folded_count %}
+      <details class="fold" data-key="fold:{{ lane.key }}">
+        <summary><span class="count">{{ lane.folded_count }}</span> {{ "more " if lane.groups else "" }}with no activity in the last {{ lane.fold_span }}</summary>
+        {{ lane_rows(lane, lane.folded, "fold:") }}
+      </details>
+      {% endif %}
+    </details>
+    {% endif %}
     {% endfor %}
   </main>
 </div>

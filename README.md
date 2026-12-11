@@ -1,4 +1,4 @@
-# pr-app (working name)
+# Review Docket
 
 Track the pull requests you review, write, or watch: which ones are waiting on you,
 how they group into epics and stacks, and which Claude review session goes with each.
@@ -24,22 +24,26 @@ Edit `config.toml` to choose what to track. It is per-machine and not committed.
 ## Use
 
 ```bash
-uv run pr-app serve                   # the web app, at http://127.0.0.1:8642
-uv run pr-app sync                    # fetch from GitHub into the local cache
-uv run pr-app list                    # the same lanes, in the terminal
-uv run pr-app list --group-by stack   # or: epic, label, repo
-uv run pr-app show openedx/openedx-core#978
-uv run pr-app sessions                # Claude review sessions started here, with their cost
-uv run pr-app read                    # have Claude read the conversations that changed
+uv run review-docket serve                   # the web app, at http://127.0.0.1:8642
+uv run review-docket sync                    # fetch from GitHub into the local cache
+uv run review-docket list                    # the same lanes, in the terminal
+uv run review-docket list --group-by stack   # or: epic, label, repo
+uv run review-docket show openedx/openedx-core#978
+uv run review-docket sessions                # Claude review sessions started here, with their cost
+uv run review-docket read                    # have Claude read the conversations that changed
 ```
 
 While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the config),
 and the page picks up the result by itself. A sync only refetches the details of pull
 requests that changed since the last one; `sync --full` refetches everything.
 
+The search box narrows the list as you type. It only looks through the local cache, so
+it costs nothing and never calls GitHub.
+
 In the web app, `j` and `k` move between pull requests, `Enter` opens the selected one,
 `g` opens it on GitHub, `c` opens its Claude session (or the panel where one is started),
-`p` pins it, `/` jumps to the search box, and `Esc` closes the detail panel.
+`p` pins it, `s` snoozes it (or wakes a snoozed one), `/` jumps to the search box, and
+`Esc` closes the detail panel.
 
 ## Lanes
 
@@ -54,9 +58,20 @@ did what and when:
 | Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
 | Stalled | It was under review, but nobody has acted for `stalled_after_days`. |
 | Not started | Review has not begun: a request you have not picked up, or your own draft. |
+| Snoozed | You set it aside. It sits at the foot of the page until someone next acts on it, or a week passes. |
 
 The marker beside each row has two cells: the left is you, the right is them, and a
 filled cell has the next move.
+
+Every lane opens and closes from its heading, and each row in Blocked starts with the
+names of who or what it waits on, set apart so that you can run an eye down the lane.
+
+A row nobody has touched for four weeks (`fold_after_days`) is folded away at the foot
+of its lane, behind a line that gives the count and opens with a click. Nothing in Your
+turn is ever folded: what waits on you stays in view however long it has waited. Rows you
+pinned, and rows with a Claude session you touched in that time, stay in view too. A search
+looks through folded rows as well. Which lanes and folds you left open is remembered in the
+browser.
 
 The rules cannot read meaning. When an author pushes commits without replying, the rules
 cannot tell "done" from "still working", so that status is marked **unsure**. Activity by
@@ -65,6 +80,12 @@ Reading meaning is what the next section adds.
 
 You can pin a pull request to the top of its lane, and move one to a different lane by
 hand. A lane you choose holds until someone next acts on the pull request.
+
+**Snooze**, on every row in Your turn, is the quick form of that: it sends the row to
+Snoozed. It comes back by itself when someone next acts on the pull request or after a week
+(`snooze_days`), whichever is first, and sooner if you choose **Wake**. A row whose snooze
+ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
+folded away.
 
 A pull request with a Claude review in hand counts as begun: it moves from Not started
 (or Stalled) to Your turn, and stays there for as long as the session has been touched
@@ -110,11 +131,11 @@ more than showing something that does not:
 on the machine. With `model = "sonnet"` a reading costs about one cent, so a first pass
 over 60 pull requests is under a dollar, and later passes only read what changed.
 `haiku` costs about a twentieth of that, but writes at more length and claims more
-confidence than it should. `pr-app read` prints what a pass cost and the total so far.
+confidence than it should. `review-docket read` prints what a pass cost and the total so far.
 
 **What Claude is shown.** The pull request's description, its labels and reviews, the last
 40 things that happened, and the latest replies in open review threads, with bots left out.
-`pr-app read owner/repo#12 --print` shows exactly that for one pull request. Text hidden in
+`review-docket read owner/repo#12 --print` shows exactly that for one pull request. Text hidden in
 HTML comments is removed first, the answer must fit a fixed form, and Claude has no tools,
 so the most a hostile comment can do is misplace its own pull request.
 
@@ -208,6 +229,10 @@ The web app and `list` hide both the repository and the title unless you ask to 
 an advisory fork is itself a disclosure. Set `track = false` under `[sensitive]` on a
 machine that should not fetch them at all.
 
+A masked row's GitHub link still opens the pull request's own page. It goes by way of this
+app (`/pr/<id>/github`), which sends the browser on, so that the address shown when the
+pointer rests on the link does not name the repository either.
+
 Claude reads the conversations of sensitive pull requests only when `sensitive = true` is
 set under `[ai]`. The readings stay in `var/`, and while names are masked the page shows
 where a reading put the pull request but not what it said.
@@ -263,6 +288,6 @@ uv run pytest
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
-| `cli.py` | The `pr-app` command |
+| `cli.py` | The `review-docket` command |
 
 `spikes/` holds throwaway experiments.

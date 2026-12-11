@@ -60,7 +60,7 @@ def prepare(
 
     # Where this app last put the working tree. If it is somewhere else now, someone has
     # committed in it, and it is not ours to move.
-    placed_ref = f"refs/pr-app/placed/{number}"
+    placed_ref = f"refs/review-docket/placed/{number}"
     _git(
         clone,
         "fetch", "--no-tags", "--filter=blob:none", "origin",

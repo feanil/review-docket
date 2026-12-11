@@ -34,6 +34,14 @@ repos = []                # more glob patterns, e.g. ["openedx/*-ghsa-*"]
 [status]
 # A pull request under review that nobody has touched for this long counts as stalled.
 stalled_after_days = 14
+# A pull request nobody has touched for this long is folded away at the foot of its
+# lane, behind a count you can open. Nothing in Your turn is ever folded. Pinned ones
+# and ones with a recent Claude session stay in view too, and a search looks through
+# everything. 0 never folds.
+fold_after_days = 28
+# A snoozed pull request comes back when someone next acts on it, or after this many
+# days, whichever is first. 0 leaves it snoozed until someone acts or you wake it.
+snooze_days = 7
 # Labels that mean "blocked on something outside this review" (glob patterns).
 blocked_labels = ["*blocked*"]
 # Accounts to treat as bots, on top of the ones GitHub already marks as bots.

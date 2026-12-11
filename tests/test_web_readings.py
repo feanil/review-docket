@@ -1,18 +1,22 @@
 """The web app's side of Claude's readings, with Claude itself faked."""
 
 import time
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from pr_app import db
-from pr_app.ai import PassStats, ReadingPass
-from pr_app.sync import Syncer
-from pr_app.web import SyncManager, create_app
+from review_docket import db
+from review_docket.ai import PassStats, ReadingPass
+from review_docket.sync import Syncer
+from review_docket.web import SyncManager, create_app
 
 from .test_ai import ADVISORY, CORE, FakeAnalyst, a_cache, comment
 
 FETCH = {"X-Requested-With": "fetch"}
+# The conversations in the cache are from early December 2026. Without a fixed clock these
+# tests would start failing once those dates were old enough to count as stalled.
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 
 
 def make_site(tmp_path, **ai_settings):
@@ -27,7 +31,8 @@ def make_site(tmp_path, **ai_settings):
             local.close()
 
     manager = SyncManager(config, run=lambda full: "3 tracked, 0 refetched.", read=read)
-    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False, allowed_hosts=("testserver",))
+    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
+                     allowed_hosts=("testserver",), clock=lambda: NOW)
     return TestClient(app), config, conn, github, analyst, manager
 
 

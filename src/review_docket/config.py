@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_ENV_VAR = "PR_APP_CONFIG"
+CONFIG_ENV_VAR = "REVIEW_DOCKET_CONFIG"
 DEFAULT_CONFIG_NAME = "config.toml"
 
 
@@ -52,6 +52,8 @@ class SensitiveConfig:
 @dataclass(frozen=True)
 class StatusConfig:
     stalled_after_days: int = 14
+    fold_after_days: int = 28      # quiet this long, and a row is folded away at the foot of its lane
+    snooze_days: int = 7           # a snooze ends by itself after this long; 0 means only when someone acts
     blocked_labels: tuple[str, ...] = ("*blocked*",)
     bots: tuple[str, ...] = ()
 
@@ -245,10 +247,18 @@ def parse_config(raw: dict, base_dir: Path) -> Config:
         },
     )
     sensitive = _section(raw, "sensitive", {"track": bool, "private_repos": bool, "repos": list})
-    status = _section(raw, "status", {"stalled_after_days": int, "blocked_labels": list, "bots": list})
+    status = _section(
+        raw,
+        "status",
+        {"stalled_after_days": int, "fold_after_days": int, "snooze_days": int, "blocked_labels": list, "bots": list},
+    )
     server = _section(raw, "server", {"port": int, "sync_minutes": int})
     if status.get("stalled_after_days", 1) < 1:
         raise ConfigError("[status] stalled_after_days must be at least 1")
+    if status.get("fold_after_days", 0) < 0:
+        raise ConfigError("[status] fold_after_days must be 0 (never fold) or more")
+    if status.get("snooze_days", 0) < 0:
+        raise ConfigError("[status] snooze_days must be 0 (no time limit) or more")
     if not 1 <= server.get("port", 8642) <= 65535:
         raise ConfigError("[server] port must be between 1 and 65535")
     if server.get("sync_minutes", 0) < 0:

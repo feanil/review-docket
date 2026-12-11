@@ -1,6 +1,6 @@
 import pytest
 
-from pr_app.state import PrState, StateStore
+from review_docket.state import PrState, StateStore
 
 CORE = "openedx/openedx-core"
 ADVISORY = "openedx/openedx-core-ghsa-1234-abcd"

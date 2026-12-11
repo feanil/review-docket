@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from pr_app.checkout import CheckoutError, prepare
+from review_docket.checkout import CheckoutError, prepare
 
 
 def git(directory, *args):

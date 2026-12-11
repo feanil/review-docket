@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from pr_app import claude
-from pr_app.claude import Follower, Reading, Usage, estimate_cost
-from pr_app.config import Price
+from review_docket import claude
+from review_docket.claude import Follower, Reading, Usage, estimate_cost
+from review_docket.config import Price
 
 
 def assistant(message_id, blocks, *, at=None, model="claude-opus-5-5", stop=None, usage=None, **extra):

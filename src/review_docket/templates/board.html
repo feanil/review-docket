@@ -1,8 +1,8 @@
 {% extends "layout.html" %}
-{% block title %}{{ board.shown }} pull requests{% endblock %}
+{% block title %}Review Docket: {{ board.shown }} pull requests{% endblock %}
 {% block body %}
 <header class="bar">
-  <a class="brand" href="/">pr-app</a>
+  <a class="brand" href="/">Review Docket</a>
   <form class="search" method="get" action="/" role="search">
     {% for name, value in filters.params(q=None).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <label class="visually-hidden" for="q">Find a pull request</label>

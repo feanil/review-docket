@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from urllib.parse import quote
+from datetime import datetime, timedelta, timezone
 
 from . import ai, db, grouping
 from .config import EFFORTS, Config, Profile
@@ -26,6 +27,10 @@ from .status import (
 HIDDEN_REF = "(sensitive)"
 HIDDEN_TITLE = "Sensitive pull request, masked"
 GROUPINGS = ("none", "epic", "stack", "label", "repo")
+# Lanes whose rows are never folded away for being quiet. What waits on you stays in view
+# however long it has waited: a count is easy to pass over, and someone is waiting. What you
+# snoozed is already out of the way, and should be where you left it when you look for it.
+NEVER_FOLDED = ("your_turn", "snoozed")
 ROLES = ("reviewer", "author", "watching")
 CI_WORDS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running", "EXPECTED": "running"}
 EVENT_WORDS = {
@@ -128,6 +133,7 @@ class PrView:
     waiting: str | None    # how long the current state has lasted
     session: SessionView | None = None    # the Claude session a row should show, if there are any
     session_count: int = 0
+    blockers: tuple[str, ...] = ()        # for a blocked row: who or what it waits on, to scan for
 
     @property
     def lane(self) -> str:
@@ -148,10 +154,16 @@ class Lane:
     title: str
     hint: str
     groups: list[Group]
+    folded: list[Group] = field(default_factory=list)   # rows nobody has touched in a long while
+    fold_span: str = ""                                  # how long that is, in words: "4 weeks"
 
     @property
     def count(self) -> int:
-        return len({row.id for group in self.groups for row in group.rows})
+        return len({row.id for group in (*self.groups, *self.folded) for row in group.rows})
+
+    @property
+    def folded_count(self) -> int:
+        return len({row.id for group in self.folded for row in group.rows})
 
 
 @dataclass(frozen=True)
@@ -231,10 +243,21 @@ def build_board(
     everything = list(views.values())
     shown = [view for view in everything if _matches(view, filters)]
 
+    # Rows quiet for a long while are folded away at the foot of their lane. A search looks
+    # through everything, so nothing is folded while one is typed in.
+    fold_days = 0 if filters.query else config.status.fold_after_days
+    fold_before = (now - timedelta(days=fold_days)).strftime("%Y-%m-%dT%H:%M:%SZ") if fold_days else None
+
+    def grouped(rows: list[PrView]) -> list[Group]:
+        return _group(rows, filters.group_by, groups, conn, views, show_sensitive)
+
     lanes = []
     for key in LANES:
         rows = sorted((view for view in shown if view.lane == key), key=lambda view: _order(key, view))
-        lanes.append(Lane(key, LANE_TITLES[key], LANE_HINTS[key], _group(rows, filters.group_by, groups, conn, views, show_sensitive)))
+        before = None if key in NEVER_FOLDED else fold_before
+        quiet = [view for view in rows if _is_quiet(view, before)]
+        lively = [view for view in rows if not _is_quiet(view, before)]
+        lanes.append(Lane(key, LANE_TITLES[key], LANE_HINTS[key], grouped(lively), grouped(quiet), _span_words(fold_days)))
 
     return Board(
         lanes=lanes,
@@ -253,6 +276,33 @@ def build_board(
         reading_on=config.ai.enabled,
         changed_by_reading=sum(1 for view in everything if view.status.read),
     )
+
+
+def _is_quiet(view: PrView, before: str | None) -> bool:
+    """Say whether a row has gone long enough without activity to be folded away.
+
+    A row you pinned, or have a Claude session on that you touched recently, is in
+    hand whatever GitHub shows, and stays in view.
+    """
+    if before is None or view.pinned or not view.updated_at:
+        return False
+    if view.session and view.session.touched_at >= before:
+        return False
+    return view.updated_at < before
+
+
+def snooze_span(days: int) -> str:
+    """How long a snooze lasts, as the pages say it: "a week", "3 days", or nothing when it has no limit."""
+    if not days:
+        return ""
+    words = _span_words(days)
+    return f"a {words}" if words in ("week", "day") else words
+
+
+def _span_words(days: int) -> str:
+    if days and days % 7 == 0:
+        return "week" if days == 7 else f"{days // 7} weeks"
+    return "day" if days == 1 else f"{days} days"
 
 
 def _session_summary(sessions: list[SessionView]) -> str:
@@ -299,7 +349,7 @@ def _load_views(
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
         if front:
             status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now)
-        status = apply_override(status, choice.lane, choice.lane_set_at, now)
+        status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)
             for link in epics.get(pr_id, ())
@@ -310,7 +360,7 @@ def _load_views(
             ref=HIDDEN_REF if hidden else f"{row['repo']}#{row['number']}",
             repo=HIDDEN_REF if hidden else row["repo"],
             title=HIDDEN_TITLE if hidden else row["title"],
-            url=None if hidden else _safe_url(row["url"]),
+            url=_link_for(pr_id, row["url"], hidden),
             author=row["author"],
             hidden=hidden,
             is_draft=bool(row["is_draft"]),
@@ -325,6 +375,7 @@ def _load_views(
             waiting=short_age(status.since, now) if status.since else None,
             session=front,
             session_count=len(session_views),
+            blockers=status.blockers if status.lane == "blocked" else (),
         )
     return views, groups
 
@@ -685,7 +736,7 @@ def _reading_view(conn: sqlite3.Connection, config: Config, view: PrView, sensit
         confidence=verdict.confidence or "",
         reason="" if view.hidden else verdict.reason,
         quotes=() if view.hidden else tuple(
-            (quote.who, short_age(quote.at, now), quote.text, _safe_url(quote.url), quote.spoken) for quote in verdict.evidence
+            (quote.who, short_age(quote.at, now), quote.text, safe_url(quote.url), quote.spoken) for quote in verdict.evidence
         ),
         effect=READ_WORDS.get(status.read or "", "") if current else "",
         rules_reason=(status.rules_reason or "") if current and status.read else "",
@@ -723,14 +774,26 @@ def _event_view(event: sqlite3.Row, hidden: bool, now: datetime) -> EventView:
         is_bot=bool(event["actor_is_bot"]),
         what=what,
         text=text,
-        url=None if hidden else _safe_url(event["url"]),
+        url=None if hidden else safe_url(event["url"]),
     )
 
 
 # ------------------------------------------------------------------- misc
 
 
-def _safe_url(url: str | None) -> str | None:
+def _link_for(pr_id: str, url: str | None, hidden: bool) -> str | None:
+    """Where a row's GitHub link points.
+
+    A masked row links to this app, which sends the browser on to GitHub. The page
+    opened is the same, but the address under the pointer, and in the page's source,
+    does not name a sensitive repository.
+    """
+    if safe_url(url) is None:
+        return None
+    return f"/pr/{quote(pr_id, safe='')}/github" if hidden else url
+
+
+def safe_url(url: str | None) -> str | None:
     """Only ever link to GitHub over HTTPS; everything in the cache came from the network."""
     return url if url and url.startswith("https://github.com/") else None
 

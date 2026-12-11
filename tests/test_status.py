@@ -1,9 +1,9 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from pr_app.config import StatusConfig
+from review_docket.config import StatusConfig
 from dataclasses import dataclass
 
-from pr_app.status import Event, PrFacts, Review, Thread, apply_override, apply_session, apply_verdict, compute_status
+from review_docket.status import Event, PrFacts, Review, Thread, apply_override, apply_session, apply_verdict, blockers_in, compute_status
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 SETTINGS = StatusConfig()
@@ -606,3 +606,77 @@ def test_a_manual_lane_still_wins_and_says_whose_reading_it_overrides():
     by_hand = apply_override(moved, "blocked", day(11), NOW)
     assert by_hand.lane == "blocked" and by_hand.overridden
     assert "Claude reads it as: alice says it is ready" in by_hand.reason
+
+
+# ------------------------------------------------------------- who is blocking
+
+
+def test_the_rules_name_who_a_blocked_pull_request_waits_on():
+    approved = status_of(
+        asked_me(day(8)), my_review("APPROVED", day(9)),
+        row=row(viewer_review_state="APPROVED", viewer_review_at=day(9), viewer_review_sha="head"),
+        reviews={ME: Review("APPROVED", day(9))}, requests=[("bob", "user"), ("openedx/core", "team"), (ME, "user")],
+    )
+    assert (approved.lane, approved.blockers) == ("blocked", ("@bob", "openedx/core"))
+
+    alone = status_of(
+        asked_me(day(8)), my_review("APPROVED", day(9)),
+        row=row(viewer_review_state="APPROVED", viewer_review_at=day(9), viewer_review_sha="head"), reviews={ME: Review("APPROVED", day(9))},
+    )
+    assert (alone.lane, alone.blockers) == ("blocked", ("another approval",))
+
+    labeled = status_of(asked_me(day(9)), row=row(viewer_request="direct"), labels=["blocked by legal"])
+    assert (labeled.lane, labeled.blockers) == ("blocked", ("the “blocked by legal” label",))
+    assert waiting_on_author().blockers == ()
+
+
+def test_people_are_picked_out_of_what_claude_says_it_waits_on():
+    assert blockers_in("@alice and @bob-2's replies, then the author") == ("@alice", "@bob-2")
+    assert blockers_in("@openedx/core-team, and @alice again; cc @alice") == ("@openedx/core-team", "@alice")
+    assert blockers_in("the 4.2 release of  django-waffle") == ("the 4.2 release of django-waffle",)
+    assert blockers_in("mail to someone@example.com") == ("mail to someone@example.com",)      # an address is not a person here
+    assert blockers_in("") == () and blockers_in(None) == ()
+    # For a masked pull request only names survive: the phrase could give its subject away.
+    assert blockers_in("the embargo date", names_only=True) == ()
+    assert blockers_in("@erin, about the embargo", names_only=True) == ("@erin",)
+
+    blocked = apply_verdict(waiting_on_author(), Reading("reviewers", "medium", "Alice waits for Bob.", "@bob and @carol"))
+    assert (blocked.lane, blocked.blockers) == ("blocked", ("@bob", "@carol"))
+    moved = apply_verdict(waiting_on_author(), Reading("you", "medium", "Alice says ready.", "@bob"))
+    assert (moved.lane, moved.blockers) == ("your_turn", ())
+
+
+# ----------------------------------------------------------------- snooze
+
+
+def test_snoozing_holds_until_someone_next_acts():
+    yours = author_replied()
+    snoozed = apply_override(yours, "snoozed", day(10), NOW)
+    assert (snoozed.lane, snoozed.was, snoozed.overridden) == ("snoozed", "your_turn", True)
+    assert snoozed.reason.startswith(
+        "Snoozed 1 day ago. It comes back in 6 days, or sooner if someone acts on it. Before that: @alice replied once"
+    )
+    # Snoozed before the latest activity: the snooze is spent, and the row is back where the rules put it.
+    assert apply_override(yours, "snoozed", day(8, 13), NOW) is yours
+
+
+def test_a_snooze_runs_out_after_a_week():
+    yours = author_replied()
+    just_set = apply_override(yours, "snoozed", day(11), NOW + timedelta(minutes=1))
+    assert "It comes back in 7 days" in just_set.reason              # time left is rounded up, not down
+    assert "comes back in 3 hours" in apply_override(yours, "snoozed", day(11), NOW + timedelta(days=6, hours=21, minutes=30)).reason
+    last_hour = apply_override(yours, "snoozed", day(11), NOW + timedelta(days=6, hours=23, minutes=30))
+    assert last_hour.lane == "snoozed" and "comes back in under an hour" in last_hour.reason
+
+    ended = apply_override(yours, "snoozed", day(11), NOW + timedelta(days=7))
+    assert (ended.lane, ended.overridden, ended.reason) == ("your_turn", False, yours.reason)
+    assert ended.notes[-1] == "snooze ended"                         # so the row says why it is back
+
+
+def test_a_snooze_can_be_left_without_a_time_limit_and_other_lanes_never_run_out():
+    yours = author_replied()
+    much_later = NOW + timedelta(days=400)
+    forever = apply_override(yours, "snoozed", day(11), much_later, snooze_days=0)
+    assert forever.lane == "snoozed" and "until someone next acts on it" in forever.reason
+    assert apply_override(yours, "snoozed", day(11), NOW + timedelta(days=3), snooze_days=2).lane == "your_turn"
+    assert apply_override(yours, "blocked", day(11), much_later).lane == "blocked"

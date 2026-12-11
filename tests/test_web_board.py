@@ -1,0 +1,411 @@
+"""How the board is laid out: collapsible lanes, the fold of long-quiet rows, search, and who is blocking."""
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from review_docket import db
+from review_docket.ai import ReadingPass
+from review_docket.config import parse_config
+from review_docket.sessions import SessionStore
+from review_docket.state import StateStore
+from review_docket.sync import Syncer
+from review_docket.views import Filters, build_board
+from review_docket.web import SyncManager, create_app
+
+from .fakes import FakeGitHub, pr_node
+from .test_ai import FakeAnalyst, a_cache, comment, review
+
+CORE = "openedx/openedx-core"
+ADVISORY = "openedx/openedx-core-ghsa-1234-abcd"
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+FETCH = {"X-Requested-With": "fetch"}
+ME = {"__typename": "User", "login": "me"}
+ASKED = {"nodes": [{"requestedReviewer": ME}]}
+APPROVED_BY_ME = {
+    "viewerLatestReview": {"reviewState": "APPROVED", "submittedAt": "2026-12-09T00:00:00Z", "reviewCommit": {"oid": "sha-5"}},
+    "latestOpinionatedReviews": {"nodes": [{"author": ME, "reviewState": "APPROVED", "submittedAt": "2026-12-09T00:00:00Z"}]},
+}
+
+
+def a_board(tmp_path, **settings):
+    """Two fresh review requests, three that nobody has touched since October, and one blocked on other reviewers."""
+    config = parse_config({"ai": {"enabled": True, "sensitive": True}, **settings}, base_dir=tmp_path)
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR1", CORE, 1, title="Fresh parser fix", updatedAt="2026-12-09T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
+    github.add_pr(pr_node("PR2", CORE, 2, title="Fresh cache layer", updatedAt="2026-11-20T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
+    for number, title in ((3, "Old import rewrite"), (4, "Old docs cleanup"), (6, "Old pinned experiment")):
+        github.add_pr(
+            pr_node(f"PR{number}", CORE, number, title=title, createdAt="2026-09-01T00:00:00Z", updatedAt="2026-10-01T00:00:00Z", reviewRequests=ASKED),
+            "review-requested:@me",
+        )
+    github.add_pr(
+        pr_node(
+            "PR5", CORE, 5, title="Approved but waiting", updatedAt="2026-12-09T00:00:00Z", headRefOid="sha-5",
+            reviewRequests={"nodes": [
+                {"requestedReviewer": {"__typename": "User", "login": "bob<script>"}},
+                {"requestedReviewer": {"__typename": "Team", "slug": "core", "organization": {"login": "openedx"}}},
+            ]},
+            **APPROVED_BY_ME,
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node("PR7", ADVISORY, 1, title="Secret fix", private=True, updatedAt="2026-12-09T00:00:00Z", reviewRequests=ASKED),
+        "review-requested:@me",
+    )
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
+                     allowed_hosts=("testserver",), clock=lambda: NOW)
+    return TestClient(app), config, conn
+
+
+def lane(html, name, following=None):
+    rest = html.split(f'id="lane-{name}"')[1]
+    return rest.split(f'id="lane-{following}"')[0] if following else rest
+
+
+def fold_of(lane_html):
+    assert '<details class="fold"' in lane_html
+    before, _, after = lane_html.partition('<details class="fold"')
+    return before, after
+
+
+# ------------------------------------------------------------------ lanes
+
+
+def test_every_lane_with_rows_can_be_collapsed_and_remembers_itself_by_name(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    for name in ("blocked", "not_started"):
+        assert f'<details class="lane lane-{name}" open data-key="lane:{name}">' in html
+    # Its heading is the handle, and still carries the count, so a closed lane says how much is in it.
+    assert '<summary class="lane-head">' in html
+    assert 'Not started <span class="count">6</span>' in html
+    # A lane with nothing in it has nothing to collapse.
+    assert '<section class="lane lane-your_turn lane-empty"' in html
+    assert '<details class="lane lane-your_turn"' not in html
+
+
+# ------------------------------------------------------------------- fold
+
+
+def test_rows_quiet_for_four_weeks_are_folded_away_with_a_count(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    shown, folded = fold_of(lane(html, "not_started"))
+    assert "Fresh parser fix" in shown and "Fresh cache layer" in shown       # three weeks quiet is not four
+    assert "Old import rewrite" not in shown
+    assert "Old import rewrite" in folded and "Old docs cleanup" in folded and "Old pinned experiment" in folded
+    assert '<details class="fold" data-key="fold:not_started">' in html       # closed until asked for; no "open"
+    assert '<span class="count">3</span> more with no activity in the last 4 weeks' in html
+    # The lane's own count is everything in it, folded or not.
+    assert 'Not started <span class="count">6</span>' in html
+    assert "7 pull requests" in html
+
+
+def test_a_pinned_row_is_never_folded(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    client.post("/pr/PR6/pin", content="pinned=1", headers=FETCH)
+    html = client.get("/").text
+    shown, folded = fold_of(lane(html, "not_started"))
+    assert "Old pinned experiment" in shown and "Old pinned experiment" not in folded
+    assert '<span class="count">2</span> more with no activity' in html
+
+
+def test_a_row_with_a_claude_session_you_touched_lately_is_never_folded(tmp_path):
+    client, config, conn = a_board(tmp_path)
+    sessions = SessionStore(config.sessions_db_path)
+    sessions.add(id="11111111-1111-1111-1111-111111111111", pr_id="PR3", repo=CORE, number=3, is_sensitive=0, name="Review", profile="review",
+                 profile_label="Review", model="opus", effort="high", permission_mode="auto", state="finished",
+                 created_at="2026-12-10T00:00:00Z", started_at="2026-12-10T00:00:00Z", finished_at="2026-12-10T00:10:00Z", cwd="/notes")
+    store = StateStore(config.state_dir, config.local_state_dir)
+    board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
+    in_hand = next(found for found in board.lanes if found.key == "your_turn")   # a review in hand is your turn
+    assert [row.title for group in in_hand.groups for row in group.rows] == ["Old import rewrite"]
+    assert in_hand.folded_count == 0
+
+    # A session nobody has touched for as long is no reason to keep the row in view.
+    sessions.update("11111111-1111-1111-1111-111111111111", created_at="2026-10-02T00:00:00Z", started_at="2026-10-02T00:00:00Z", finished_at="2026-10-02T00:10:00Z")
+    board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
+    unstarted = next(found for found in board.lanes if found.key == "not_started")
+    assert "Old import rewrite" in [row.title for group in unstarted.folded for row in group.rows]
+
+
+def test_nothing_in_your_turn_is_folded_however_long_it_has_waited(tmp_path):
+    """A stalled pull request that Claude reads as waiting on you comes back to Your turn, and must stay in view."""
+    config = parse_config({"ai": {"enabled": True}}, base_dir=tmp_path)
+    github = FakeGitHub()
+    github.add_pr(
+        pr_node(
+            "PR1", CORE, 1, title="Waiting on me since October", updatedAt="2026-10-02T00:00:00Z",
+            viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": "2026-10-01T00:00:00Z", "reviewCommit": {"oid": "sha-1"}},
+            latestOpinionatedReviews={"nodes": [{"author": ME, "reviewState": "CHANGES_REQUESTED", "submittedAt": "2026-10-01T00:00:00Z"}]},
+            timelineItems={"totalCount": 2, "nodes": [
+                review("E1", "me", "2026-10-01T00:00:00Z", "CHANGES_REQUESTED", "Please fix the parser."),
+                comment("E2", "alice", "2026-10-02T00:00:00Z", "Fixed, ready for another look."),
+            ]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node("PR2", CORE, 2, title="Unstarted since October", createdAt="2026-09-01T00:00:00Z", updatedAt="2026-10-02T00:00:00Z", reviewRequests=ASKED),
+        "review-requested:@me",
+    )
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    store = StateStore(config.state_dir, config.local_state_dir)
+
+    def lanes():
+        board = build_board(conn, config, store, Filters(), now=NOW)
+        return {found.key: found for found in board.lanes}
+
+    # By the rules alone it has stalled, and a stalled row this quiet is folded.
+    assert lanes()["stalled"].folded_count == 1 and lanes()["your_turn"].count == 0
+
+    ReadingPass(config, conn, FakeAnalyst(next_move="you", confidence="high", reason="Alice says it is ready.")).run(only="PR1")
+    mine = lanes()["your_turn"]
+    assert [row.title for group in mine.groups for row in group.rows] == ["Waiting on me since October"]
+    assert mine.folded_count == 0
+    assert mine.groups[0].rows[0].status.reason == "Quiet for 10 weeks. Alice says it is ready."
+    # The same age still folds a row in any other lane.
+    assert lanes()["not_started"].folded_count == 1
+
+
+def test_a_search_looks_through_folded_rows_too(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/?q=old").text
+    assert "3 of 7 pull requests" in html
+    assert '<details class="fold"' not in html                 # found rows are simply shown
+    assert "Old import rewrite" in html and "Fresh parser fix" not in html
+    # Other filters narrow the list but still fold what is quiet.
+    assert '<details class="fold"' in client.get("/?role=reviewer").text
+
+
+def test_a_lane_of_only_quiet_rows_shows_just_the_count(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/?q=&author=alice").text
+    assert "more with no activity" in html
+    only_old = client.get("/?label=none-such").text
+    assert "No pull requests match" in only_old
+    config = parse_config({"status": {"fold_after_days": 1}}, base_dir=tmp_path / "strict")
+    conn = db.connect(config.cache_db_path)
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR1", CORE, 1, title="Only one", updatedAt="2026-12-01T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
+    Syncer(config, conn, github).run()
+    board = build_board(conn, config, StateStore(config.state_dir, config.local_state_dir), Filters(), now=NOW)
+    unstarted = next(found for found in board.lanes if found.key == "not_started")
+    assert (unstarted.count, unstarted.folded_count, unstarted.groups, unstarted.fold_span) == (1, 1, [], "day")
+
+
+def test_grouping_applies_inside_the_fold_as_well(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/?group=repo").text
+    _, folded = fold_of(lane(html, "not_started"))
+    assert 'data-key="fold:not_started:repo:openedx/openedx-core"' in folded   # its own key, so it folds on its own
+    assert 'data-key="not_started:repo:openedx/openedx-core"' in html
+
+
+@pytest.mark.parametrize("days, words", [(0, None), (7, "week"), (28, "4 weeks"), (30, "30 days")])
+def test_the_fold_follows_the_setting(tmp_path, days, words):
+    client, _, _ = a_board(tmp_path, status={"fold_after_days": days})
+    html = client.get("/").text
+    if words is None:
+        assert '<details class="fold"' not in html and "Old import rewrite" in html
+    else:
+        assert f"with no activity in the last {words}" in html
+
+
+def test_a_longer_fold_keeps_more_in_view(tmp_path):
+    client, _, _ = a_board(tmp_path, status={"fold_after_days": 84})
+    html = client.get("/").text
+    assert '<details class="fold"' not in html           # the oldest here went quiet ten weeks ago, not twelve
+    assert "Old import rewrite" in lane(html, "not_started")
+
+
+# --------------------------------------------------------------- blockers
+
+
+def test_a_blocked_row_names_who_it_waits_on(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    blocked = lane(html, "blocked", "stalled")
+    assert "/pr/PR5" in blocked
+    assert '<span class="blockers-label">Waiting on</span>' in blocked
+    assert '<strong class="blocker">@bob&lt;script&gt;</strong>' in blocked       # a name from GitHub, escaped like any other
+    assert '<strong class="blocker">openedx/core</strong>' in blocked               # a team has no @
+    assert "You approved. It is waiting on review from" in blocked                  # the sentence is still there
+    assert 'class="blockers"' not in lane(html, "not_started")                      # only blocked rows carry it
+    assert '<strong class="blocker">openedx/core</strong>' in client.get("/pr/PR5").text
+
+
+def test_a_reading_that_blocks_a_row_names_the_people_in_it(tmp_path):
+    client, config, conn = a_board(tmp_path)
+    analyst = FakeAnalyst(next_move="outside", confidence="high", waiting_on="@carol and @dave's reviews, then a rebase", reason="Carol and Dave must reply first.")
+    ReadingPass(config, conn, analyst).run(only="PR1")
+    blocked = lane(client.get("/").text, "blocked", "stalled")
+    assert "/pr/PR1" in blocked
+    assert '<strong class="blocker">@carol</strong><strong class="blocker">@dave</strong>' in blocked
+    assert "then a rebase" not in blocked.split("Carol and Dave must reply first.")[0].split("/pr/PR1")[1]
+
+    # With nobody named, what it waits on is the thing to scan for.
+    analyst.answer.update(waiting_on="the 4.2 release of django-waffle", reason="It needs the release.")
+    ReadingPass(config, conn, analyst).run(only="PR2", force=True)
+    assert '<strong class="blocker">the 4.2 release of django-waffle</strong>' in client.get("/").text
+
+
+def test_a_masked_row_shows_people_but_not_what_claude_said_it_waits_on(tmp_path):
+    client, config, conn = a_board(tmp_path)
+    analyst = FakeAnalyst(next_move="outside", confidence="high", waiting_on="the embargo date for the SQL injection", reason="Bob says it waits on the embargo.")
+    ReadingPass(config, conn, analyst).run(only="PR7")
+    html = client.get("/").text
+    assert "/pr/PR7" in lane(html, "blocked", "stalled")
+    assert "embargo" not in html and "SQL" not in html
+    analyst.answer.update(waiting_on="@erin on the security team, about the embargo")
+    ReadingPass(config, conn, analyst).run(only="PR7", force=True)
+    html = client.get("/").text
+    assert '<strong class="blocker">@erin</strong>' in html and "embargo" not in html
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    assert "Bob says it waits on the embargo." in client.get("/").text
+
+
+# ------------------------------------------------------- masked rows and GitHub
+
+
+def test_a_masked_row_still_opens_its_page_on_github_without_naming_it(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    masked = html.split('data-id="PR7"')[1].split("</article>")[0]
+    assert 'data-url="/pr/PR7/github"' in html                          # so the g key works on it too
+    assert '<a class="out" href="/pr/PR7/github" target="_blank" rel="noopener">GitHub</a>' in masked
+    assert "ghsa" not in html                                           # the address gives nothing away
+    assert '<a href="/pr/PR7/github" target="_blank" rel="noopener">Open on GitHub</a>' in client.get("/pr/PR7").text
+
+    sent = client.get("/pr/PR7/github", follow_redirects=False)
+    assert (sent.status_code, sent.headers["location"]) == (302, f"https://github.com/{ADVISORY}/pull/1")
+    assert client.get("/pr/NOPE/github", follow_redirects=False).status_code == 404
+
+    # A row that is not masked links straight to GitHub, as before.
+    assert f'href="https://github.com/{CORE}/pull/1"' in html
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    assert f'href="https://github.com/{ADVISORY}/pull/1"' in client.get("/").text
+
+
+def test_the_way_to_github_only_ever_leads_to_github(tmp_path):
+    client, _, conn = a_board(tmp_path)
+    conn.execute("UPDATE pull_requests SET url = 'https://evil.example/phish' WHERE id = 'PR7'")
+    conn.commit()
+    assert client.get("/pr/PR7/github", follow_redirects=False).status_code == 404
+    assert "/pr/PR7/github" not in client.get("/").text
+
+
+# ----------------------------------------------------------------- snooze
+
+
+def a_turn_of_mine(tmp_path, clock=lambda: NOW, **status):
+    """The cache from the reading tests: PR1 is my turn (Alice replied to my review), PR2 is unstarted."""
+    config, conn, github = a_cache(tmp_path)
+    config = replace(config, status=replace(config.status, **status))
+    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
+                     allowed_hosts=("testserver",), clock=clock)
+    return TestClient(app), config, conn, github
+
+
+def row_of(html, pr_id):
+    return html.split(f'data-id="{pr_id}"')[1].split("</article>")[0]
+
+
+def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
+    client, config, _, _ = a_turn_of_mine(tmp_path)
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "your_turn", "ready")
+    assert ">Snooze</button>" in row_of(html, "PR1")
+    assert "for a week or until someone next acts on it" in row_of(html, "PR1")     # the button says how long
+    assert ">Snooze</button>" not in row_of(html, "PR2")            # only what is in Your turn can be snoozed
+    assert html.index('id="lane-not_started"') < html.index('id="lane-snoozed"')      # Snoozed comes last
+
+    assert client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    assert "/pr/PR1" not in lane(html, "your_turn", "ready")
+    snoozed = lane(html, "snoozed")
+    assert "/pr/PR1" in snoozed
+    assert "Snoozed a moment ago. It comes back in 7 days, or sooner if someone acts on it. Before that: @alice pushed 2 commits" in snoozed
+    assert ">Wake</button>" in row_of(html, "PR1") and ">Snooze</button>" not in row_of(html, "PR1")
+    assert 'Snoozed <span class="count">1</span>' in html
+    # It is remembered with your other choices, in the store that is shared between machines.
+    kept = (config.state_dir / "prs/openedx/openedx-core/1.json").read_text()
+    assert '"lane": "snoozed"' in kept
+
+    detail = client.get("/pr/PR1").text
+    assert "snoozed by you" in detail and ">Wake</button>" in detail
+    assert "Let the rules decide" not in detail                       # Wake is that button, by another name
+
+
+def test_wake_puts_a_snoozed_row_back(tmp_path):
+    client, config, _, _ = a_turn_of_mine(tmp_path)
+    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
+    client.post("/pr/PR1/lane", content="lane=", headers=FETCH)
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "your_turn", "ready")
+    assert 'Snoozed <span class="count">0</span>' in html
+    assert not list(config.state_dir.rglob("*.json"))
+
+
+def test_a_snoozed_row_comes_back_by_itself_when_someone_acts(tmp_path):
+    client, config, conn, github = a_turn_of_mine(tmp_path)
+    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
+    assert "/pr/PR1" in lane(client.get("/").text, "snoozed")
+
+    github.prs["PR1"]["timelineItems"]["nodes"].append(comment("E9", "alice", "2026-12-11T13:00:00Z", "Any chance of a look today?"))
+    github.prs["PR1"]["updatedAt"] = "2026-12-11T13:00:00Z"
+    Syncer(config, conn, github).run()
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "your_turn", "ready")
+    assert "/pr/PR1" not in lane(html, "snoozed")
+
+
+def test_a_snooze_ends_by_itself_and_the_row_says_so(tmp_path):
+    time = {"now": NOW}
+    client, _, _, _ = a_turn_of_mine(tmp_path, clock=lambda: time["now"], snooze_days=2)
+    assert "for 2 days or until someone next acts on it" in client.get("/").text
+    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
+
+    time["now"] = NOW + timedelta(days=1, hours=1)
+    snoozed = lane(client.get("/").text, "snoozed")
+    assert "/pr/PR1" in snoozed and "Snoozed 1 day ago. It comes back in 23 hours" in snoozed
+
+    time["now"] = NOW + timedelta(days=2, minutes=1)
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "/pr/PR1" not in lane(html, "snoozed")
+    assert '<span class="tag">snooze ended</span>' in row_of(html, "PR1")
+    assert ">Snooze</button>" in row_of(html, "PR1")                 # and it can be snoozed again
+    assert "A snooze also ends by itself after 2 days." in client.get("/pr/PR1").text
+
+
+def test_a_snooze_with_no_time_limit_says_so(tmp_path):
+    time = {"now": NOW}
+    client, _, _, _ = a_turn_of_mine(tmp_path, clock=lambda: time["now"], snooze_days=0)
+    html = client.get("/").text
+    assert "at the foot of the page, until someone next acts on it" in row_of(html, "PR1")
+    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
+    time["now"] = NOW + timedelta(days=2)       # still short of the fortnight after which the rules call it stalled
+    assert "Snoozed 2 days ago, until someone next acts on it." in lane(client.get("/").text, "snoozed")
+    assert "ends by itself" not in client.get("/pr/PR1").text
+
+
+def test_a_snoozed_row_is_never_folded_and_a_sensitive_one_stays_local(tmp_path):
+    client, config, _ = a_board(tmp_path)
+    client.post("/pr/PR3/lane", content="lane=snoozed", headers=FETCH)      # quiet since October
+    client.post("/pr/PR7/lane", content="lane=snoozed", headers=FETCH)      # sensitive
+    snoozed = lane(client.get("/").text, "snoozed")
+    assert "Old import rewrite" in snoozed and '<details class="fold"' not in snoozed
+    assert "/pr/PR7" in snoozed and "ghsa" not in snoozed
+    shared = sorted(str(path.relative_to(config.state_dir)) for path in config.state_dir.rglob("*.json"))
+    local = sorted(str(path.relative_to(config.local_state_dir)) for path in config.local_state_dir.rglob("*.json"))
+    assert shared == ["prs/openedx/openedx-core/3.json"]
+    assert local == ["prs/openedx/openedx-core-ghsa-1234-abcd/1.json"]

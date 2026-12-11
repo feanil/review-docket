@@ -1,6 +1,6 @@
 import pytest
 
-from pr_app.config import ConfigError, parse_config
+from review_docket.config import ConfigError, parse_config
 
 
 def test_reviews_are_off_until_a_notes_folder_is_set(tmp_path):
@@ -110,3 +110,17 @@ def test_rejects_ai_settings_it_cannot_honor(tmp_path, raw, message):
     with pytest.raises(ConfigError) as error:
         parse_config(raw, base_dir=tmp_path)
     assert message in str(error.value)
+
+
+def test_the_fold_can_be_set_or_turned_off(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).status.fold_after_days == 28
+    assert parse_config({"status": {"fold_after_days": 0}}, base_dir=tmp_path).status.fold_after_days == 0
+    with pytest.raises(ConfigError, match="fold_after_days must be 0"):
+        parse_config({"status": {"fold_after_days": -1}}, base_dir=tmp_path)
+
+
+def test_a_snooze_lasts_a_week_unless_told_otherwise(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).status.snooze_days == 7
+    assert parse_config({"status": {"snooze_days": 0}}, base_dir=tmp_path).status.snooze_days == 0
+    with pytest.raises(ConfigError, match="snooze_days must be 0"):
+        parse_config({"status": {"snooze_days": -3}}, base_dir=tmp_path)

@@ -8,6 +8,7 @@ Every tracked pull request lands in one lane:
     blocked      waiting on someone outside the author-reviewer exchange
     stalled      was under review, but nobody has touched it in a while
     not_started  review has not begun
+    snoozed      you set it aside until someone next acts on it
 
 The rules read GitHub's record of who did what, and when. They cannot read
 meaning: a comment that says "still working on this" looks the same as one that
@@ -27,7 +28,8 @@ from datetime import datetime, timedelta, timezone
 
 from .config import StatusConfig
 
-LANES = ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started")
+LANES = ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started", "snoozed")
+SNOOZED = "snoozed"       # the one lane no rule assigns: a row is here because you set it aside
 LANE_TITLES = {
     "your_turn": "Your turn",
     "ready": "Ready to merge",
@@ -35,6 +37,7 @@ LANE_TITLES = {
     "blocked": "Blocked",
     "stalled": "Stalled",
     "not_started": "Not started",
+    "snoozed": "Snoozed",
 }
 LANE_HINTS = {
     "your_turn": "Someone is waiting on you.",
@@ -43,6 +46,7 @@ LANE_HINTS = {
     "blocked": "Waiting on someone outside the review exchange.",
     "stalled": "Under review once, but quiet for a while.",
     "not_started": "Review has not begun.",
+    "snoozed": "Set aside by you until someone next acts, or the snooze runs out.",
 }
 ACTIVE_LANES = ("your_turn", "ready", "their_turn", "blocked")
 BEFORE_THAT = " Before that: "     # joins "Quiet for 3 weeks." to what a stalled pull request was waiting on
@@ -119,6 +123,8 @@ class Status:
     # For a status that rests on a guess about meaning (someone mentioned you, so perhaps they
     # want something): where the pull request would stand if that guess turned out wrong.
     otherwise: Status | None = None
+    # For a blocked pull request: who or what it is blocked on, as short names to scan for.
+    blockers: tuple[str, ...] = ()
 
 
 def role_of(row: Mapping) -> str:
@@ -227,6 +233,7 @@ def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: dat
             was=status.lane,
             confidence="medium",
             reason=f"Labeled “{label}”. Otherwise: {_lower_first(status.reason)}",
+            blockers=(f"the “{label}” label",),
         )
 
     quiet_since = context.last_activity
@@ -242,22 +249,58 @@ def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: dat
     return status
 
 
-def apply_override(status: Status, lane: str | None, set_at: str | None, now: datetime) -> Status:
-    """Apply a lane the user chose by hand. It holds until the pull request sees new activity."""
+def apply_override(
+    status: Status, lane: str | None, set_at: str | None, now: datetime, snooze_days: int = 7
+) -> Status:
+    """Apply a lane the user chose by hand. It holds until the pull request sees new activity.
+
+    A snooze also runs out after `snooze_days` (0 for never). What you snooze is often
+    something only you can move, so nobody else acting on it cannot be the only way back.
+    """
     if not lane or lane not in LANES or not set_at:
         return status
     if status.last_activity_at and status.last_activity_at > set_at:
         return status
+    if lane == SNOOZED and snooze_days:
+        left = (_parse(set_at) + timedelta(days=snooze_days) - now).total_seconds()
+        if left <= 0:
+            # It ran its course with nobody acting. Back it comes, and the row says why.
+            return replace(status, notes=(*status.notes, "snooze ended"))
+        words = (
+            f"Snoozed {_span(set_at, now)} ago. It comes back in {_time_left(left)}, or sooner if someone acts on it."
+            f"{BEFORE_THAT}{_lower_first(status.reason)}"
+        )
+    elif lane == SNOOZED:
+        words = f"Snoozed {_span(set_at, now)} ago, until someone next acts on it.{BEFORE_THAT}{_lower_first(status.reason)}"
+    else:
+        words = (
+            f"You moved this here {_span(set_at, now)} ago. "
+            f"{'Claude reads it as' if status.read else 'The rules say'}: {_lower_first(status.reason)}"
+        )
     return replace(
         status,
         lane=lane,
         was=status.lane if status.lane != lane else status.was,
         overridden=True,
-        reason=(
-            f"You moved this here {_span(set_at, now)} ago. "
-            f"{'Claude reads it as' if status.read else 'The rules say'}: {_lower_first(status.reason)}"
-        ),
+        reason=words,
     )
+
+
+HANDLE = re.compile(r"(?<![\w/@])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9._-]+)?")
+
+
+def blockers_in(waiting_on: str, *, names_only: bool = False) -> tuple[str, ...]:
+    """Pick out who Claude says a pull request is waiting on, as names to scan for.
+
+    Claude answers in a phrase ("@alice and @bob, then the author"). The people in it
+    are what the eye looks for; when it names nobody ("the 4.2 release"), the phrase
+    itself is the blocker. `names_only` drops such a phrase, for a masked pull request.
+    """
+    handles = tuple(dict.fromkeys(HANDLE.findall(waiting_on or "")))
+    if handles:
+        return handles
+    phrase = " ".join((waiting_on or "").split())
+    return (phrase,) if phrase and not names_only else ()
 
 
 def lane_for_move(next_move: str, role: str) -> str | None:
@@ -315,6 +358,7 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
         return replace(
             status, lane=target, was=status.was or status.lane, reason=words, waiting_on=waiting_on,
             confidence=verdict.confidence, read="moved", rules_reason=status.reason,
+            blockers=blockers_in(verdict.waiting_on, names_only=hide_words) if target == "blocked" else (),
         )
 
     def noted(**changes) -> Status:
@@ -608,14 +652,15 @@ def _after_my_approval(c: _Context, pushed: bool, what: str, notes: tuple[str, .
     if c.conflicts:
         return Status("their_turn", "", "You approved, but it has merge conflicts.", waiting_on=(author,), since=approved_at, notes=notes)
     if others:
+        asked = tuple(f"@{name}" if kind == "user" else name for name, kind in c.facts.requests if name.lower() != c.me)
         return Status(
             "blocked", "", f"You approved. It is waiting on review from {_names(others, at=False)}.",
-            waiting_on=others, since=approved_at, notes=notes,
+            waiting_on=others, since=approved_at, notes=notes, blockers=asked,
         )
     if row["review_decision"] == "REVIEW_REQUIRED":
         return Status(
             "blocked", "", "You approved, but it needs another approval and no one else is asked.",
-            confidence="medium", waiting_on=(author,), since=approved_at, notes=notes,
+            confidence="medium", waiting_on=(author,), since=approved_at, notes=notes, blockers=("another approval",),
         )
     running = " Checks are still running." if row["ci_state"] in ("PENDING", "EXPECTED") else ""
     return Status(
@@ -774,6 +819,17 @@ def _lower_first(text: str) -> str:
 
 def _parse(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+def _time_left(seconds: float) -> str:
+    """Render time still to run, rounded up: a snooze just set for a week has "7 days" left, not 6."""
+    if seconds > 86400:
+        days = -int(-seconds // 86400)
+        return f"{days} days"
+    if seconds > 3600:
+        hours = -int(-seconds // 3600)
+        return f"{hours} hours"
+    return "under an hour"
 
 
 def _span(timestamp: str | None, now: datetime) -> str:

@@ -20,7 +20,7 @@ TITLE_WIDTH = 64
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pr-app", description=__doc__)
+    parser = argparse.ArgumentParser(prog="review-docket", description=__doc__)
     parser.add_argument("--config", help="path to config.toml (default: ./config.toml)")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -183,7 +183,7 @@ def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: 
     )
     board = build_board(conn, config, store, filters, show_sensitive=args.show_sensitive)
     if not board.last_sync:
-        print("Nothing synced yet. Run `pr-app sync` first.")
+        print("Nothing synced yet. Run `review-docket sync` first.")
         return 1
 
     print(f"{board.shown} of {board.total} pull requests, synced {board.synced} ago.")
@@ -231,7 +231,7 @@ def run_show(conn: sqlite3.Connection, config: Config, store: StateStore, args: 
         conn, config, store, found["id"], show_sensitive=args.show_sensitive, event_limit=args.events
     )
     if not detail:
-        print(f"{args.ref} is not a tracked, open pull request in the cache. Has `pr-app sync` run?")
+        print(f"{args.ref} is not a tracked, open pull request in the cache. Has `review-docket sync` run?")
         return 1
 
     view, status = detail.view, detail.view.status

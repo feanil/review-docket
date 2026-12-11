@@ -665,7 +665,7 @@ class ReadingPass:
                 tally["answered"] += 1
             return answer
 
-        with ThreadPoolExecutor(max_workers=self.config.ai.parallel, thread_name_prefix="pr-app-read") as pool:
+        with ThreadPoolExecutor(max_workers=self.config.ai.parallel, thread_name_prefix="review-docket-read") as pool:
             waiting = {pool.submit(ask, case): case for case in cases}
             for done, future in enumerate(as_completed(waiting), start=1):
                 case = waiting[future]

@@ -29,7 +29,7 @@ from .sessions import PullRequest, SessionError, SessionManager
 from .state import StateStore
 from .status import LANES
 from .sync import Syncer
-from .views import GROUPINGS, ROLES, Filters, build_board, build_detail
+from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_url, snooze_span
 
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
@@ -89,7 +89,7 @@ class SyncManager:
             if self._current is not None:
                 return True
             self._current = self._jobs.pop(0)
-        threading.Thread(target=self._work, daemon=True, name="pr-app-sync").start()
+        threading.Thread(target=self._work, daemon=True, name="review-docket-sync").start()
         return True
 
     def _work(self) -> None:
@@ -176,7 +176,7 @@ class SyncManager:
                 due = True
                 self._stop.wait(minutes * 60)
 
-        threading.Thread(target=loop, daemon=True, name="pr-app-sync-timer").start()
+        threading.Thread(target=loop, daemon=True, name="review-docket-sync-timer").start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -197,12 +197,14 @@ def create_app(
     background_sync: bool = True,
     watch_sessions: bool = True,
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
+    clock=None,
 ) -> FastAPI:
     manager = sync_manager or SyncManager(config)
     sessions = session_manager or SessionManager(config)
     store = StateStore(config.state_dir, config.local_state_dir)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
+    templates.env.globals["snooze_span"] = snooze_span(config.status.snooze_days)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -265,6 +267,7 @@ def create_app(
             data = build_board(
                 conn, config, store, filters,
                 show_sensitive=wants_sensitive(request), sessions=sessions.store.by_pr(),
+                now=clock() if clock else None,
             )
         finally:
             conn.close()
@@ -294,6 +297,7 @@ def create_app(
             return build_detail(
                 conn, config, store, pr_id,
                 show_sensitive=wants_sensitive(request), sessions={pr_id: sessions.store.for_pr(pr_id)},
+                now=clock() if clock else None,
             )
         finally:
             conn.close()
@@ -305,6 +309,23 @@ def create_app(
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
         template = "_detail.html" if request.query_params.get("partial") == "1" else "detail.html"
         return templates.TemplateResponse(request, template, {"detail": data, "lane_order": LANES})
+
+    @app.get("/pr/{pr_id}/github")
+    def to_github(pr_id: str):
+        """Send the browser on to the pull request's own page on GitHub.
+
+        Masked rows link here and not to GitHub directly, so that the address shown
+        when the pointer rests on the link does not name a sensitive repository.
+        """
+        conn = open_db()
+        try:
+            row = conn.execute("SELECT url FROM pull_requests WHERE id = ? AND tracked = 1", (pr_id,)).fetchone()
+        finally:
+            conn.close()
+        url = safe_url(row["url"]) if row else None
+        if url is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        return RedirectResponse(url, status_code=302)
 
     @app.get("/pr/{pr_id}/sessions", response_class=HTMLResponse)
     def session_list(request: Request, pr_id: str):
@@ -341,7 +362,8 @@ def create_app(
         row = pr_identity(pr_id)
         if row is None:
             return PlainTextResponse("That pull request is not tracked.", status_code=404)
-        store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=db.utc_now())
+        at = clock().strftime("%Y-%m-%dT%H:%M:%SZ") if clock else db.utc_now()
+        store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=at)
         return _done(request)
 
     @app.post("/pr/{pr_id}/session")

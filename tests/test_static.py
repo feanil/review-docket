@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-SCRIPT = (Path(__file__).parent.parent / "src" / "pr_app" / "static" / "app.js").read_text()
+SCRIPT = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.js").read_text()
 # What the script may call without defining: the language's own words, and the browser's functions.
 GIVEN = {
     "if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "async",

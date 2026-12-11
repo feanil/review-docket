@@ -1,4 +1,4 @@
-from pr_app.refs import MAX_REFS, find_refs
+from review_docket.refs import MAX_REFS, find_refs
 
 REPO = "openedx/openedx-core"
 

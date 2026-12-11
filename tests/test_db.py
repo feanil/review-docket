@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from pr_app import db
+from review_docket import db
 
 
 def test_a_new_cache_gets_the_current_schema(tmp_path):

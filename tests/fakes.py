@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from pr_app.github import QueryResult
+from review_docket.github import QueryResult
 
 RATE_LIMIT = {"cost": 1, "remaining": 4999, "resetAt": "2030-01-01T00:00:00Z"}
 
