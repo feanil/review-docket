@@ -47,8 +47,8 @@ and one pull request on the right. Choose a row's title (or press `Enter` on the
 that pull request opens on the right, and its row is selected. Drag the divider to give
 either side more room; the window remembers its size and the divider's place.
 
-**Each pull request has panels of its own**, side by side on the right. A row of switches
-above them turns each on or off:
+**Each pull request has panels of its own** on the right, side by side to begin with. A row
+of switches above them turns each on or off:
 
 | Panel | What it shows |
 |---|---|
@@ -57,17 +57,27 @@ above them turns each on or off:
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 Turn on Claude beside GitHub to read the code and talk to Claude at once, and drag the
-divider between them to share out the room. A pull request with no review has its Claude
-switch greyed out. The last panel on show stays on, so there is always something beside the
-list. **List**, at the left of the switches, puts the list away to give the panels its room,
-and brings it back; that one is for the whole window, and is remembered.
+divider between them to share out the room.
 
-**Each pull request comes back as you left it**: with the panels it had on, at the widths you
-left them, with the panel you were last in at the front. Each panel's page is kept as you left
+**The panels can be rearranged.** Each is a dock with a title bar. Drag one by its title bar
+to the side of, above or below another, or onto another to make the two tabs of one space,
+and drop it where Qt shows the gap. Put the details under Claude, say, beside GitHub. The
+close button on a title bar is the same as that panel's switch. A panel cannot be dragged out
+of the window into one of its own.
+
+A pull request with no review has its Claude switch greyed out. The last panel on show stays
+on, and has no close button, so there is always something beside the list. **List**, at the
+left of the switches, puts the list away to give the panels its room, and brings it back;
+that one is for the whole window, and is remembered.
+
+**Each pull request comes back as you left it**: with the panels it had on, arranged and sized
+as you left them, with the panel you were last in at the front. A panel you turn on comes back
+where it last was in that pull request's arrangement. Each panel's page is kept as you left
 it, too. Open one, go to "Files changed", start a comment, then choose another row: the first
 is not closed, only hidden. Choose it again and it is exactly as it was, the half-written
 comment included. Each pull request's layout is remembered from one run of the window to the
-next. A panel you turn off keeps its page, as it was, for when you turn it on again. In the
+next. A pull request you have only ever shown one panel of has nothing to remember: its first
+arrangement is side by side, sharing the room evenly. A panel you turn off keeps its page, as it was, for when you turn it on again. In the
 list, the row on show carries a bar on its right edge, and every other row with panes kept
 open carries a fainter one.
 

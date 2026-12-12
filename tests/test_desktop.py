@@ -6,7 +6,6 @@ import os
 import sys
 import threading
 import types
-from dataclasses import replace
 
 import pytest
 
@@ -301,9 +300,11 @@ def test_the_window_has_the_list_on_the_left_and_a_pull_requests_panels_on_the_r
         assert window.windowTitle() == "Review Docket"
         assert window.splitter.count() == 2
         assert window.splitter.widget(0) is window.list
-        # Beside it, the panels side by side in a splitter of their own, in their order.
-        assert window.panels.parentWidget() is window.splitter.widget(1)
-        assert [window.panels.widget(index) for index in range(3)] == [window.slots[p] for p in ("github", "claude", "details")]
+        # Beside it, the panels: docks in a window of their own, so that arranging them never moves the list.
+        assert window.dock_window.parentWidget() is window.splitter.widget(1)
+        assert list(window.docks) == ["github", "claude", "details"] and window.slots == window.docks
+        right = window.dock_window.dockWidgetArea(window.docks["github"])
+        assert all(window.dock_window.dockWidgetArea(dock) == right for dock in window.docks.values())
         assert window.list.url().toString().rstrip("/") == BASE
         assert window.profile.persistentStoragePath().startswith(str(tmp_path))    # kept with this machine's data
         # Before anything is opened: the welcome page in the GitHub panel, and no switch to use but the list's.
@@ -456,40 +457,100 @@ def test_each_pull_request_comes_back_with_its_own_panels_and_the_one_you_were_i
         window.release()
 
 
-@needs_qt
-def test_each_pull_request_keeps_the_widths_its_panels_were_left_at(qt, tmp_path):
+def beside(window, a: str, b: str) -> bool:
+    """Whether panel `b` is to the right of panel `a`, the two side by side."""
+    first, second = window.docks[a].geometry(), window.docks[b].geometry()
+    return second.left() >= first.right() and second.top() == first.top()
+
+
+def under(window, a: str, b: str) -> bool:
+    """Whether panel `b` is below panel `a`, one over the other."""
+    first, second = window.docks[a].geometry(), window.docks[b].geometry()
+    return second.top() >= first.bottom() and second.left() == first.left()
+
+
+def a_shown_window(qt, tmp_path):
     window = a_window(tmp_path)
+    window.resize(1600, 900)
+    window.splitter.setSizes([400, 1200])
+    window.show()
+    qt.processEvents()
+    return window
+
+
+@needs_qt
+def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path):
+    from PySide6.QtCore import Qt
+
+    window = a_shown_window(qt, tmp_path)
     try:
-        window.resize(1600, 900)
-        window.splitter.setSizes([400, 1200])
-        window.show()
-        qt.processEvents()
         window.show_row("PR1", "details")
         qt.processEvents()
-        even = window.panels.sizes()
-        assert even[1] == 0 and abs(even[0] - even[2]) <= 2                       # shared evenly to begin with
+        github_width, details_width = window.docks["github"].width(), window.docks["details"].width()
+        assert beside(window, "github", "details") and abs(github_width - details_width) <= 2    # evenly, to begin with
 
-        window.panels.setSizes([800, 0, 300])                                     # a divider moved by hand
-        window._panels_moved(800, 2)
+        # Dragged by its title bar to below GitHub, as Qt does it.
+        window.dock_window.splitDockWidget(window.docks["github"], window.docks["details"], Qt.Orientation.Vertical)
         qt.processEvents()
-        moved = window.panels.sizes()
-        assert window.layout_of("PR1").widths == {"github": moved[0], "details": moved[2]}
+        assert under(window, "github", "details") and window.layout_of("PR1").arrangement     # noted as it moved
 
-        window.show_row("PR2", "details")                                         # another pull request: its own
+        window.show_row("PR2", "details")                                      # another pull request: its own
         qt.processEvents()
-        assert abs(window.panels.sizes()[0] - window.panels.sizes()[2]) <= 2
+        assert beside(window, "github", "details")
         window.show_row("PR1")
         qt.processEvents()
-        assert window.panels.sizes() == moved
+        assert under(window, "github", "details")
 
-        # A panel turned on later takes a share like the others', and they keep their proportions.
+        # A panel turned on comes where it last was, with a share of the room like the others'.
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
         qt.processEvents()
-        github_width, claude_width, details_width = window.panels.sizes()
-        assert github_width > claude_width > details_width > 0
-        # Written down soon after a divider stops moving, not at every step of the drag.
-        assert window._save_soon.isActive() or json.loads((tmp_path / "desktop" / "window.json").read_text())
+        assert on_show(window) == ["github", "claude", "details"]
+        assert window.docks["claude"].width() >= window.dock_window.width() // 6
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_panel_is_never_floated_out_of_the_window(qt, tmp_path):
+    from PySide6.QtWidgets import QDockWidget
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        for dock in window.docks.values():
+            assert not dock.features() & QDockWidget.DockWidgetFeature.DockWidgetFloatable    # no way out is offered
+            assert dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable
+        # And one that gets out anyway is put straight back, still on.
+        window.docks["claude"].setFloating(True)
+        qt.processEvents()
+        assert not window.docks["claude"].isFloating() and on_show(window) == ["github", "claude"]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_panels_close_button_turns_it_off_and_the_last_one_has_none(qt, tmp_path):
+    from PySide6.QtWidgets import QDockWidget
+
+    closable = QDockWidget.DockWidgetFeature.DockWidgetClosable
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1")
+        assert not window.docks["github"].features() & closable                # the last one on: no close button
+        window.show_row("PR1", "details")
+        assert all(window.docks[panel].features() & closable for panel in ("github", "details"))
+
+        window.docks["details"].close()                                         # its close button, as its switch
+        qt.processEvents()
+        assert on_show(window) == switched_on(window) == ["github"] and window.layout_of("PR1").panels == ("github",)
+        assert "details:PR1" in window.panes and not window.docks["github"].features() & closable
+        window.show_row("PR2")
+        window.show_row("PR1")
+        assert on_show(window) == ["github"]                                    # and it stays off
     finally:
         window.close()
         window.release()
@@ -497,37 +558,58 @@ def test_each_pull_request_keeps_the_widths_its_panels_were_left_at(qt, tmp_path
 
 @needs_qt
 def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
+    from PySide6.QtCore import Qt
+
     from review_docket.desktop import Layout
 
-    first = a_window(tmp_path)
+    first = a_shown_window(qt, tmp_path)
     first.show_row("PR1", "details")
+    first.dock_window.splitDockWidget(first.docks["github"], first.docks["details"], Qt.Orientation.Vertical)
+    qt.processEvents()
     first.show_row("PR2")
     first.show_row("PR3", "details")
-    first.toggle("details", False)                   # back to GitHub alone: nothing to remember
-    first._set_layout("PR1", replace(first.layout_of("PR1"), widths={"github": 700, "details": 300}))
+    first.toggle("details", False)                   # back to GitHub alone, never arranged: nothing to remember
+    first._save_state(layout=False)                  # as it would be a moment later
     # Written down as it happens, so that it survives the window being killed.
     kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-    assert kept["layouts"] == {"PR1": {"panels": ["github", "details"], "widths": {"github": 700, "details": 300}}}
+    assert list(kept["layouts"]) == ["PR1"] and kept["layouts"]["PR1"]["panels"] == ["github", "details"]
+    assert kept["layouts"]["PR1"]["arrangement"] == first.layout_of("PR1").arrangement != ""
     first.release()
 
-    again = a_window(tmp_path)
+    again = a_shown_window(qt, tmp_path)
     try:
-        assert again.layouts == {"PR1": Layout(("github", "details"), {"github": 700, "details": 300})}
+        assert list(again.layouts) == ["PR1"] and again.layouts["PR1"].panels == ("github", "details")
         again.show_row("PR1")
-        assert on_show(again) == ["github", "details"] and again.panes["details:PR1"].page().requestedUrl().toString() == details("PR1")
+        qt.processEvents()
+        assert on_show(again) == ["github", "details"] and under(again, "github", "details")
+        assert again.panes["details:PR1"].page().requestedUrl().toString() == details("PR1")
         again.show_row("PR2")
         assert on_show(again) == ["github"]
     finally:
+        again.close()
         again.release()
 
-    # A damaged note of them is ignored, not fatal, and a panel that does not exist is left out.
+    # A damaged note of them is ignored, not fatal, and a panel that does not exist is left out. Widths
+    # written down before the docks no longer mean anything; the panels they went with still count.
     (tmp_path / "desktop" / "window.json").write_text(json.dumps({"layouts": {
-        "PR1": {"panels": ["wiki"]}, "PR2": 7, "PR3": {"panels": ["details", "wiki"], "widths": {"details": "wide", "github": 5}},
+        "PR1": {"panels": ["wiki"]}, "PR2": 7, "PR3": {"panels": ["details", "wiki"], "arrangement": 5},
         "PR4": {"panels": ["github"]}, "PR5": {"panels": "details"},
+        "PR6": {"panels": ["github", "details"], "widths": {"github": 700, "details": 300}},
+        "PR7": {"panels": ["github", "details"], "arrangement": "not base64 at all!"},
+        "PR8": {"panels": ["github", "details"], "arrangement": "AAAA"},
     }}))
-    fresh = a_window(tmp_path)
-    assert fresh.layouts == {"PR3": Layout(("details",), {"github": 5})}
-    fresh.release()
+    fresh = a_shown_window(qt, tmp_path)
+    try:
+        assert fresh.layouts == {
+            "PR3": Layout(("details",)), "PR6": Layout(("github", "details")), "PR7": Layout(("github", "details")),
+            "PR8": Layout(("github", "details"), "AAAA"),
+        }
+        fresh.show_row("PR8")                        # something Qt cannot make sense of: side by side, as at first
+        qt.processEvents()
+        assert on_show(fresh) == ["github", "details"] and beside(fresh, "github", "details")
+    finally:
+        fresh.close()
+        fresh.release()
     (tmp_path / "desktop" / "window.json").write_text('{"layouts": ["PR1"]}')
     fresh = a_window(tmp_path)
     assert fresh.layouts == {}
