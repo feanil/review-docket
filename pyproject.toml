@@ -18,6 +18,7 @@ review-docket = "review_docket.cli:main"
 [project.optional-dependencies]
 desktop = [
     "pyside6-webengine>=6.12",
+    "pyside6-qtads>=5.1.1.1",
 ]
 
 [dependency-groups]

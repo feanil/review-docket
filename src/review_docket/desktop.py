@@ -6,11 +6,12 @@ browser views side by side; GitHub is the whole page of the one on the right, no
 a frame inside the list, so GitHub's rule does not come into it.
 
 Every pull request you open has panels of its own beside the list: its page on
-GitHub, its Claude review once one has started, and its details. They are docks,
-side by side to begin with: a panel can be dragged by its title bar beside, above or
-below another, or onto it as a tab, and the dividers between them set their sizes.
-They cannot be pulled out of the window. A switch above them turns each on or off,
-as does the close button on its title bar. Each pull request keeps its own layout:
+GitHub, its Claude review once one has started, and its details. They are tabs, all
+in one place to begin with, drawn by the Advanced Docking System (ADS, through
+PySide6-QtAds): a tab can be dragged out of its row and dropped beside, above or below
+another panel, or onto another place as one of its tabs, and the dividers between the
+places set their sizes. No panel can be pulled out of the window. A switch above them
+turns each on or off, as does the close button on its tab. Each pull request keeps its own layout:
 the panels it was last shown with, arranged as it was left. Each panel's page is a
 pane that is kept, so going back to a pull request shows it exactly as you left it:
 where you were on GitHub, how far you had scrolled, a comment half written. The
@@ -44,7 +45,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from PySide6.QtCore import QByteArray, QEvent, QPointF, QRect, QSize, Qt, QTimer, QUrl
+import PySide6QtAds as ads
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPointF, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF, QShortcut,
 )
@@ -52,10 +54,8 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
-    QDockWidget,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -84,14 +84,22 @@ TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whe
 CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a terminal that has been ended
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # Qt's record of the docks, as base64
+ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of the panels, as base64
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
-# A pull request's panels, in the order they stand side by side, and what each is called. A pull
+# A pull request's panels, in the order of their tabs to begin with, and what each is called. A pull
 # request that has not been opened before shows the first alone.
 PANELS = {"github": "GitHub", "claude": "Claude", "details": "Details"}
 FIRST_PANEL = next(iter(PANELS))
 # Two of the panels, as tabs, went by other names for their first day. What that day's window wrote down still counts.
 ONCE_CALLED = {"history": "details", "review": "claude"}
+# What a panel can do: be moved, and be closed (by its switch, its close button or the middle button
+# on its tab) except when it is the last one on. Never float: no way out of the window is offered.
+# Closing is the window's to do, so that it is the same however it is asked for.
+MOVABLE = ads.CDockWidget.DockWidgetFeature.DockWidgetMovable
+CLOSABLE = ads.CDockWidget.DockWidgetFeature.DockWidgetClosable | ads.CDockWidget.DockWidgetFeature.CustomCloseHandling
+# Where this window's own additions to ADS's style sheet begin, so that they can be put back after ADS
+# loads its own again, as it does when the desktop goes from light to dark.
+OWN_STYLE = "\n/* Review Docket */\n"
 # Each panel holds its own kind of page, and each kind has a zoom of its own and a colour while it
 # is empty. What an empty view shows before its page has drawn anything, by kind and by the desktop's
 # light or dark setting. Each is the colour the page itself is about to be (this app's own
@@ -135,8 +143,8 @@ WELCOME = """<!doctype html>
   <h1>Pull requests open here</h1>
   <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens
      here with panels of its own: <strong>GitHub</strong>, <strong>Claude</strong> once a Claude review
-     has started, and <strong>Details</strong>. The switches above turn each on or off, side by side.</p>
-  <p>Drag a panel by its title bar to put it beside, above or below another, or onto it as a tab.
+     has started, and <strong>Details</strong>. The switches above turn each on or off, as tabs of one place.</p>
+  <p>Drag a panel by its tab to put it beside, above or below another, or among another place's tabs.
      Each pull request comes back with the panels you left it with, arranged as you left them, and
      each panel is kept as you left it.</p>
   <p>The GitHub panels keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
@@ -233,57 +241,34 @@ class AppPage(QWebEnginePage):
         return url.path() == self._home        # itself again, as when it reloads
 
 
-class PanelTitle(QWidget):
-    """A dock's title bar: a grip and the panel's name to drag it by, and a button that turns the panel off.
+class KeepInside(QObject):
+    """Keeps a panel being dragged inside the window on Wayland, where ADS would let it out.
 
-    Qt's own title bar is drawn in the colours around it, and in a dark theme it all but
-    disappears: the docks look like fixed panels. This one stands apart from what it heads.
-    It handles no presses of its own, so a drag on it reaches the dock and moves it.
+    A panel that cannot float stays in the window on X11: let go of it outside, and nothing
+    happens. On Wayland, ADS 5.1 turns a drag that leaves the window into a window of the
+    panel's own, floatable or not. There, the moves of the pointer past the window's edge are
+    not passed on to what is being dragged: the drag stops at the edge, with its preview where
+    it last was, and letting go puts the panel where the preview shows, or nowhere.
     """
 
-    def __init__(self, dock: QDockWidget, name: str) -> None:
-        super().__init__(dock)
-        self.setObjectName("panel-title")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.tint()
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip(f"Drag {name} by this bar beside, above or below another panel, or onto one as a tab")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 2, 2, 2)
-        row.setSpacing(6)
-        grip = QLabel("\u283f")                    # a braille block of dots: the usual sign for "drag here"
-        grip.setEnabled(False)
-        row.addWidget(grip)
-        self.name = QLabel(name)
-        font = self.name.font()
-        font.setBold(True)
-        self.name.setFont(font)
-        row.addWidget(self.name)
-        row.addStretch(1)
-        self.close_button = QToolButton()
-        self.close_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
-        self.close_button.setAutoRaise(True)
-        self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.close_button.setToolTip(f"Turn {name} off for this pull request")
-        self.close_button.setCursor(Qt.CursorShape.ArrowCursor)
-        self.close_button.clicked.connect(dock.close)
-        row.addWidget(self.close_button)
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.active = QApplication.platformName().startswith("wayland")
 
-    def tint(self) -> None:
-        """Stand a step apart from the window around it: lighter in a dark theme, darker in a light one."""
-        around = QApplication.palette().color(QPalette.ColorRole.Window)
-        dark = around.lightness() < 128
-        strip = around.lighter(150) if dark else around.darker(108)
-        edge = around.lighter(190) if dark else around.darker(125)
-        self.setStyleSheet(f"#panel-title {{ background: {strip.name()}; border-bottom: 1px solid {edge.name()}; }}")
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt's naming)
+        if not self.active or event.type() != QEvent.Type.MouseMove or not event.buttons() & Qt.MouseButton.LeftButton:
+            return False
+        window = watched.window()
+        return not window.rect().contains(window.mapFromGlobal(event.globalPosition().toPoint()))
 
 
 @dataclass(frozen=True)
 class Layout:
     """How one pull request is laid out beside the list: the panels that are on, and how they were arranged.
 
-    The arrangement is Qt's own record of the docks (where each is, and its size), as base64.
-    The panels say which are on; the arrangement says nothing that they do not.
+    The arrangement is ADS's own record of the panels (which place each is in, which tab is in
+    front in each place, and their sizes), as base64. The panels say which are on; what the
+    arrangement says about that is overruled.
     """
 
     panels: tuple[str, ...] = (FIRST_PANEL,)
@@ -299,8 +284,10 @@ def _kept_layouts(kept: dict) -> dict[str, Layout]:
     """The layouts written down by an earlier run, least recently shown first. Anything damaged is left out.
 
     A window from before the panels wrote down only the tab each pull request was left on,
-    under "tabs". That tab becomes the one panel it starts with. Panels from before the docks
-    were written down with their widths, which no longer mean anything; their panels still count.
+    under "tabs". That tab becomes the one panel it starts with. Panels from before ADS were
+    written down with their widths, and then with Qt's own docks' arrangement, which ADS cannot
+    read: neither means anything now, but their panels still count. ADS's arrangement is kept
+    under a name of its own, "docking", so that neither kind is ever taken for the other.
     """
     found: dict[str, Layout] = {}
     tabs = kept.get("tabs")
@@ -313,7 +300,7 @@ def _kept_layouts(kept: dict) -> dict[str, Layout]:
         if not isinstance(layout, dict) or not isinstance(layout.get("panels"), list):
             continue
         panels = tuple(name for name in PANELS if name in layout["panels"])
-        arrangement = layout.get("arrangement")
+        arrangement = layout.get("docking")
         arrangement = arrangement if isinstance(arrangement, str) and ARRANGEMENT.fullmatch(arrangement) else ""
         if panels:
             found.pop(row, None)
@@ -343,8 +330,9 @@ class DocketWindow(QMainWindow):
         # The session each pull request's Claude panel shows. One with no review has no such panel.
         self.review: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
-        self._arranging = False            # set while this window moves the docks itself
-        self._arranged_for: str | None = None           # the pull request whose arrangement the docks have
+        self._arranging = False            # set while this window moves the panels itself
+        self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
+        self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
         self._list_sizes: list[int] | None = None       # the divider's place before the list was put away
         self.setWindowTitle(APP_NAME)
 
@@ -377,11 +365,16 @@ class DocketWindow(QMainWindow):
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
         self._keep_zoom(self.list, "list")
 
-        # An arrangement is written down a moment after a dock stops moving, not at every step of the drag.
+        # An arrangement is written down a moment after a panel stops moving, not at every step of a divider.
         self._save_soon = QTimer(self)
         self._save_soon.setSingleShot(True)
         self._save_soon.setInterval(500)
         self._save_soon.timeout.connect(lambda: self._save_state(layout=False))
+        # No panel can be dragged out of the window, but should one get out anyway, this puts it back.
+        self.keep_inside = KeepInside(self)
+        self._taking_back = QTimer(self)
+        self._taking_back.setInterval(150)
+        self._taking_back.timeout.connect(self._take_back)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
@@ -565,10 +558,12 @@ class DocketWindow(QMainWindow):
     def _arrange(self) -> None:
         """Show the panels of what is on show, each with its pane, arranged as they were left.
 
-        Coming to a pull request puts its docks back where they were. Turning a panel on
-        or off in it moves nothing else: Qt shows a dock where it last was.
+        Coming to a pull request puts its panels back where they were. Turning a panel on or
+        off in it moves nothing else: ADS shows a panel where it last was. The panel in front
+        is brought to the front of its place.
         """
         shown = self.shown()
+        front = self.tab() or FIRST_PANEL
         for panel in shown:
             if self.row is not None:
                 view = self.panes.get(self._pane_of(self.row, panel)[0])
@@ -576,43 +571,68 @@ class DocketWindow(QMainWindow):
                 view = self.panes.get(OTHER) if self.current == OTHER else self.welcome
             if view is not None:
                 self.stacks[panel].setCurrentWidget(view)
+        moving = self.row != self._arranged_for or self.row is None
+        # Hiding what holds the keyboard has Qt pass it on as the Tab key would, and a page handed it
+        # that way puts it in its first box. ADS hides a panel that goes behind another as a tab, or is
+        # turned off, and all of them while it puts an arrangement back. Anything of the panels' that
+        # has the keyboard and may be hidden lets go of it first, and the pane in front takes it after.
         focused = QApplication.focusWidget()
-        for panel, dock in self.docks.items():
-            if panel not in shown and focused is not None and dock.isAncestorOf(focused):
-                # Hiding what holds the keyboard has Qt pass it on as the Tab key would, and a page
-                # handed it that way puts it in its first box. Hand it to the pane in front instead.
-                self.view().setFocus()
+        handing = (
+            focused is not None
+            and any(dock.isAncestorOf(focused) for dock in self.docks.values())
+            and (moving or not self.view().isAncestorOf(focused))
+        )
+        if handing:
+            focused.clearFocus()
         self._arranging = True
-        self.dock_window.setUpdatesEnabled(False)          # one change to see, not each step of it
+        self.dock_manager.setUpdatesEnabled(False)          # one change to see, not each step of it
         try:
-            fresh = False
-            if self.row != self._arranged_for or self.row is None:
+            if moving:
                 kept = self.layout_of(self.row).arrangement if self.row is not None else ""
-                if not (kept and self.dock_window.restoreState(QByteArray.fromBase64(kept.encode()))):
-                    self.dock_window.restoreState(self._first_arrangement)
-                    fresh = True
+                if not (kept and self.dock_manager.restoreState(QByteArray.fromBase64(kept.encode()))):
+                    self.dock_manager.restoreState(self._first_arrangement)
                 self._arranged_for = self.row
-            came = [panel for panel in shown if self.docks[panel].isHidden()]
+            came = [panel for panel in shown if self.docks[panel].isClosed()]
             for panel, dock in self.docks.items():
-                dock.setHidden(panel not in shown)
-            if fresh and len(shown) > 1:
-                # Side by side, sharing the room evenly, until you move them.
-                self.dock_window.resizeDocks([self.docks[panel] for panel in shown], [1000] * len(shown), Qt.Orientation.Horizontal)
-            elif came and len(shown) > 1:
-                # A panel turned on comes back where it last was, but perhaps with no room to speak of
-                # there: Qt keeps the size it had, and it may never have been shown at all. It gets a
-                # share like the others'.
-                self.dock_window.layout().activate()
-                fair = self.dock_window.width() // len(shown)
-                cramped = [self.docks[panel] for panel in came if self.docks[panel].width() < fair // 2]
-                if cramped:
-                    self.dock_window.resizeDocks(cramped, [fair] * len(cramped), Qt.Orientation.Horizontal)
+                if dock.isClosed() == (panel in shown):
+                    dock.toggleView(panel in shown)
+            self.docks[front].setAsCurrentTab()
+            self._make_room(came)
         finally:
-            self.dock_window.setUpdatesEnabled(True)
+            self.dock_manager.setUpdatesEnabled(True)
             self._arranging = False
+        if handing:
+            self.view().setFocus()
+
+    def _make_room(self, panels: list[str]) -> None:
+        """Give each panel just turned on a fair share of the room, if it came back to next to none.
+
+        A panel comes back where it last was. If that was a place of its own, ADS gives the place
+        the size it last had, which for one put back by an arrangement can be a sliver. A place
+        that needs room takes it from the others beside it, which keep their sizes relative to
+        each other; so does each place that holds it, out to the edge of the panels.
+        """
+        for panel in panels:
+            widget = self.docks[panel].dockAreaWidget()
+            while widget is not None and widget is not self.dock_manager:
+                splitter = widget.parentWidget()
+                if not isinstance(splitter, QSplitter):
+                    break
+                splitter.refresh()                           # sizes as they are now, with what has just been shown
+                sizes = splitter.sizes()
+                showing = [index for index in range(splitter.count()) if not splitter.widget(index).isHidden()]
+                here = splitter.indexOf(widget)
+                total = sum(sizes[index] for index in showing)
+                fair = total // max(len(showing), 1)
+                if len(showing) > 1 and sizes[here] < fair // 2:
+                    rest = total - sizes[here]
+                    for index in showing:
+                        sizes[index] = fair if index == here else sizes[index] * (total - fair) // max(rest, 1)
+                    splitter.setSizes(sizes)
+                widget = splitter
 
     def _capture(self) -> None:
-        """Note how the docks of the pull request on show are arranged, for when it is next shown.
+        """Note how the panels of the pull request on show are arranged, for when it is next shown.
 
         One panel alone is not arranged at all, so there is nothing to note. What was noted while
         it had more is kept, for when they come back.
@@ -620,27 +640,28 @@ class DocketWindow(QMainWindow):
         row = self._arranged_for
         if row is None or self._arranging or len(self._shown(row)) < 2:
             return
-        arrangement = bytes(self.dock_window.saveState().toBase64()).decode()
+        arrangement = bytes(self.dock_manager.saveState().toBase64()).decode()
         if arrangement != self.layout_of(row).arrangement:
             self._set_layout(row, replace(self.layout_of(row), arrangement=arrangement), soon=True)
 
-    def _dock_moved(self) -> None:
-        """A dock was dropped somewhere new: that is how this pull request is now arranged."""
+    def _dock_moved(self, *_) -> None:
+        """A panel was dropped somewhere new, or a divider moved: that is how this pull request is now arranged."""
+        self._watch_splitters()
         if not self._arranging:
             self._capture()
 
     def _dock_turned(self, panel: str) -> None:
-        """A dock was shown or hidden. Hidden by its close button, its panel is turned off.
+        """A panel was opened or closed by something other than this window, which ADS might do.
 
-        A dock that is only out of sight, behind another as a tab or in a window that is
-        minimized, is still on.
+        Its switch follows, and the pull request is left with it so. The window's own ways of
+        turning a panel on or off, the close button on its tab among them, say so first.
         """
-        if self._arranging or self.row is None or self.docks[panel].isFloating():
+        if self._arranging or self.row is None:
             return
-        on = not self.docks[panel].isHidden()
+        on = not self.docks[panel].isClosed()
         if on == (panel in self.shown()):
             return
-        self._arranging = True               # what follows moves docks too, and must not be taken for you
+        self._arranging = True               # what follows moves panels too, and must not be taken for you
         try:
             self._set_layout(self.row, self.layout_of(self.row).turned(panel, on))
         finally:
@@ -648,26 +669,76 @@ class DocketWindow(QMainWindow):
         self.show_row(self.row)
         self._capture()
 
-    def _floated(self, dock: QDockWidget, floating: bool) -> None:
-        """A dock never leaves the window. None can be dragged out; this puts back one that got out anyway.
-
-        While you drag a dock, Qt lifts it out of the window until you drop it, floatable or
-        not, and puts it back itself if it is dropped nowhere it can go. That is not floating,
-        and pulling it back in mid-drag would break the drag. So the check waits for the
-        event loop to turn, and leaves alone a dock the mouse is still holding.
-        """
-        if floating:
-            QTimer.singleShot(0, lambda: self._put_back(dock))
-
-    def _put_back(self, dock: QDockWidget) -> None:
-        """Put a floating dock back in the window. On its way it is hidden for a moment: not its close button."""
-        if not dock.isFloating() or QApplication.mouseButtons() != Qt.MouseButton.NoButton or self._arranging:
+    def _tab_choosing(self, area) -> None:
+        """A tab is about to come to the front of its place. The keyboard lets go of the one it covers, if it has it."""
+        if self._arranging:
             return
+        going = area.currentDockWidget()
+        focused = QApplication.focusWidget()
+        if going is not None and focused is not None and going.isAncestorOf(focused):
+            self._keyboard_follows = True
+            focused.clearFocus()             # see _arrange: hidden while it held the keyboard, a page would pass it on
+
+    def _tab_chosen(self, area) -> None:
+        """A tab came to the front of its place: its pane is the one in front now, and the keyboard goes with it."""
+        follows, self._keyboard_follows = self._keyboard_follows, False
+        if self._arranging:
+            return
+        dock = area.currentDockWidget()
+        panel = dock.property("panel") if dock is not None else None
+        if self.row is not None and panel in self.shown():
+            key = self._pane_of(self.row, panel)[0]
+            if key in self.panes and key != self.current:
+                self.panes[key] = self.panes.pop(key)          # most recently shown goes last
+                self.current = key
+                self._refresh_bar()
+                self._tell_list()
+            self._capture()
+        if follows:
+            self.view().setFocus()
+
+    def _watch_area(self, area) -> None:
+        """Follow a place the panels can be in: which of its tabs is in front, and drags of the whole place by its strip."""
+        area.currentChanging.connect(lambda _index, area=area: self._tab_choosing(area))
+        area.currentChanged.connect(lambda _index, area=area: self._tab_chosen(area))
+        strip = area.titleBar()
+        strip.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)   # its menu is for floating and closing places
+        for widget in (strip, *strip.findChildren(QWidget)):
+            widget.installEventFilter(self.keep_inside)
+
+    def _watch_splitters(self) -> None:
+        """Notice the dividers between places being moved, including those of places made since last time."""
+        for splitter in self.dock_manager.findChildren(ads.CDockSplitter):
+            if not splitter.property("watched"):
+                splitter.setProperty("watched", True)
+                splitter.splitterMoved.connect(self._dock_moved)
+
+    def _floated(self, _container) -> None:
+        """A panel got out of the window, which nothing on offer should allow. It goes back in once it is let go."""
+        self._taking_back.start()
+
+    def _take_back(self) -> None:
+        """Put every panel that is out of the window back in it, as a tab of the first place there.
+
+        Not while a mouse button is down: it may still be being dragged, and pulling it in mid-drag
+        would break the drag. The timer tries again a moment later.
+        """
+        floating = self.dock_manager.floatingWidgets()
+        if floating and QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        self._taking_back.stop()
+        home = next(iter(self.dock_manager.openedDockAreas()), None)
         self._arranging = True
         try:
-            dock.setFloating(False)
+            for container in floating:
+                for dock in container.dockWidgets():
+                    if home is None:
+                        home = self.dock_manager.addDockWidget(ads.DockWidgetArea.CenterDockWidgetArea, dock)
+                    else:
+                        self.dock_manager.addDockWidgetTabToArea(dock, home)
         finally:
             self._arranging = False
+        self._capture()
 
     def _set_layout(self, row: str, layout: Layout, *, soon: bool = False) -> None:
         """Note a pull request's layout, so that it comes back so: later in this run, or in the next."""
@@ -887,8 +958,9 @@ class DocketWindow(QMainWindow):
             self._tint(view, view.property("side"))
         self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
         self._style_switches()
-        for title in self.titles.values():
-            title.tint()
+        # ADS loads its style sheet anew when the desktop goes from light to dark, and perhaps only once
+        # this has run: lay this window's additions over it after that.
+        QTimer.singleShot(0, self._style_docks)
 
     def _style_switches(self) -> None:
         """Plain words with room around them, and a line under the ones that are on. One that cannot be
@@ -987,7 +1059,7 @@ class DocketWindow(QMainWindow):
     # ------------------------------------------------ beside the list
 
     def _beside(self) -> QWidget:
-        """Everything beside the list: a row of switches over the panels, which are docks."""
+        """Everything beside the list: a row of switches over the panels, which are ADS tabs."""
         switches = QWidget()
         row = QHBoxLayout(switches)
         row.setContentsMargins(4, 0, 4, 0)
@@ -1031,45 +1103,71 @@ class DocketWindow(QMainWindow):
         self._style_switches()
         row.addStretch(1)
 
-        # The panels are docks in a main window of their own, so that arranging them cannot move the list.
-        # Qt insists on a middle for a main window; this one is nothing, and the docks take all the room.
-        self.dock_window = QMainWindow()
-        self.dock_window.setWindowFlags(Qt.WindowType.Widget)
-        middle = QWidget()
-        middle.setMaximumSize(0, 0)
-        middle.hide()
-        self.dock_window.setCentralWidget(middle)
-        self.dock_window.setDockOptions(
-            QMainWindow.DockOption.AllowNestedDocks | QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.AnimatedDocks
-        )
-        self.docks: dict[str, QDockWidget] = {}
-        self.titles: dict[str, PanelTitle] = {}
-        for panel, name in PANELS.items():
-            dock = QDockWidget(name)
-            dock.setObjectName(f"panel-{panel}")                # how Qt's record of the arrangement knows it
-            # Moved and closed, never floated: no way out of the window is offered.
-            dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetClosable)
-            dock.setWidget(self._github_panel() if panel == "github" else self.stacks[panel])
-            self.titles[panel] = PanelTitle(dock, name)
-            dock.setTitleBarWidget(self.titles[panel])
-            dock.topLevelChanged.connect(lambda floating, dock=dock: self._floated(dock, floating))
-            dock.visibilityChanged.connect(lambda _visible, panel=panel: self._dock_turned(panel))
-            dock.dockLocationChanged.connect(lambda _area: self._dock_moved())
-            self.docks[panel] = dock
-        right = Qt.DockWidgetArea.RightDockWidgetArea
-        self.dock_window.addDockWidget(right, self.docks["github"])
-        self.dock_window.splitDockWidget(self.docks["github"], self.docks["claude"], Qt.Orientation.Horizontal)
-        self.dock_window.splitDockWidget(self.docks["claude"], self.docks["details"], Qt.Orientation.Horizontal)
-        self._first_arrangement = self.dock_window.saveState()  # side by side, in order: where every pull request starts
-        self.slots: dict[str, QWidget] = dict(self.docks)
-
+        # The panels are tabs of ADS's, in a dock manager of their own, so that arranging them cannot move
+        # the list. Its settings are for the whole program, and must be set before it is made.
+        flag = ads.CDockManager.eConfigFlag
+        ads.CDockManager.setConfigFlags(
+            flag.AlwaysShowTabs                    # a panel alone in its place still has a tab to drag it by
+            | flag.AllTabsHaveCloseButton          # each one's switch, on its tab; none on the last one on
+            | flag.MiddleMouseButtonClosesTab      # as in a browser
+            | flag.EqualSplitOnInsertion           # a panel dropped beside another shares the room evenly with it
+            | flag.OpaqueSplitterResize            # the pages follow a divider as it moves
+            | flag.DragPreviewShowsContentPixmap   # what is being dragged looks like what it is
+            | flag.XmlCompressionEnabled           # a pull request's arrangement is then a few hundred bytes
+        )   # and nothing else: no buttons on a place for floating or closing it, nor any double click that floats
         side = QWidget()
+        self.dock_manager = ads.CDockManager(side)
+        self.dock_manager.dockAreaCreated.connect(self._watch_area)
+        self.dock_manager.dockAreasAdded.connect(self._dock_moved)
+        self.dock_manager.dockAreasRemoved.connect(self._dock_moved)
+        self.dock_manager.floatingWidgetCreated.connect(self._floated)
+        self.docks: dict[str, ads.CDockWidget] = {}
+        first_place = None
+        for panel, name in PANELS.items():
+            dock = ads.CDockWidget(self.dock_manager, name)
+            dock.setObjectName(f"panel-{panel}")                # how ADS's record of the arrangement knows it
+            dock.setProperty("panel", panel)
+            content = self._github_panel() if panel == "github" else self.stacks[panel]
+            dock.setWidget(content, ads.CDockWidget.eInsertMode.ForceNoScrollArea)   # a page scrolls itself
+            dock.setFeatures(MOVABLE | CLOSABLE)
+            dock.closeRequested.connect(lambda panel=panel: self.toggle(panel, False))
+            dock.viewToggled.connect(lambda _on, panel=panel: self._dock_turned(panel))
+            tab = dock.tabWidget()
+            tab.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)     # its menu is for floating and closing
+            tab.installEventFilter(self.keep_inside)
+            centre = ads.DockWidgetArea.CenterDockWidgetArea
+            if first_place is None:
+                first_place = self.dock_manager.addDockWidget(centre, dock)
+            else:
+                self.dock_manager.addDockWidget(centre, dock, first_place)
+            self.docks[panel] = dock
+        self.docks[FIRST_PANEL].setAsCurrentTab()
+        self._first_arrangement = self.dock_manager.saveState()  # tabs of one place, in order: where every pull request starts
+        self.slots: dict[str, QWidget] = dict(self.docks)
+        self._watch_splitters()
+        self._style_docks()
+
         layout = QVBoxLayout(side)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(switches)
-        layout.addWidget(self.dock_window, 1)
+        layout.addWidget(self.dock_manager, 1)
         return side
+
+    def _style_docks(self) -> None:
+        """ADS's own look, with the names on the tabs behind others as readable as the switches above them.
+
+        ADS dims those names to the theme's "light" colour, which in a dark theme is all but the
+        background. This is laid over its style sheet, and laid over again whenever ADS loads it anew.
+        """
+        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
+        self.dock_manager.setStyleSheet(
+            own
+            + OWN_STYLE
+            + f"ads--CDockWidgetTab QLabel {{ color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.68); }}"
+            + ' ads--CDockWidgetTab[activeTab="true"] QLabel { color: palette(window-text); }'
+        )
 
     def _github_panel(self) -> QWidget:
         """The GitHub panel: a strip for getting about GitHub over its stack of panes.
@@ -1143,20 +1241,18 @@ class DocketWindow(QMainWindow):
         return panel
 
     def _refresh_toggles(self) -> None:
-        """Make the switches those of the pull request on show: on for the panels on show, and greyed
-        out for a panel it cannot have and for the last one on, which stays."""
+        """Make the switches those of the pull request on show: on for the panels on, and greyed out
+        for a panel it cannot have and for the last one on, which stays."""
         can = self.panels_of(self.row)
         shown = self.shown() if self.row is not None else []
-        movable = QDockWidget.DockWidgetFeature.DockWidgetMovable
         for panel, button in self.toggles.items():
             button.setChecked(panel in shown)
             button.setEnabled(panel in can and shown != [panel])
-            # A dock's close button is its switch: the last one on, and the welcome page's, have none.
+            # A tab's close button is its switch: the last one on, and the welcome page's, have none.
             closable = button.isEnabled() and panel in shown
-            self.titles[panel].close_button.setVisible(closable)
-            wanted = movable | QDockWidget.DockWidgetFeature.DockWidgetClosable if closable else movable
+            wanted = MOVABLE | CLOSABLE if closable else MOVABLE
             if self.docks[panel].features() != wanted:
-                self._arranging = True           # a dock redrawn for its new title bar is not one you closed
+                self._arranging = True           # a tab redrawn without its close button is not one you closed
                 try:
                     self.docks[panel].setFeatures(wanted)
                 finally:
@@ -1257,7 +1353,7 @@ class DocketWindow(QMainWindow):
         state.update(
             zoom=dict(self.zoom),
             list=not self.list.isHidden(),
-            layouts={row: {"panels": list(kept.panels), "arrangement": kept.arrangement} for row, kept in self.layouts.items()},
+            layouts={row: {"panels": list(kept.panels), "docking": kept.arrangement} for row, kept in self.layouts.items()},
         )
         if layout:
             state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
@@ -1281,6 +1377,7 @@ class DocketWindow(QMainWindow):
         except (RuntimeError, TypeError):
             pass
         self._save_soon.stop()
+        self._taking_back.stop()
         for view in (self.list, self.welcome, *self.panes.values()):
             page = view.page()
             view.setPage(None)

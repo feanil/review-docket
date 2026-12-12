@@ -264,8 +264,13 @@ def switchable(window) -> list[str]:
 
 
 def on_show(window) -> list[str]:
-    """The panels the window is showing, by what is actually visible beside the list."""
-    return [panel for panel, slot in window.slots.items() if not slot.isHidden()]
+    """The panels the window has on beside the list, by what ADS has open: in front, or behind another as a tab."""
+    return [panel for panel, dock in window.docks.items() if not dock.isClosed()]
+
+
+def in_front(window) -> list[str]:
+    """The panels you can see: those on, and in front of any other in their place."""
+    return [panel for panel, dock in window.docks.items() if not dock.isClosed() and dock.isVisible()]
 
 
 def asking(page, qt=None):
@@ -300,11 +305,10 @@ def test_the_window_has_the_list_on_the_left_and_a_pull_requests_panels_on_the_r
         assert window.windowTitle() == "Review Docket"
         assert window.splitter.count() == 2
         assert window.splitter.widget(0) is window.list
-        # Beside it, the panels: docks in a window of their own, so that arranging them never moves the list.
-        assert window.dock_window.parentWidget() is window.splitter.widget(1)
+        # Beside it, the panels: tabs in a dock manager of their own, so that arranging them never moves the list.
+        assert window.dock_manager.parentWidget() is window.splitter.widget(1)
         assert list(window.docks) == ["github", "claude", "details"] and window.slots == window.docks
-        right = window.dock_window.dockWidgetArea(window.docks["github"])
-        assert all(window.dock_window.dockWidgetArea(dock) == right for dock in window.docks.values())
+        assert all(together(window, "github", panel) for panel in ("claude", "details"))     # one place, to begin with
         assert window.list.url().toString().rstrip("/") == BASE
         assert window.profile.persistentStoragePath().startswith(str(tmp_path))    # kept with this machine's data
         # Before anything is opened: the welcome page in the GitHub panel, and no switch to use but the list's.
@@ -330,6 +334,7 @@ def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_panel_that_is_pu
         # You click in the address to copy it, then turn the GitHub panel off. Hidden while it held
         # the keyboard, the strip would pass it on as the Tab key does, into some page's first box.
         window.show_row("PR1", "details")
+        window.show_row("PR1", "github")
         window.address.setFocus()
         assert window.focusWidget() is window.address
         window.toggle("github", False)
@@ -356,7 +361,7 @@ def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_panel_that_is_pu
 
 
 @needs_qt
-def test_a_pull_request_opens_on_github_and_other_panels_join_it_side_by_side(qt, tmp_path):
+def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
 
     window = a_window(tmp_path)
@@ -377,16 +382,18 @@ def test_a_pull_request_opens_on_github_and_other_panels_join_it_side_by_side(qt
         assert (window.row, window.tab(), window.side()) == ("PR1", "details", "details")
         assert isinstance(page, AppPage) and page.requestedUrl().toString() == details("PR1")
         assert [script.name() for script in page.scripts().toList()] == ["review-docket-desktop"]
-        # Beside GitHub, not in its place: the very pane that was there, with its strip.
+        # A tab beside GitHub's, in front of it, not in its place: GitHub's is the very pane that was there, with its strip.
         assert on_show(window) == switched_on(window) == ["github", "details"] and switchable(window) == ["github", "details"]
-        assert window.github_view() is first and not window.bar.isHidden() and window.reload.isEnabled()
+        assert together(window, "github", "details")
+        assert window.github_view() is first and window.reload.isEnabled()
         assert list(window.panes) == ["github:PR1", "details:PR1"]                  # most recently in front last
 
         # GitHub to the front again: the very pane that was left, not a fresh load of the same address.
         first.setProperty("left_as", "files changed, with a comment half written")
         window.show_row("PR1", "github")
         assert window.view() is first and first.property("left_as") == "files changed, with a comment half written"
-        assert on_show(window) == ["github", "details"]
+        assert on_show(window) == ["github", "details"] and window.docks["github"].isCurrentTab()
+        assert not window.docks["details"].isCurrentTab()
         assert list(window.panes) == ["details:PR1", "github:PR1"]
     finally:
         window.release()
@@ -423,7 +430,7 @@ def test_with_the_github_panel_off_its_strip_has_nothing_to_act_on(qt, tmp_path)
         window.show_row("PR2")                       # a GitHub pane, left in the GitHub panel's stack
         window.show_row("PR1", "details")
         window.toggle("github", False)
-        assert window.github_view() is None and window.slots["github"].isHidden()
+        assert window.github_view() is None and window.docks["github"].isClosed()
         assert not any(action.isEnabled() for action in (window.back, window.forward, window.reload, window.home, window.outside))
         assert window.close_action.isEnabled() and window.address.text() == ""
         window.go_home()
@@ -457,16 +464,29 @@ def test_each_pull_request_comes_back_with_its_own_panels_and_the_one_you_were_i
         window.release()
 
 
+def place(window, panel: str):
+    """Where a panel's place is beside the list, in the dock manager's own terms."""
+    from PySide6.QtCore import QRect
+
+    area = window.docks[panel].dockAreaWidget()
+    return QRect(area.mapTo(window.dock_manager, area.rect().topLeft()), area.size())
+
+
+def together(window, a: str, b: str) -> bool:
+    """Whether two panels are tabs of one place."""
+    return window.docks[a].dockAreaWidget() is window.docks[b].dockAreaWidget()
+
+
 def beside(window, a: str, b: str) -> bool:
-    """Whether panel `b` is to the right of panel `a`, the two side by side."""
-    first, second = window.docks[a].geometry(), window.docks[b].geometry()
-    return second.left() >= first.right() and second.top() == first.top()
+    """Whether panel `b` has a place to the right of panel `a`'s, the two side by side."""
+    first, second = place(window, a), place(window, b)
+    return not together(window, a, b) and second.left() >= first.right() and second.top() == first.top()
 
 
 def under(window, a: str, b: str) -> bool:
-    """Whether panel `b` is below panel `a`, one over the other."""
-    first, second = window.docks[a].geometry(), window.docks[b].geometry()
-    return second.top() >= first.bottom() and second.left() == first.left()
+    """Whether panel `b` has a place below panel `a`'s, one over the other."""
+    first, second = place(window, a), place(window, b)
+    return not together(window, a, b) and second.top() >= first.bottom() and second.left() == first.left()
 
 
 def a_shown_window(qt, tmp_path):
@@ -478,35 +498,108 @@ def a_shown_window(qt, tmp_path):
     return window
 
 
+def drop(window, panel: str, where, onto: str | None = None, *, outside=None) -> None:
+    """Drag a panel by its tab with the mouse, as you would, and let go on one of the targets ADS shows.
+
+    `where` is the side of `onto`'s place to drop it on, or the middle to make it one of that
+    place's tabs. With `outside`, a point in the window's own terms, it is let go there instead.
+    ADS reads the pointer where it is, so the pointer is moved as well as told about.
+    """
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QCursor, QMouseEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    tab = window.docks[panel].tabWidget()
+
+    def send(kind, at, button, buttons) -> None:
+        QCursor.setPos(at)
+        event = QMouseEvent(kind, QPointF(tab.mapFromGlobal(at)), QPointF(at), button, buttons, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(tab, event)
+        QTest.qWait(15)
+
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    start = tab.mapToGlobal(tab.rect().center())
+    send(QEvent.Type.MouseButtonPress, start, left, left)
+    target_area = window.docks[onto or panel].dockAreaWidget()
+    middle = target_area.mapToGlobal(target_area.rect().center())
+    for step in range(1, 7):
+        send(QEvent.Type.MouseMove, start + (middle - start) * step / 6, none, left)
+    if outside is not None:
+        goal = window.mapToGlobal(outside)
+    else:
+        targets = [
+            label for label in QApplication.allWidgets()
+            if label.objectName() == "DockWidgetAreaLabel" and label.isVisible() and int(label.property("dockWidgetArea")) == int(where.value)
+        ]
+        assert targets, f"ADS shows no {where} target to drop {panel} on"
+        nearest = min(targets, key=lambda label: (label.mapToGlobal(label.rect().center()) - middle).manhattanLength())
+        goal = nearest.mapToGlobal(nearest.rect().center())
+    send(QEvent.Type.MouseMove, goal, none, left)
+    send(QEvent.Type.MouseMove, goal + QPoint(0, 1), none, left)
+    send(QEvent.Type.MouseButtonRelease, goal + QPoint(0, 1), left, none)
+    QTest.qWait(100)
+
+
 @needs_qt
 def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path):
-    from PySide6.QtCore import Qt
+    import PySide6QtAds as ads
 
     window = a_shown_window(qt, tmp_path)
     try:
         window.show_row("PR1", "details")
         qt.processEvents()
-        github_width, details_width = window.docks["github"].width(), window.docks["details"].width()
-        assert beside(window, "github", "details") and abs(github_width - details_width) <= 2    # evenly, to begin with
+        assert together(window, "github", "details") and in_front(window) == ["details"]     # tabs, to begin with
 
-        # Dragged by its title bar to below GitHub, as Qt does it.
-        window.dock_window.splitDockWidget(window.docks["github"], window.docks["details"], Qt.Orientation.Vertical)
+        # Put below GitHub, as a drag would.
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
         qt.processEvents()
-        assert under(window, "github", "details") and window.layout_of("PR1").arrangement     # noted as it moved
+        assert under(window, "github", "details") and in_front(window) == ["github", "details"]
+        assert window.layout_of("PR1").arrangement                              # noted as it moved
 
         window.show_row("PR2", "details")                                      # another pull request: its own
         qt.processEvents()
-        assert beside(window, "github", "details")
+        assert together(window, "github", "details")
         window.show_row("PR1")
         qt.processEvents()
-        assert under(window, "github", "details")
+        assert under(window, "github", "details") and in_front(window) == ["github", "details"]
 
-        # A panel turned on comes where it last was, with a share of the room like the others'.
+        # A panel turned on comes where it last was: as one of GitHub's tabs, never having been anywhere else.
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
         qt.processEvents()
-        assert on_show(window) == ["github", "claude", "details"]
-        assert window.docks["claude"].width() >= window.dock_window.width() // 6
+        assert on_show(window) == ["github", "claude", "details"] and together(window, "github", "claude")
+        assert in_front(window) == ["claude", "details"]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_panel_turned_on_where_it_had_a_place_of_its_own_gets_a_fair_share_of_the_room(qt, tmp_path):
+    """ADS gives a place it shows again the size it had, which for one put back by an arrangement can be a sliver."""
+    import PySide6QtAds as ads
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["claude"], window.docks["github"].dockAreaWidget())
+        qt.processEvents()
+        assert beside(window, "github", "claude")
+        # Each step a moment after the last, as with a person at the controls: the window has redrawn
+        # in between, and so what it writes down of an arrangement is what was on the screen.
+        window.toggle("claude", False)                   # its place is emptied, and kept for it
+        qt.processEvents()
+        window.show_row("PR2")
+        qt.processEvents()
+        window.show_row("PR1")                           # the arrangement it was left with, put back
+        qt.processEvents()
+        window.toggle("claude", True)
+        qt.processEvents()
+        assert beside(window, "github", "claude")
+        assert place(window, "claude").width() >= window.dock_manager.width() // 3
     finally:
         window.close()
         window.release()
@@ -514,99 +607,211 @@ def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path)
 
 @needs_qt
 def test_a_panel_is_never_floated_out_of_the_window(qt, tmp_path):
-    from PySide6.QtWidgets import QDockWidget
+    from PySide6.QtTest import QTest
 
+    from review_docket.desktop import MOVABLE
+
+    floatable = __import__("PySide6QtAds").CDockWidget.DockWidgetFeature.DockWidgetFloatable
     window = a_shown_window(qt, tmp_path)
     try:
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
         for dock in window.docks.values():
-            assert not dock.features() & QDockWidget.DockWidgetFeature.DockWidgetFloatable    # no way out is offered
-            assert dock.features() & QDockWidget.DockWidgetFeature.DockWidgetMovable
-        # And one that gets out anyway is put straight back, still on.
-        window.docks["claude"].setFloating(True)
-        qt.processEvents()
-        assert not window.docks["claude"].isFloating() and on_show(window) == ["github", "claude"]
+            assert not dock.features() & floatable and dock.features() & MOVABLE    # moved, but offered no way out
+        # Let go outside the window, a panel stays where it was.
+        drop(window, "claude", None, outside=window.rect().bottomRight() * 2)
+        assert not window.docks["claude"].isFloating() and not window.dock_manager.floatingWidgets()
+        assert together(window, "github", "claude") and on_show(window) == ["github", "claude"]
+        # And one that gets out anyway is put back once it is let go of, still on.
+        window.dock_manager.addDockWidgetFloating(window.docks["claude"])
+        assert window.docks["claude"].isFloating()
+        QTest.qWait(400)
+        assert not window.docks["claude"].isFloating() and not window.dock_manager.floatingWidgets()
+        assert on_show(window) == ["github", "claude"] and together(window, "github", "claude")
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_a_panel_dragged_by_its_title_bar_docks_somewhere_new_and_stays_in_the_window(qt, tmp_path):
-    """While it is dragged Qt lifts the dock out of the window. Pulling it back in mid-drag crashed the window."""
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
+def test_on_wayland_a_drag_stops_at_the_edge_of_the_window(qt, tmp_path):
+    """On Wayland ADS turns a drag that leaves the window into a window of the panel's own. The pointer's moves past the edge are kept from it."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
 
     window = a_shown_window(qt, tmp_path)
     try:
         window.show_row("PR1", "details")
-        qt.processEvents()
+        tab, guard = window.docks["details"].tabWidget(), window.keep_inside
+
+        def kept_from(watched, at: QPoint, buttons=Qt.MouseButton.LeftButton) -> bool:
+            """Whether a move of the pointer to `at` is kept from what is being dragged.
+
+            Through Qt, as the pointer's own move would come: a move kept back is still accepted
+            when it returns, and one passed on is ignored by the tab or strip it reaches.
+            """
+            here = window.mapToGlobal(at)
+            event = QMouseEvent(
+                QEvent.Type.MouseMove, QPointF(watched.mapFromGlobal(here)), QPointF(here), Qt.MouseButton.NoButton, buttons,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(watched, event)
+            return event.isAccepted()
+
+        past_the_edge, inside = QPoint(window.width() + 40, 300), QPoint(window.width() - 40, 300)
+        guard.active = True
+        assert kept_from(tab, past_the_edge)                                   # past the edge, the button held
+        assert not kept_from(tab, inside)
+        # Only passing over the edge, no button held. Qt delivers such a move only to what follows the
+        # mouse, which a tab does not, so the guard itself is asked.
+        here = window.mapToGlobal(past_the_edge)
+        passing = QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(tab.mapFromGlobal(here)), QPointF(here), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        assert not guard.eventFilter(tab, passing)
+        guard.active = False                                                   # elsewhere ADS keeps the panel in itself
+        assert not kept_from(tab, past_the_edge)
+        # Every tab, and the strip of every place, is watched: a place made by a drop as well.
+        guard.active = True
+        drop(window, "details", __import__("PySide6QtAds").DockWidgetArea.RightDockWidgetArea, onto="github")
         assert beside(window, "github", "details")
-        details, title, github_dock = window.docks["details"], window.titles["details"], window.docks["github"]
-        start = QPoint(60, title.height() // 2)                                 # on its name, not its close button
-        here = title.mapToGlobal(start)
-        there = github_dock.mapToGlobal(QPoint(github_dock.width() // 2, int(github_dock.height() * 0.9)))
-        QTest.mousePress(title, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
-        for step in range(1, 31):
-            QTest.mouseMove(details, details.mapFromGlobal(here + (there - here) * step / 30), 10)
-            qt.processEvents()
-        QTest.mouseRelease(details, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, details.mapFromGlobal(there))
-        QTest.qWait(300)
-        assert not details.isFloating() and on_show(window) == ["github", "details"]
-        assert not beside(window, "github", "details")                          # somewhere else than it was
-        assert window.layout_of("PR1").arrangement                              # and noted, for this pull request
+        for dock in window.docks.values():
+            assert kept_from(dock.tabWidget(), past_the_edge) and kept_from(dock.dockAreaWidget().titleBar(), past_the_edge)
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_each_panel_has_a_title_bar_that_stands_out_from_the_theme(qt, tmp_path, monkeypatch):
+def test_a_panel_dragged_by_its_tab_goes_beside_below_or_in_with_another_and_stays_in_the_window(qt, tmp_path):
+    import PySide6QtAds as ads
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")
+        qt.processEvents()
+        assert together(window, "github", "claude") and together(window, "github", "details")
+
+        drop(window, "claude", ads.DockWidgetArea.RightDockWidgetArea, onto="github")
+        assert beside(window, "github", "claude") and "claude" in in_front(window) and window.tab() == "claude"
+        drop(window, "details", ads.DockWidgetArea.BottomDockWidgetArea, onto="github")
+        assert under(window, "github", "details") and beside(window, "github", "claude")
+        assert in_front(window) == ["github", "claude", "details"]
+        assert window.layout_of("PR1").arrangement                              # noted, for this pull request
+        drop(window, "details", ads.DockWidgetArea.CenterDockWidgetArea, onto="claude")
+        assert together(window, "claude", "details") and window.tab() == "details"     # in front of its new place
+        assert not any(dock.isFloating() for dock in window.docks.values()) and on_show(window) == ["github", "claude", "details"]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_each_panel_has_a_tab_with_its_name_readable_whatever_the_theme(qt, tmp_path, monkeypatch):
     from PySide6.QtGui import QColor, QPalette
+
+    from review_docket.desktop import OWN_STYLE
 
     window = a_shown_window(qt, tmp_path)
     try:
         window.show_row("PR1", "details")
         for panel, name in (("github", "GitHub"), ("claude", "Claude"), ("details", "Details")):
-            title = window.titles[panel]
-            assert window.docks[panel].titleBarWidget() is title and title.name.text() == name and title.name.font().bold()
-        # Its close button is there exactly when the panel can be turned off.
-        assert not window.titles["github"].close_button.isHidden() and not window.titles["details"].close_button.isHidden()
-        window.toggle("details", False)
-        assert window.titles["github"].close_button.isHidden()
-        # A step apart from the window around it, whichever way the theme goes.
-        for around, lighter in (("#202020", True), ("#f0f0f0", False)):
+            assert window.docks[panel].tabWidget().text() == name
+        # ADS dims the names on tabs behind others to the theme's "light", all but the background in a dark
+        # theme. They are the words' own colour, a little faded, and laid over ADS's again when it reloads.
+        for around, words in (("#202020", "#e0e0e0"), ("#f0f0f0", "#101010")):
             palette = QPalette()
             palette.setColor(QPalette.ColorRole.Window, QColor(around))
+            palette.setColor(QPalette.ColorRole.WindowText, QColor(words))
             monkeypatch.setattr("review_docket.desktop.QApplication.palette", lambda palette=palette: palette)
+            window.dock_manager.setStyleSheet("/* ADS's own, loaded anew */")
             window._tint_all()
-            strip = QColor(window.titles["github"].styleSheet().split("background: ")[1][:7])
-            assert (strip.lightness() > QColor(around).lightness()) == lighter
+            qt.processEvents()
+            sheet = window.dock_manager.styleSheet()
+            colour = QColor(words)
+            assert sheet.startswith("/* ADS's own") and sheet.count(OWN_STYLE) == 1
+            assert f"rgba({colour.red()}, {colour.green()}, {colour.blue()}, 0.68)" in sheet
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_a_panels_close_button_turns_it_off_and_the_last_one_has_none(qt, tmp_path):
-    from PySide6.QtWidgets import QDockWidget
+def test_a_tabs_close_button_and_middle_click_turn_it_off_and_the_last_one_has_neither(qt, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QCursor
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractButton
 
-    closable = QDockWidget.DockWidgetFeature.DockWidgetClosable
+    from review_docket.desktop import CLOSABLE
+
+    def close_button(panel: str):
+        return window.docks[panel].tabWidget().findChild(QAbstractButton, "tabCloseButton")
+
+    def middle_click(panel: str) -> None:
+        """ADS closes a tab only if the pointer is still on it when the button comes up, so it is put there."""
+        tab = window.docks[panel].tabWidget()
+        QCursor.setPos(tab.mapToGlobal(tab.rect().center()))
+        QTest.mouseClick(tab, Qt.MouseButton.MiddleButton)
+        qt.processEvents()
+
     window = a_shown_window(qt, tmp_path)
     try:
         window.show_row("PR1")
-        assert not window.docks["github"].features() & closable                # the last one on: no close button
+        assert not window.docks["github"].features() & CLOSABLE and close_button("github").isHidden()   # the last one on
         window.show_row("PR1", "details")
-        assert all(window.docks[panel].features() & closable for panel in ("github", "details"))
+        assert all(window.docks[panel].features() & CLOSABLE for panel in ("github", "details"))
+        assert not close_button("github").isHidden() and not close_button("details").isHidden()
 
-        window.docks["details"].close()                                         # its close button, as its switch
+        close_button("details").click()                                       # its close button, as its switch
         qt.processEvents()
         assert on_show(window) == switched_on(window) == ["github"] and window.layout_of("PR1").panels == ("github",)
-        assert "details:PR1" in window.panes and not window.docks["github"].features() & closable
+        assert "details:PR1" in window.panes and close_button("github").isHidden()
+        middle_click("github")
+        assert on_show(window) == ["github"]                                   # the last one on stays
         window.show_row("PR2")
         window.show_row("PR1")
-        assert on_show(window) == ["github"]                                    # and it stays off
+        assert on_show(window) == ["github"]                                   # and it stays off
+
+        window.show_row("PR1", "details")
+        middle_click("github")                                                 # as in a browser
+        assert on_show(window) == ["details"] and window.tab() == "details"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_tab_brought_to_the_front_is_the_pane_in_front_and_takes_the_keyboard_from_the_one_it_covers(qt, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.activateWindow()
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "github")
+        github_pane, details_pane = window.panes["github:PR1"], window.panes["details:PR1"]
+        github_pane.setFocus()
+        assert has_keyboard(window, github_pane)
+
+        QTest.mouseClick(window.docks["details"].tabWidget(), Qt.MouseButton.LeftButton)
+        qt.processEvents()
+        assert in_front(window) == ["details"] and window.tab() == "details" and window.view() is details_pane
+        assert has_keyboard(window, details_pane)                              # not some page's first box
+        assert list(window.panes)[-1] == "details:PR1"                         # the one you were last in, to come back to
+
+        # The keyboard in the list stays there: choosing a tab with the pointer is not asking to type in it.
+        window.list.setFocus()
+        QTest.mouseClick(window.docks["github"].tabWidget(), Qt.MouseButton.LeftButton)
+        assert window.tab() == "github" and has_keyboard(window, window.list)
+        window.show_row("PR2")
+        window.show_row("PR1")
+        assert window.tab() == "github" and in_front(window) == ["github"]
     finally:
         window.close()
         window.release()
@@ -614,13 +819,13 @@ def test_a_panels_close_button_turns_it_off_and_the_last_one_has_none(qt, tmp_pa
 
 @needs_qt
 def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
-    from PySide6.QtCore import Qt
+    import PySide6QtAds as ads
 
     from review_docket.desktop import Layout
 
     first = a_shown_window(qt, tmp_path)
     first.show_row("PR1", "details")
-    first.dock_window.splitDockWidget(first.docks["github"], first.docks["details"], Qt.Orientation.Vertical)
+    first.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, first.docks["details"], first.docks["github"].dockAreaWidget())
     qt.processEvents()
     first.show_row("PR2")
     first.show_row("PR3", "details")
@@ -629,7 +834,7 @@ def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
     # Written down as it happens, so that it survives the window being killed.
     kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
     assert list(kept["layouts"]) == ["PR1"] and kept["layouts"]["PR1"]["panels"] == ["github", "details"]
-    assert kept["layouts"]["PR1"]["arrangement"] == first.layout_of("PR1").arrangement != ""
+    assert kept["layouts"]["PR1"]["docking"] == first.layout_of("PR1").arrangement != ""
     first.release()
 
     again = a_shown_window(qt, tmp_path)
@@ -646,23 +851,25 @@ def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
         again.release()
 
     # A damaged note of them is ignored, not fatal, and a panel that does not exist is left out. Widths
-    # written down before the docks no longer mean anything; the panels they went with still count.
+    # written down before the docks, and Qt's own docks' arrangement after, mean nothing to ADS; the
+    # panels they went with still count.
     (tmp_path / "desktop" / "window.json").write_text(json.dumps({"layouts": {
-        "PR1": {"panels": ["wiki"]}, "PR2": 7, "PR3": {"panels": ["details", "wiki"], "arrangement": 5},
+        "PR1": {"panels": ["wiki"]}, "PR2": 7, "PR3": {"panels": ["details", "wiki"], "docking": 5},
         "PR4": {"panels": ["github"]}, "PR5": {"panels": "details"},
         "PR6": {"panels": ["github", "details"], "widths": {"github": 700, "details": 300}},
-        "PR7": {"panels": ["github", "details"], "arrangement": "not base64 at all!"},
-        "PR8": {"panels": ["github", "details"], "arrangement": "AAAA"},
+        "PR7": {"panels": ["github", "details"], "docking": "not base64 at all!"},
+        "PR8": {"panels": ["github", "details"], "docking": "AAAA"},
+        "PR9": {"panels": ["github", "details"], "arrangement": "AAAA/wAAAAD9AAAAAQ=="},
     }}))
     fresh = a_shown_window(qt, tmp_path)
     try:
         assert fresh.layouts == {
             "PR3": Layout(("details",)), "PR6": Layout(("github", "details")), "PR7": Layout(("github", "details")),
-            "PR8": Layout(("github", "details"), "AAAA"),
+            "PR8": Layout(("github", "details"), "AAAA"), "PR9": Layout(("github", "details")),
         }
-        fresh.show_row("PR8")                        # something Qt cannot make sense of: side by side, as at first
+        fresh.show_row("PR8")                        # something ADS cannot make sense of: tabs of one place, as at first
         qt.processEvents()
-        assert on_show(fresh) == ["github", "details"] and beside(fresh, "github", "details")
+        assert on_show(fresh) == ["github", "details"] and together(fresh, "github", "details")
     finally:
         fresh.close()
         fresh.release()
@@ -1010,15 +1217,16 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
         window.activateWindow()
         window.learn("PR1", SESSION)
         window.show_row("PR1", "details")
-        window.show_row("PR1", "claude")            # all three side by side, the keyboard in the terminal
+        window.show_row("PR1", "claude")            # all three tabs of one place, the keyboard in the terminal
         qt.processEvents()
         assert has_keyboard(window, window.panes[CLAUDE])
         keys = (window.back, window.forward, window.reload, window.home, window.close_action)
         assert all(action.shortcut().isEmpty() for action in keys)
         assert all(action.isEnabled() for action in (window.reload, window.home, window.close_action))   # the buttons still work
 
-        window.panes["details:PR1"].setFocus()
+        window.show_row("PR1", "details")            # in front of the terminal, which lets the keyboard go to it
         qt.processEvents()
+        assert has_keyboard(window, window.panes["details:PR1"])
         assert [action.shortcut().toString() for action in keys] == ["", "", "", "", "Ctrl+W"]
         window.list.setFocus()
         qt.processEvents()
@@ -1141,11 +1349,14 @@ def test_details_have_a_zoom_of_their_own_that_starts_at_the_lists(qt, tmp_path)
 
 @needs_qt
 def test_the_zoom_keys_act_on_the_panel_you_are_in(qt, tmp_path):
+    import PySide6QtAds as ads
+
     window = a_window(tmp_path)
     try:
         window.show()
         window.activateWindow()
         window.show_row("PR1", "details")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
         window.panes["github:PR1"].setFocus()       # clicked in GitHub, beside the details in front
         qt.processEvents()
         assert window.zoom_side() == "github"

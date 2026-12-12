@@ -47,8 +47,8 @@ and one pull request on the right. Choose a row's title (or press `Enter` on the
 that pull request opens on the right, and its row is selected. Drag the divider to give
 either side more room; the window remembers its size and the divider's place.
 
-**Each pull request has panels of its own** on the right, side by side to begin with. A row
-of switches above them turns each on or off:
+**Each pull request has panels of its own** on the right, as tabs of one place to begin
+with. A row of switches above them turns each on or off:
 
 | Panel | What it shows |
 |---|---|
@@ -56,29 +56,39 @@ of switches above them turns each on or off:
 | Claude | Its Claude review. The switch works from the moment a review starts: the panel shows the first pass as Claude works, then carries the session on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
-Turn on Claude beside GitHub to read the code and talk to Claude at once, and drag the
-divider between them to share out the room.
+A panel you turn on joins the others as a tab and comes to the front. To read the code and
+talk to Claude at once, drag Claude's tab out beside GitHub, and drag the divider between them
+to share out the room.
 
-**The panels can be rearranged.** Each is a dock with a title bar. Drag one by its title bar
-to the side of, above or below another, or onto another to make the two tabs of one space,
-and drop it where Qt shows the gap. Put the details under Claude, say, beside GitHub. The
-close button on a title bar is the same as that panel's switch. A panel cannot be dragged out
-of the window into one of its own.
+**The panels can be rearranged.** They are drawn by the
+[Advanced Docking System](https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System)
+(through [PySide6-QtAds](https://github.com/mborgerson/pyside6_qtads)). Drag a panel by its tab
+and arrows appear: on the place under the pointer, to put it beside, above or below that
+place, or in among its tabs, and at the edges of the panels, to give it a whole side. Let go
+on one. Put the details under Claude, say, beside GitHub. A place holds as many tabs as you
+drop on it, and each place keeps the one in front that you chose. A tab's close button, or
+the middle button on its tab, is the same as that panel's switch. Choosing a tab whose place
+has the keyboard gives the keyboard to it, as in a browser.
 
-A pull request with no review has its Claude switch greyed out. The last panel on show stays
-on, and has no close button, so there is always something beside the list. The button at the
+No panel can be dragged out of the window into one of its own. Let go of one outside the
+window and it stays where it was. On Wayland the drag stops at the window's edge instead: the
+docking library would otherwise turn a drag that leaves the window into a window of its own.
+
+A pull request with no review has its Claude switch greyed out. The last panel on stays on,
+and has no close button, so there is always something beside the list. The button at the
 far left of the switches, a window with its side pane, hides the list to give the panels its
 room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps. That one is
 for the whole window, and is remembered.
 
 **Each pull request comes back as you left it**: with the panels it had on, arranged and sized
 as you left them, with the panel you were last in at the front. A panel you turn on comes back
-where it last was in that pull request's arrangement. Each panel's page is kept as you left
+where it last was in that pull request's arrangement, with a fair share of the room if it had
+a place of its own. Each panel's page is kept as you left
 it, too. Open one, go to "Files changed", start a comment, then choose another row: the first
 is not closed, only hidden. Choose it again and it is exactly as it was, the half-written
 comment included. Each pull request's layout is remembered from one run of the window to the
 next. A pull request you have only ever shown one panel of has nothing to remember: its first
-arrangement is side by side, sharing the room evenly. A panel you turn off keeps its page, as it was, for when you turn it on again. In the
+arrangement is tabs of one place. A panel you turn off keeps its page, as it was, for when you turn it on again. In the
 list, the row on show carries a bar on its right edge, and every other row with panes kept
 open carries a fainter one.
 
@@ -96,7 +106,9 @@ open carries a fainter one.
 - **A link to one comment** (in a pull request's details) turns its GitHub panel on and takes
   it to the comment. Nothing else moves a GitHub page that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
-  default. `uv run --extra desktop review-docket app` installs it the first time.
+  default. `uv run --extra desktop review-docket app` installs it the first time, with the
+  docking library. That library's build is made for one release of Qt, so the extra holds
+  Qt at that release (6.12.0 at present) until the library catches up.
 - **The GitHub panels have their own sign-in.** Sign in to GitHub in one of them once. The
   sign-in is kept under `var/desktop/`, on this machine only; delete that folder to sign out.
 - **Back, forward, reload and home** for the GitHub panel are above it (Alt+Left, Alt+Right,
