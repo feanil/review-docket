@@ -65,10 +65,11 @@ parallel = 4              # how many conversations to read at once
 max_per_pass = 100        # more than this many changed at once wait for the next pass
 
 [desktop]
-# In the desktop window, each pull request you open keeps a GitHub pane of its own, so
-# that going back to it shows it as you left it. This is how many are kept; open more and
-# the one you have not looked at for longest is closed. Each takes a few hundred megabytes.
-keep_open = 12
+# In the desktop window, each pull request you open keeps its panels' pages, so that
+# going back to it shows it as you left it. This is how many pull requests are kept; open
+# more and the one you have not looked at for longest is closed. Each GitHub page takes a
+# few hundred megabytes.
+keep_open = 20
 
 [server]
 port = 8642

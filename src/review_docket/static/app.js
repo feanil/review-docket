@@ -131,14 +131,19 @@
   const BESIDE = "review-docket-github";
   const TERMINAL = "review-docket-claude";
   const besides = {};             // the windows this page has opened in a browser, by name
-  let showing = { row: null, tab: null };      // the row on show beside the list, and the tab it is on
-  let withPanes = new Set();      // the rows with tabs kept open, in the desktop window
+  // The row on show beside the list, the view of it in front, and every view of it on show: in the
+  // desktop window, its panels side by side; in a browser, the one window this page opened for it.
+  let showing = { row: null, tab: null, panels: [] };
+  let withPanes = new Set();      // the rows with panes kept open, in the desktop window
   let terminals = "";             // the sessions with a terminal open there
   const told = {};                // the review this page last told the window each row has
 
   try {
     const kept = JSON.parse(sessionStorage.getItem("beside"));
-    if (kept && typeof kept === "object") showing = { row: kept.row ?? null, tab: kept.tab ?? null };
+    if (kept && typeof kept === "object") {
+      const tab = kept.tab ?? null;
+      showing = { row: kept.row ?? null, tab, panels: Array.isArray(kept.panels) ? kept.panels : tab ? [tab] : [] };
+    }
   } catch {
     // Nothing kept, or something kept by an older version of this page.
   }
@@ -152,15 +157,16 @@
     location.assign(`/shell/${what}?${new URLSearchParams(details)}`);
   }
 
-  // Show a pull request beside the list in the desktop window: on the tab named, or with none
-  // named on the tab it was last on. A page that can see the row says which review it has as it asks.
+  // Show a pull request beside the list in the desktop window: with the panel named turned on and in
+  // front, or with none named as it was last shown. A page that can see the row says which review it
+  // has as it asks.
   function showRow(id, tab = "", more = {}) {
     const row = rowOf(id);
     if (row) told[id] = reviewOf(row);
     askWindow("row", { id, tab, ...(row ? { session: told[id] } : {}), ...more });
   }
 
-  // Tell the window which review the row on show has, when that is news to it: its Claude tab comes
+  // Tell the window which review the row on show has, when that is news to it: its Claude panel comes
   // and goes with this. `known` is what the window has just said it believes.
   function tellReview(known) {
     const row = inDesktop ? rowOf(showing.row) : null;
@@ -200,7 +206,7 @@
 
   // In a browser, this page is the only thing that knows what it opened beside itself.
   function nowShowing(row, tab) {
-    showing = { row, tab };
+    showing = { row, tab, panels: [tab] };
     sessionStorage.setItem("beside", JSON.stringify(showing));
     markBeside();
   }
@@ -219,23 +225,27 @@
     setTimeout(checkSessions, 1500);      // by then the terminal has started, and the row can say so
   }
 
-  // A pull request's details: their tab in the desktop window, the drawer in a browser.
+  // A pull request's details: their panel in the desktop window, the drawer in a browser.
   function showDetails(id, opener) {
     if (inDesktop) showRow(id, "details");
     else drawDetail(id, opener);
   }
 
-  // The desktop window calls this whenever what it has beside the list changes: the row and tab on
-  // show, the rows with tabs kept open, the sessions with a terminal, and the review it has for the row.
+  // The desktop window calls this whenever what it has beside the list changes: the row on show, its
+  // panels and the one in front, the rows with panes kept open, the sessions with a terminal, and the
+  // review it has for the row.
   window.reviewDocketPanes = (state) => {
     const moved = state.row !== showing.row;
-    // Going to a terminal, or leaving one, changes what you have seen of its session.
-    const claudeCameOrWent = (moved || state.tab !== showing.tab) && (state.tab === "claude" || showing.tab === "claude");
+    const panels = state.panels ?? (state.tab ? [state.tab] : []);
+    // A terminal coming into view, or going out of it, changes what you have seen of its session.
+    const hadClaude = showing.panels.includes("claude");
+    const hasClaude = panels.includes("claude");
+    const claudeCameOrWent = hadClaude !== hasClaude || (moved && (hadClaude || hasClaude));
     const started = [...state.terminals].sort().join();
     const terminalsChanged = started !== terminals;
     terminals = started;
     withPanes = new Set(state.rows);
-    showing = { row: state.row, tab: state.tab };
+    showing = { row: state.row, tab: state.tab, panels };
     markBeside();
     // The window can go to another row unasked, as when one row's details link to the next in its stack.
     const row = moved ? rowOf(state.row) : null;
@@ -253,14 +263,14 @@
     await redrawDetail();
   };
 
-  // Mark the row that is on show beside the list, by which of its tabs is up, and the rows with
-  // tabs kept open behind it.
+  // Mark the row that is on show beside the list, by which of its views are on show, and the rows
+  // with panes kept open behind it.
   function markBeside() {
     for (const row of document.querySelectorAll(".row")) {
       const on = row.dataset.id === showing.row;
       row.classList.toggle("is-beside", on);
-      row.classList.toggle("shows-github", on && showing.tab === "github");
-      row.classList.toggle("shows-claude", on && showing.tab === "claude");
+      row.classList.toggle("shows-github", on && showing.panels.includes("github"));
+      row.classList.toggle("shows-claude", on && showing.panels.includes("claude"));
       row.classList.toggle("has-pane", withPanes.has(row.dataset.id));
     }
   }

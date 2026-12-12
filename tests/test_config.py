@@ -128,7 +128,7 @@ def test_a_snooze_lasts_a_week_unless_told_otherwise(tmp_path):
 
 
 def test_the_desktop_window_keeps_a_dozen_panes_unless_told_otherwise(tmp_path):
-    assert parse_config({}, base_dir=tmp_path).desktop.keep_open == 12
+    assert parse_config({}, base_dir=tmp_path).desktop.keep_open == 20
     assert parse_config({"desktop": {"keep_open": 4}}, base_dir=tmp_path).desktop.keep_open == 4
     for wrong in (0, 51):
         with pytest.raises(ConfigError, match="keep_open must be between 1 and 50"):

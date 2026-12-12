@@ -166,7 +166,7 @@ class AiConfig:
 
 @dataclass(frozen=True)
 class DesktopConfig:
-    keep_open: int = 12      # how many pull requests keep a GitHub pane in the desktop window
+    keep_open: int = 20      # how many pull requests keep their panes in the desktop window
 
 
 @dataclass(frozen=True)

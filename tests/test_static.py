@@ -105,7 +105,7 @@ def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
     assert "showReview(id, link.dataset.terminal, link.href)" in BESIDE
     assert "openBeside(address, TERMINAL)" in BESIDE
     assert 'const TERMINAL = "review-docket-claude"' in BESIDE       # a window of its own in a browser, beside GitHub's
-    assert 'row.classList.toggle("shows-claude", on && showing.tab === "claude")' in BESIDE
+    assert 'row.classList.toggle("shows-claude", on && showing.panels.includes("claude"))' in BESIDE
 
 
 def test_the_terminal_emulator_is_shipped_with_its_licenses():
