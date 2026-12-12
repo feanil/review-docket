@@ -258,7 +258,6 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .ref { overflow-wrap: anywhere; }
 
 .meta { display: grid; gap: 0.05rem; justify-items: end; color: var(--ink-3); white-space: nowrap; }
-.waited { color: var(--ink-2); }
 .ci-pass { color: var(--green); }
 .ci-fail { color: var(--red); font-weight: 650; }
 

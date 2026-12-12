@@ -97,9 +97,10 @@
   </div>
   <div class="meta">
     {% if row.ci %}<span class="ci ci-{{ row.ci }}">checks {{ row.ci }}</span>{% endif %}
-    {# How long it has stood as it is now: what Your turn and Ready to merge are ordered by. #}
-    {% if row.waiting %}<span class="waited" title="How long it has been waiting on {{ 'you' if 'you' in row.status.waiting_on else 'someone else' }}">waiting {{ row.waiting }}</span>{% endif %}
-    <span class="age" title="Last activity by a person">{{ row.updated }} ago</span>
+    {# How long it has waited, which Your turn and Ready to merge are ordered by, and how long since
+       anyone acted: "2d | 4h". The same in words for the pointer, and for a screen reader. #}
+    {% set short, said = row.times %}
+    <span class="age" title="{{ said }}"><span aria-hidden="true">{{ short }}</span><span class="visually-hidden">{{ said }}</span></span>
   </div>
   <div class="claude-cell">{{ session_control(row, launch) }}</div>
   <div class="acts">

@@ -131,6 +131,7 @@ class PrView:
     updated_at: str | None
     updated: str
     waiting: str | None    # how long the current state has lasted
+    times: tuple[str, str] = ("", "")     # both of those as the row gives them, "2d | 4h", and in words
     session: SessionView | None = None    # the Claude session a row should show, if there are any
     session_count: int = 0
     blockers: tuple[str, ...] = ()        # for a blocked row: who or what it waits on, to scan for
@@ -380,6 +381,7 @@ def _load_views(
             updated_at=status.last_activity_at or row["updated_at"],
             updated=short_age(status.last_activity_at or row["updated_at"], now),
             waiting=short_age(status.since, now) if status.since else None,
+            times=_times(status, status.last_activity_at or row["updated_at"], now),
             session=front,
             session_count=len(session_views),
             blockers=status.blockers if status.lane == "blocked" else (),
@@ -839,14 +841,50 @@ def safe_url(url: str | None) -> str | None:
     return url if url and url.startswith("https://github.com/") else None
 
 
+AGE_UNITS = ((604800, "w", "week"), (86400, "d", "day"), (3600, "h", "hour"), (60, "m", "minute"))
+
+
+def _age(timestamp: str, now: datetime | None) -> tuple[int, int]:
+    """How long ago a timestamp was, as a count and an index into AGE_UNITS."""
+    now = now or datetime.now(timezone.utc)
+    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    seconds = max((now - then).total_seconds(), 0)
+    for index, (size, unit, _) in enumerate(AGE_UNITS):
+        if seconds >= size * (2 if unit == "w" else 1):
+            return int(seconds // size), index
+    return 0, len(AGE_UNITS) - 1
+
+
 def short_age(timestamp: str | None, now: datetime | None = None) -> str:
     """Render how long ago a timestamp was: 5m, 3h, 2d, 6w."""
     if not timestamp:
         return "?"
-    now = now or datetime.now(timezone.utc)
-    then = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-    seconds = max((now - then).total_seconds(), 0)
-    for size, unit in ((604800, "w"), (86400, "d"), (3600, "h"), (60, "m")):
-        if seconds >= size * (2 if unit == "w" else 1):
-            return f"{int(seconds // size)}{unit}"
-    return "0m"
+    count, index = _age(timestamp, now)
+    return f"{count}{AGE_UNITS[index][1]}"
+
+
+def long_age(timestamp: str | None, now: datetime | None = None) -> str:
+    """The same span as short_age, in words: 5 minutes, 3 hours, 2 days, 6 weeks."""
+    if not timestamp:
+        return "an unknown time"
+    count, index = _age(timestamp, now)
+    if count == 0:
+        return "a moment"
+    return f"{count} {AGE_UNITS[index][2]}{'' if count == 1 else 's'}"
+
+
+def _times(status: Status, updated_at: str | None, now: datetime) -> tuple[str, str]:
+    """How long a row has waited and how long since a person last acted on it.
+
+    Gives them in short, "2d | 4h", and in words for the pointer to rest on. Where the two
+    come out the same, the short form gives the one. Where the rules cannot tell when the
+    wait began, it gives only the last activity.
+    """
+    updated = short_age(updated_at, now)
+    last = f"last updated {long_age(updated_at, now)} ago"
+    if not status.since:
+        return updated, last[0].upper() + last[1:]
+    waiting = short_age(status.since, now)
+    who = "you" if "you" in status.waiting_on else "someone else"
+    said = f"Waiting on {who} for {long_age(status.since, now)}, {last}"
+    return (waiting if waiting == updated else f"{waiting} | {updated}"), said

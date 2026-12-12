@@ -526,17 +526,43 @@ def some_waits(tmp_path):
 def test_a_row_says_how_long_it_has_waited_as_well_as_when_it_was_last_touched(tmp_path):
     client, _, _ = some_waits(tmp_path)
     html = client.get("/").text
+
+    def times(pr_id):
+        """The row's times as shown, and in words for the pointer and for a screen reader."""
+        found = re.search(
+            r'<span class="age" title="([^"]+)"><span aria-hidden="true">([^<]+)</span>'
+            r'<span class="visually-hidden">([^<]+)</span></span>',
+            row_of(html, pr_id),
+        )
+        assert found and found[1] == found[3]
+        return found[2], found[1]
+
     # Alice answered a week ago and again yesterday. It has waited on me since her first answer.
-    mine = row_of(html, "PR1")
     assert "/pr/PR1" in lane(html, "your_turn", "ready")
-    assert '<span class="waited" title="How long it has been waiting on you">waiting 7d</span>' in mine
-    assert '<span class="age" title="Last activity by a person">1d ago</span>' in mine
-    # Where the next move is someone else's, it says so.
-    theirs = row_of(html, "PR2")
+    assert times("PR1") == ("7d | 1d", "Waiting on you for 7 days, last updated 1 day ago")
+    # Where the next move is someone else's, it says so. Where both times are the same, it gives the one.
     assert "/pr/PR2" in lane(html, "their_turn", "blocked")
-    assert '<span class="waited" title="How long it has been waiting on someone else">waiting 3d</span>' in theirs
-    # A row that cannot tell when its wait began says nothing of one.
-    assert 'class="waited"' not in row_of(html, "PR3") and "ago</span>" in row_of(html, "PR3")
+    assert times("PR2") == ("3d", "Waiting on someone else for 3 days, last updated 3 days ago")
+    # A row that cannot tell when its wait began gives only when it was last updated.
+    assert times("PR3") == ("2d", "Last updated 2 days ago")
+    assert "waiting" not in row_of(html, "PR1").lower().replace("waiting on you for", "")
+
+
+@pytest.mark.parametrize(
+    ("since", "updated", "short", "said"),
+    [
+        # Two times that round to the same are given once, though they are not the same moment.
+        ("2026-12-09T01:00:00Z", "2026-12-09T11:00:00Z", "2d", "Waiting on you for 2 days, last updated 2 days ago"),
+        # Weeks begin at two of them, in both forms.
+        ("2026-11-28T00:00:00Z", "2026-11-27T00:00:00Z", "13d | 2w", "Waiting on you for 13 days, last updated 2 weeks ago"),
+        ("2026-12-11T11:00:00Z", "2026-12-11T11:59:30Z", "1h | 0m", "Waiting on you for 1 hour, last updated a moment ago"),
+    ],
+)
+def test_the_times_in_short_and_in_words_always_agree(since, updated, short, said):
+    from review_docket.status import Status
+    from review_docket.views import _times
+
+    assert _times(Status("your_turn", "", "", waiting_on=("you",), since=since), updated, NOW) == (short, said)
 
 
 def test_the_list_command_says_how_long_a_row_has_waited_too(tmp_path, capsys):
