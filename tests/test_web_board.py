@@ -543,8 +543,8 @@ def test_a_row_says_how_long_it_has_waited_as_well_as_when_it_was_last_touched(t
     # Where the next move is someone else's, it says so. Where both times are the same, it gives the one.
     assert "/pr/PR2" in lane(html, "their_turn", "blocked")
     assert times("PR2") == ("3d", "Waiting on someone else for 3 days, last updated 3 days ago")
-    # A row that cannot tell when its wait began gives only when it was last updated.
-    assert times("PR3") == ("2d", "Last updated 2 days ago")
+    # A row that cannot tell when its wait began says so.
+    assert times("PR3") == ("? | 2d", "Waiting for an unknown time, last updated 2 days ago")
     assert "waiting" not in row_of(html, "PR1").lower().replace("waiting on you for", "")
 
 

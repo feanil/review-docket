@@ -407,12 +407,14 @@ def apply_session(
     touched_at: str | None,
     settings: StatusConfig,
     now: datetime,
+    began_at: str | None = None,
 ) -> Status:
     """Count a Claude review in hand as a review begun, whatever GitHub has seen so far.
 
-    `kind` and `sentence` describe the pull request's Claude session, and `touched_at`
-    is when anything last happened in it. A session nobody has touched for as long as
-    it takes a pull request to stall no longer counts.
+    `kind` and `sentence` describe the pull request's Claude session, `touched_at` is
+    when anything last happened in it, and `began_at` when you asked for it. A session
+    nobody has touched for as long as it takes a pull request to stall no longer counts.
+    Like a review begun on GitHub, it does not restart the wait.
     """
     if kind is None or kind in ("failed", "stopped") or status.lane not in ("not_started", "stalled"):
         return status
@@ -423,7 +425,7 @@ def apply_session(
         lane="your_turn",
         was=status.was or status.lane,
         reason=sentence,
-        since=touched_at,
+        since=wait_despite_review(status, began_at or touched_at),
         waiting_on=("you",),
         confidence="high",
     )
@@ -483,6 +485,28 @@ class _Context:
 
 
 def _reviewer_status(c: _Context) -> Status:
+    status = _reviewer_status_as_seen(c)
+    pending_at = c.row["viewer_pending_at"]
+    if not pending_at:
+        return status
+    return Status(
+        "your_turn", "", f"You started a review {c.ago(pending_at)} and have not submitted it.",
+        waiting_on=("you",), since=wait_despite_review(status, pending_at), notes=c.blemishes(), firm=True,
+    )
+
+
+def wait_despite_review(status: Status, began_at: str | None) -> str | None:
+    """When the wait began for a pull request you have begun to review.
+
+    Nobody else can see a review you have started and not submitted. Whoever was waiting
+    on you is waiting still, as they have been since before you began, so the wait runs
+    from then. Where nobody was waiting on you, it runs from when you began.
+    """
+    return status.since if "you" in status.waiting_on else began_at
+
+
+def _reviewer_status_as_seen(c: _Context) -> Status:
+    """Where a pull request stands as GitHub shows it to everyone, leaving out a review you have not submitted."""
     row, facts = c.row, c.facts
     author = f"@{row['author']}" if row["author"] else "the author"
     notes = c.blemishes()
@@ -490,12 +514,6 @@ def _reviewer_status(c: _Context) -> Status:
     mine = [e for e in c.talk if e.who == c.me]
     review_at = row["viewer_review_at"]
     my_last = max(filter(None, [mine[-1].at if mine else None, review_at]), default=None)
-
-    if row["viewer_pending_at"]:
-        return Status(
-            "your_turn", "", f"You started a review {c.ago(row['viewer_pending_at'])} and have not submitted it.",
-            waiting_on=("you",), since=row["viewer_pending_at"], notes=notes, firm=True,
-        )
 
     if my_last is None:
         return _not_started_as_reviewer(c, notes)

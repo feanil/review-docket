@@ -177,9 +177,30 @@ def test_bot_activity_does_not_pass_the_turn():
 
 
 def test_unsubmitted_review_is_my_turn():
-    status = status_of(row=row(viewer_request="direct", viewer_pending_at=day(10)))
-    assert (status.lane, status.since) == ("your_turn", day(10))
+    status = status_of(asked_me(day(8)), row=row(viewer_request="direct", viewer_pending_at=day(10)))
+    assert status.lane == "your_turn"
     assert status.reason == "You started a review 1 day ago and have not submitted it."
+
+
+def test_starting_a_review_does_not_restart_the_wait():
+    """Nobody else can see a review I have not submitted. Whoever was waiting on me still is."""
+    # Alice asked on the 8th. To her, I have done nothing since.
+    asked = status_of(asked_me(day(8)), row=row(viewer_request="direct", viewer_pending_at=day(10)))
+    assert asked.since == day(8)
+    # Alice answered my review on the 9th, and I began another on the 10th.
+    answered = status_of(
+        my_review("CHANGES_REQUESTED", day(7)),
+        ev("comment", "alice", day(9), body="Fixed, PTAL"),
+        **reviewed("CHANGES_REQUESTED", day(7), head_sha="old", viewer_pending_at=day(10)),
+    )
+    assert (answered.lane, answered.since) == ("your_turn", day(9))
+    assert answered.reason == "You started a review 1 day ago and have not submitted it."
+    # Nobody was waiting on me: it was Alice's turn. The wait runs from when I began.
+    unasked = status_of(my_review("COMMENTED", day(7)), **reviewed("COMMENTED", day(7), head_sha="old", viewer_pending_at=day(10)))
+    assert (unasked.lane, unasked.since) == ("your_turn", day(10))
+    # Asked, but the request has gone from the history: nobody can say how long she has waited.
+    forgotten = status_of(row=row(viewer_request="direct", viewer_pending_at=day(10)))
+    assert (forgotten.lane, forgotten.since) == ("your_turn", None)
 
 
 def test_draft_goes_back_to_the_author_once_i_have_weighed_in():
@@ -368,10 +389,11 @@ def test_override_ignores_unknown_lanes():
 def test_a_claude_review_in_hand_means_the_review_has_begun():
     not_started = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
     sentence = "Claude finished a first pass 10m ago. You have not opened it yet."
-    status = apply_session(not_started, "ready", sentence, day(11, 11), SETTINGS, NOW)
+    status = apply_session(not_started, "ready", sentence, day(11, 11), SETTINGS, NOW, began_at=day(10))
     assert (status.lane, status.was, status.waiting_on) == ("your_turn", "not_started", ("you",))
     assert status.reason == sentence
-    assert status.since == day(11, 11)
+    # Alice has waited since she asked. A review she cannot see yet does not restart that.
+    assert status.since == day(9)
 
 
 def test_a_session_leaves_lanes_the_rules_are_sure_of_alone():
@@ -397,8 +419,10 @@ def test_a_new_session_revives_a_stalled_review_and_a_manual_lane_still_wins():
         **reviewed("CHANGES_REQUESTED", "2026-11-01T12:00:00Z", head_sha="old"),
     )
     assert stalled.lane == "stalled"
-    revived = apply_session(stalled, "running", "Claude started a first pass 2m ago.", day(11, 11), SETTINGS, NOW)
+    revived = apply_session(stalled, "running", "Claude started a first pass 2m ago.", day(11, 11), SETTINGS, NOW, began_at=day(11, 10))
     assert (revived.lane, revived.was) == ("your_turn", "their_turn")
+    # It was the author's turn, so nobody was waiting on me. The wait runs from when I asked for the review.
+    assert revived.since == day(11, 10)
     moved = apply_override(revived, "blocked", day(11, 11), NOW)
     assert moved.lane == "blocked" and moved.overridden
 

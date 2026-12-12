@@ -890,6 +890,7 @@ class SessionView:
     live: bool                # whether it is worth polling for changes
     needs_you: bool
     touched_at: str
+    began_at: str             # when you asked for it
     activity: tuple[tuple[str, str], ...]
     error: str | None
     note: str | None
@@ -929,6 +930,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         live=session.is_active or kind == "working",
         needs_you=kind in ("ready", "waiting", "quiet"),
         touched_at=session.touched_at,
+        began_at=session.created_at,
         activity=tuple((_brief_age(at, now) if at else "", text) for at, text in session.activity),
         error=session.error,
         note=session.note,

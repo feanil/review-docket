@@ -159,9 +159,17 @@ long since a person last acted on it. Resting the pointer on them says the same 
 Where the two come out the same, the row gives just the one. The wait runs from when the
 pull request came to stand as it does: the author's first reply or push since your
 review, a re-request, a reviewer's first comment on yours, or your own last move when it
-now waits on someone else. A row that cannot tell when that was gives only the second
-time. Your turn and Ready to merge put the longest wait first. The other lanes put the most recent activity first, except that Not started
-puts requests for your review ahead of the rest.
+now waits on someone else. A row that cannot tell when that was shows `?` for the wait,
+as `? | 2d`.
+
+Beginning a review does not restart the wait, whether you began it on GitHub or with
+Claude. Nobody else can see a review you have not submitted, so whoever was waiting on you
+is waiting still. The row still says when you began it. Only where nobody was waiting on
+you does the wait run from when you began.
+
+Your turn and Ready to merge put the longest wait first. The other lanes put the most
+recent activity first, except that Not started puts requests for your review ahead of the
+rest.
 
 Every lane opens and closes from its heading, and each row in Blocked starts with the
 names of who or what it waits on, set apart so that you can run an eye down the lane.

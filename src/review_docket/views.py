@@ -356,7 +356,7 @@ def _load_views(
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
         if front:
-            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now)
+            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now, front.began_at)
         status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)
@@ -878,12 +878,12 @@ def _times(status: Status, updated_at: str | None, now: datetime) -> tuple[str, 
 
     Gives them in short, "2d | 4h", and in words for the pointer to rest on. Where the two
     come out the same, the short form gives the one. Where the rules cannot tell when the
-    wait began, it gives only the last activity.
+    wait began, the wait is a question mark: "? | 4h".
     """
     updated = short_age(updated_at, now)
     last = f"last updated {long_age(updated_at, now)} ago"
     if not status.since:
-        return updated, last[0].upper() + last[1:]
+        return f"? | {updated}", f"Waiting for an unknown time, {last}"
     waiting = short_age(status.since, now)
     who = "you" if "you" in status.waiting_on else "someone else"
     said = f"Waiting on {who} for {long_age(status.since, now)}, {last}"
