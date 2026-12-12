@@ -160,9 +160,10 @@ Reading meaning is what the next section adds.
 You can pin a pull request to the top of its lane, and move one to a different lane by
 hand. A lane you choose holds until someone next acts on the pull request.
 
-**Snooze**, the "Zz" on every row in Your turn, is the quick form of that: it sends the row
-to Snoozed. It comes back by itself when someone next acts on the pull request or after a
-week (`snooze_days`), whichever is first, and sooner if you choose the "Zz" again to wake it. A row whose snooze
+**Snooze**, the "Zz" on every row, is the quick form of that: it sends the row to Snoozed,
+whatever lane it was in. It comes back to the lane it belongs in when someone next acts on
+the pull request or after a week (`snooze_days`), whichever is first, and sooner if you
+choose the "Zz" again to wake it. A row whose snooze
 ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
 folded away.
 

@@ -260,8 +260,8 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .ci-pass { color: var(--green); }
 .ci-fail { color: var(--red); font-weight: 650; }
 
-/* The buttons keep to the right of their column, and the column to one width whether a row has
-   one of them or both, so that the pins of every row stand in a line. */
+/* The buttons keep to the right of their column, and the column to one width, so that the
+   pins of every row stand in a line. */
 .acts { display: flex; align-items: center; justify-content: flex-end; gap: 0.35rem; min-width: 4.3rem; }
 /* Pin and snooze are pictures, not words: a pushpin, and the Zz of something asleep. Each is a
    switch. Off, it is an outline that keeps out of the way; on, it takes the one saturated colour. */

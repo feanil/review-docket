@@ -602,7 +602,7 @@
     } else if (event.key === "p" && current) {
       current.querySelector("form[data-async] button.pin")?.click();
     } else if (event.key === "s" && current) {
-      // Snooze a row in Your turn, or wake a snoozed one. Rows elsewhere have no such button.
+      // Snooze the row, or wake it if it is snoozed: the one button every row has for both.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
       // Show the row's Claude review in its terminal. With none to show, its history, where one is started.

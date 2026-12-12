@@ -331,7 +331,7 @@ def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
     assert "/pr/PR1" in lane(html, "your_turn", "ready")
     assert SNOOZE in row_of(html, "PR1") and '<svg class="icon icon-snooze"' in row_of(html, "PR1")
     assert "for a week or until someone next acts on it" in row_of(html, "PR1")     # the button says how long
-    assert 'class="snooze"' not in row_of(html, "PR2")              # only what is in Your turn can be snoozed
+    assert SNOOZE in row_of(html, "PR2")                            # and so does a row in any other lane
     assert html.index('id="lane-not_started"') < html.index('id="lane-snoozed"')      # Snoozed comes last
 
     assert client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH).status_code == 204
@@ -349,6 +349,36 @@ def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
     detail = client.get("/pr/PR1").text
     assert "snoozed by you" in detail and WAKE in detail
     assert "Let the rules decide" not in detail                       # Wake is that button, by another name
+
+
+def test_a_row_in_any_lane_can_be_snoozed_and_wakes_into_the_lane_it_came_from(tmp_path):
+    client, _, _, _ = a_turn_of_mine(tmp_path)
+    assert "/pr/PR2" in lane(client.get("/").text, "not_started", "snoozed")
+    assert client.post("/pr/PR2/lane", content="lane=snoozed", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    assert "/pr/PR2" not in lane(html, "not_started", "snoozed")
+    snoozed = lane(html, "snoozed")
+    # The row still says what it was waiting for, after how long it is set aside.
+    assert "/pr/PR2" in snoozed and "Snoozed a moment ago. It comes back in 7 days" in row_of(html, "PR2")
+    assert "Before that: your review was requested" in row_of(html, "PR2")
+    assert WAKE in row_of(html, "PR2")
+
+    client.post("/pr/PR2/lane", content="lane=", headers=FETCH)
+    html = client.get("/").text
+    assert "/pr/PR2" in lane(html, "not_started", "snoozed") and SNOOZE in row_of(html, "PR2")
+
+
+def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    lanes_with_rows = [name for name in ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started")
+                       if f'class="lane lane-{name}"' in html]
+    assert len(lanes_with_rows) >= 2 and "your_turn" not in lanes_with_rows      # none of these waits on me
+    rows = html.split("<article ")[1:]
+    assert rows and all(row.split("</article>")[0].count('class="snooze"') == 1 for row in rows)
+    assert all(SNOOZE in row.split("</article>")[0] for row in rows)             # none is snoozed yet
+    # The same in a pull request's history, for one that is not waiting on you.
+    assert SNOOZE in client.get("/pr/PR5").text
 
 
 def test_wake_puts_a_snoozed_row_back(tmp_path):

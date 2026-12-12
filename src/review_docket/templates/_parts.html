@@ -45,17 +45,17 @@
 {% if session and session.cost %}<span class="cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}
 {%- endmacro %}
 
-{# Set a row in Your turn aside, or bring a snoozed one back. Both use the same lane-moving form. #}
+{# Set a row aside, whatever lane it is in, or bring a snoozed one back. Both use the same lane-moving form. #}
 {% macro snooze_button(pr_id, lane) -%}
-{% if lane == "your_turn" %}
-<form method="post" action="/pr/{{ pr_id }}/lane" data-async>
-  <input type="hidden" name="lane" value="snoozed">
-  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="false" title="Snooze: set this aside in Snoozed, at the foot of the page, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">{{ icon("snooze") }}</button>
-</form>
-{% elif lane == "snoozed" %}
+{% if lane == "snoozed" %}
 <form method="post" action="/pr/{{ pr_id }}/lane" data-async>
   <input type="hidden" name="lane" value="">
   <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="true" title="Wake: put this back in the lane it belongs in">{{ icon("snooze") }}</button>
+</form>
+{% else %}
+<form method="post" action="/pr/{{ pr_id }}/lane" data-async>
+  <input type="hidden" name="lane" value="snoozed">
+  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="false" title="Snooze: set this aside in Snoozed, at the foot of the page, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">{{ icon("snooze") }}</button>
 </form>
 {% endif %}
 {%- endmacro %}
