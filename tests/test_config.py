@@ -66,6 +66,7 @@ def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     ({"sessions": {"default_profile": "nope"}}, "is not a profile"),
     ({"sessions": {"clone_url": "https://example.com/repo.git"}}, "{repo} placeholder"),
     ({"sessions": {"max_running": 0}}, "at least 1"),
+    ({"sessions": {"terminal_theme": "sepia"}}, "'dark' or 'light'"),
     ({"sessions": {"notes_dir": "var/notes"}}, "must not be inside data_dir"),
     ({"sessions": {"notes_dir": "n", "sensitive_notes_dir": "n/private"}}, "must be apart from notes_dir"),
     ({"sessions": {"notes_dir": "n", "sensitive_notes_dir": "state/private"}}, "must be apart from state_dir"),
@@ -132,3 +133,8 @@ def test_the_desktop_window_keeps_a_dozen_panes_unless_told_otherwise(tmp_path):
     for wrong in (0, 51):
         with pytest.raises(ConfigError, match="keep_open must be between 1 and 50"):
             parse_config({"desktop": {"keep_open": wrong}}, base_dir=tmp_path)
+
+
+def test_the_terminal_is_dark_unless_told_otherwise(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).sessions.terminal_theme == "dark"
+    assert parse_config({"sessions": {"terminal_theme": "light"}}, base_dir=tmp_path).sessions.terminal_theme == "light"

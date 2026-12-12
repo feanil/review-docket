@@ -235,11 +235,12 @@ def build_board(
     show_sensitive: bool = False,
     now: datetime | None = None,
     sessions: dict[str, list[Session]] | None = None,
+    in_terminal: frozenset[str] = frozenset(),
 ) -> Board:
     now = now or datetime.now(timezone.utc)
     viewer = db.get_meta(conn, "viewer") or ""
     last_sync = db.get_meta(conn, "last_sync")
-    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions or {})
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions or {}, in_terminal)
     everything = list(views.values())
     shown = [view for view in everything if _matches(view, filters)]
 
@@ -323,6 +324,7 @@ def _load_views(
     show_sensitive: bool,
     now: datetime,
     sessions: dict[str, list[Session]],
+    in_terminal: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, PrView], list[grouping.RelatedGroup]]:
     facts = load_facts(conn)
     choices = store.all()
@@ -343,7 +345,9 @@ def _load_views(
         row = pr_facts.row
         hidden = bool(row["is_sensitive"]) and not show_sensitive
         choice = choices.get(f"{row['repo']}#{row['number']}".lower(), PrState())
-        session_views = [describe(session, now) for session in sessions.get(pr_id, ())]
+        session_views = [
+            describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())
+        ]
         front = foremost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
@@ -626,11 +630,12 @@ def build_detail(
     now: datetime | None = None,
     event_limit: int = 40,
     sessions: dict[str, list[Session]] | None = None,
+    in_terminal: frozenset[str] = frozenset(),
 ) -> Detail | None:
     now = now or datetime.now(timezone.utc)
     viewer = db.get_meta(conn, "viewer") or ""
     sessions = sessions or {}
-    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions)
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions, in_terminal)
     view = views.get(pr_id)
     if view is None:
         return None
@@ -708,7 +713,7 @@ def build_detail(
         threads=threads,
         events=events,
         tracked_because=json.loads(row["tracked_because"] or "[]"),
-        sessions=[describe(session, now) for session in sessions.get(pr_id, ())],
+        sessions=[describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())],
         launch=launch_options(config),
         reading=_reading_view(conn, config, view, bool(row["is_sensitive"]), now),
     )

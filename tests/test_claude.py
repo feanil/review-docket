@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -199,6 +200,22 @@ def test_start_command_keeps_the_prompt_off_the_command_line():
     # --add-dir takes any number of values, so nothing may follow it.
     assert command[-2:] == ["--add-dir", "/code/pr-1"]
     assert "--dangerously-skip-permissions" not in command
+
+
+def test_resume_command_carries_the_first_pass_settings_into_a_terminal():
+    command = claude.resume_command(
+        "claude", session_id="abc", model="opus", effort="high", permission_mode="auto",
+        add_dirs=(Path("/work/pr-7"),), allowed_tools=("Bash(git *)", "Read"),
+    )
+    assert command[:3] == ["claude", "--resume", "abc"]
+    assert command[command.index("--model") + 1] == "opus" and command[command.index("--effort") + 1] == "high"
+    assert command[command.index("--permission-mode") + 1] == "auto"
+    assert "-p" not in command and "--session-id" not in command and "--desktop" not in command
+    # Both of these take any number of values, so they go last.
+    assert command[-5:] == ["--allowedTools", "Bash(git *)", "Read", "--add-dir", "/work/pr-7"]
+    assert claude.resume_command("claude", session_id="abc", model="opus", effort="high", permission_mode="auto")[-2:] == [
+        "--permission-mode", "auto",
+    ]
 
 
 def test_session_names_leave_out_the_title_of_a_sensitive_pull_request():

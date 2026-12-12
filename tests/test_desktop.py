@@ -51,7 +51,9 @@ def fake_window(monkeypatch):
     """Stand in for the Qt window, so that starting it can be tested without Qt."""
     opened = []
     module = types.ModuleType("review_docket.desktop")
-    module.run = lambda base, data_dir, keep_open=12, check=None: opened.append((base, data_dir, keep_open, check)) or 0
+    module.run = lambda base, data_dir, keep_open=12, terminal_theme="dark", check=None: (
+        opened.append((base, data_dir, keep_open, check)) or 0
+    )
     monkeypatch.setitem(sys.modules, "review_docket.desktop", module)
     return opened
 
@@ -350,10 +352,10 @@ def test_the_layout_is_remembered_between_runs(qt, tmp_path):
 def test_each_side_is_zoomed_on_its_own_and_in_the_steps_a_browser_uses(qt, tmp_path):
     window = a_window(tmp_path)
     try:
-        assert window.zoom == {"list": 1.0, "github": 1.0}
+        assert window.zoom == {"list": 1.0, "github": 1.0, "claude": 1.0}
         window.step_zoom(1, "list")
         window.step_zoom(1, "list")
-        assert window.zoom == {"list": 1.25, "github": 1.0}                # two sizes up, as from 100% to 125%
+        assert window.zoom == {"list": 1.25, "github": 1.0, "claude": 1.0}                # two sizes up, as from 100% to 125%
         assert window.list.zoomFactor() == pytest.approx(1.25)
         assert window.welcome.zoomFactor() == pytest.approx(1.0)           # the other side is left alone
 
@@ -407,7 +409,7 @@ def test_zoom_is_remembered_from_one_run_to_the_next(qt, tmp_path):
     first.close()                                   # the layout is written down as the window closes
     first.release()
     layout = json.loads((tmp_path / "desktop" / "window.json").read_text())
-    assert layout["zoom"] == {"list": 1.0, "github": 1.0}
+    assert layout["zoom"] == {"list": 1.0, "github": 1.0, "claude": 1.0}
 
     second = a_window(tmp_path)
     second.step_zoom(1, "list")
@@ -415,13 +417,13 @@ def test_zoom_is_remembered_from_one_run_to_the_next(qt, tmp_path):
     second.step_zoom(1, "github")
     # Written down at once, not at closing time, and without disturbing the layout saved before.
     kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-    assert kept["zoom"] == {"list": 1.25, "github": 1.1}
+    assert kept["zoom"] == {"list": 1.25, "github": 1.1, "claude": 1.0}
     assert (kept["geometry"], kept["splitter"]) == (layout["geometry"], layout["splitter"])
     second.release()                                # as if it had been killed: no closing, no farewell
 
     third = a_window(tmp_path)
     try:
-        assert third.zoom == {"list": 1.25, "github": 1.1}
+        assert third.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0}
         assert third.list.zoomFactor() == pytest.approx(1.25)
         third.show_pane("PR1", to("PR1"))
         assert third.view().zoomFactor() == pytest.approx(1.1)
@@ -457,7 +459,7 @@ def test_a_damaged_zoom_setting_falls_back_to_the_pages_own_size(qt, tmp_path, k
     (tmp_path / "desktop" / "window.json").write_text(kept)
     window = a_window(tmp_path)
     try:
-        assert window.zoom == {"list": 1.0, "github": 1.0}
+        assert window.zoom == {"list": 1.0, "github": 1.0, "claude": 1.0}
     finally:
         window.release()
 
@@ -480,7 +482,7 @@ def test_the_zoom_keys_act_on_the_github_side_unless_the_list_has_the_focus(qt, 
     try:
         assert window.zoom_side() == "github"
         window.step_zoom(1)
-        assert window.zoom == {"list": 1.0, "github": 1.1}
+        assert window.zoom == {"list": 1.0, "github": 1.1, "claude": 1.0}
     finally:
         window.release()
 
@@ -562,3 +564,133 @@ def test_the_window_icon_is_a_real_picture(qt):
 
     assert ICON.is_file()
     assert not QIcon(str(ICON)).pixmap(64, 64).isNull()
+
+
+# ------------------------------------------------- a Claude session's terminal
+
+SESSION = "0a1b2c3d-1111-2222-3333-444455556666"
+TERMINAL = f"{BASE}/session/{SESSION}/terminal"
+CLAUDE = f"claude:{SESSION}"
+
+
+@needs_qt
+def test_a_terminal_is_told_from_every_other_address():
+    from review_docket.desktop import is_terminal
+
+    assert is_terminal(TERMINAL, BASE)
+    assert not is_terminal(TERMINAL + "/socket", BASE)
+    assert not is_terminal(f"{BASE}/session/{SESSION}/open", BASE)
+    assert not is_terminal(f"{BASE}/session/../terminal", BASE)
+    assert not is_terminal(f"http://127.0.0.1:10/session/{SESSION}/terminal", BASE)       # some other server's page
+    assert not is_terminal(f"https://github.com/session/{SESSION}/terminal", BASE)
+
+
+@needs_qt
+def test_a_session_gets_a_terminal_pane_with_no_browser_strip(qt, tmp_path):
+    from review_docket.desktop import GitHubPage, TerminalPage
+
+    window = a_window(tmp_path)
+    try:
+        window.show_pane("PR1", to("PR1"))
+        assert window.side() == "github" and not window.bar.isHidden() and window.close_action.isEnabled()
+
+        window.show_pane(CLAUDE, TERMINAL)
+        view = window.view()
+        assert window.current == CLAUDE and window.side() == "claude"
+        assert isinstance(view.page(), TerminalPage)
+        assert view.page().requestedUrl().toString() == TERMINAL
+        # The terminal's page has its own bar. The strip is put away, and its keys with it, so that
+        # Ctrl+W, F5 and the Alt arrows are typed into Claude Code and do nothing to the pane.
+        assert window.bar.isHidden()
+        for action in (window.back, window.forward, window.reload, window.close_action, window.outside):
+            assert not action.isEnabled()
+        # The page is told it is in this window, and may copy and paste.
+        assert [script.name() for script in view.page().scripts().toList()] == ["review-docket-desktop"]
+        settings = view.page().settings()
+        assert settings.testAttribute(settings.WebAttribute.JavascriptCanAccessClipboard)
+        assert settings.testAttribute(settings.WebAttribute.JavascriptCanPaste)
+
+        # Back to GitHub: the strip returns. And back again: the very same terminal, not a new one.
+        window.show_pane("PR1", to("PR1"))
+        assert isinstance(window.view().page(), GitHubPage)
+        assert not window.bar.isHidden() and window.close_action.isEnabled()
+        window.show_pane(CLAUDE, TERMINAL)
+        assert window.view() is view and list(window.panes) == ["PR1", CLAUDE]
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_a_terminal_page_stays_put_and_asks_the_window_to_close_it(qt, tmp_path):
+    from urllib.parse import urlencode
+
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWebEngineCore import QWebEnginePage
+
+    window = a_window(tmp_path)
+    try:
+        window.show_pane("PR1", to("PR1"))
+        window.show_pane(CLAUDE, TERMINAL)
+        page = window.view().page()
+        clicked = QWebEnginePage.NavigationType.NavigationTypeLinkClicked
+
+        assert page.acceptNavigationRequest(QUrl(TERMINAL), clicked, True) is True                 # a reload
+        assert page.acceptNavigationRequest(QUrl(BASE + "/"), clicked, True) is False              # it is not a browser
+        # A link Claude printed goes to the pane for odds and ends, and the terminal is left as it was.
+        assert page.acceptNavigationRequest(QUrl("https://example.invalid/docs"), clicked, True) is False
+        assert window.current == "(other)" and CLAUDE in window.panes
+
+        # The page's own link to the pull request: its GitHub pane is shown, as the list would show it.
+        ask = urlencode({"to": to("PR1"), "id": "PR1"})
+        assert page.acceptNavigationRequest(QUrl(f"{BASE}/shell/show?{ask}"), clicked, True) is False
+        qt.processEvents()
+        assert window.current == "PR1"
+
+        # Its session has been ended: the pane goes, once the page's request has been answered.
+        window.show_pane(CLAUDE, TERMINAL)
+        assert page.acceptNavigationRequest(QUrl(BASE + "/shell/close"), clicked, True) is False
+        assert CLAUDE in window.panes
+        qt.processEvents()
+        assert CLAUDE not in window.panes and window.current == "PR1" and not window.bar.isHidden()
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_terminals_have_a_zoom_of_their_own(qt, tmp_path):
+    window = a_window(tmp_path)
+    window.show_pane("PR1", to("PR1"))
+    window.show_pane(CLAUDE, TERMINAL)
+    terminal = window.view()
+    assert window.zoom_side() == "claude"           # the zoom keys act on what is beside the list
+    window.step_zoom(1)
+    window.step_zoom(1)
+    assert window.zoom == {"list": 1.0, "github": 1.0, "claude": 1.25}
+    assert terminal.zoomFactor() == pytest.approx(1.25)
+    assert window.panes["PR1"].zoomFactor() == pytest.approx(1.0)
+    window.release()
+
+    again = a_window(tmp_path)                      # remembered, like the other two
+    try:
+        assert again.zoom["claude"] == 1.25
+        again.show_pane(CLAUDE, TERMINAL)
+        assert again.view().zoomFactor() == pytest.approx(1.25)
+    finally:
+        again.release()
+
+
+@needs_qt
+def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    for theme, colour in (("dark", "#12161c"), ("light", "#fbfcfd"), ("mauve", "#12161c")):
+        for desktop_is_dark in (True, False):
+            monkeypatch.setattr(desktop, "_is_dark", lambda desktop_is_dark=desktop_is_dark: desktop_is_dark)
+            window = a_window(tmp_path, terminal_theme=theme)
+            try:
+                window.show_pane(CLAUDE, TERMINAL)
+                assert window.view().page().backgroundColor().name() == colour
+                window._tint_all()
+                assert window.view().page().backgroundColor().name() == colour
+            finally:
+                window.release()

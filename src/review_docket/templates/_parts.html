@@ -14,13 +14,16 @@
 </form>
 {%- endmacro %}
 
+{# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser. #}
+{% macro terminal_link(session, classes, text, title) -%}
+<a class="{{ classes }}" href="/session/{{ session.id }}/terminal" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
+{%- endmacro %}
+
 {# The row's way into Claude: start a review, watch one, or open the session. #}
 {% macro session_control(row, launch) -%}
 {% set session = row.session %}
 {% if session and session.can_open %}
-<form method="post" action="/session/{{ session.id }}/open" data-async data-quiet>
-  <button type="submit" class="claude claude-{{ session.kind }}" title="{{ session.sentence }} Opens it in the Claude desktop app.">{{ session.label }}</button>
-</form>
+{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list.")) }}
 {% elif session %}
 <a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}

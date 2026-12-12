@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude: {{ ref }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v={{ asset_version }}">
+  <script src="/static/vendor/xterm/xterm.js?v={{ asset_version }}" defer></script>
+  <script src="/static/vendor/xterm/addon-fit.js?v={{ asset_version }}" defer></script>
+  <script src="/static/terminal.js?v={{ asset_version }}" defer></script>
+</head>
+<body class="term term-{{ theme }}" data-session="{{ session.id }}" data-pr="{{ session.pr_id }}">
+<header class="term-bar">
+  <p class="term-what">
+    <span class="term-name">Claude</span>
+    {% if tracked %}<a class="term-ref" href="/pr/{{ session.pr_id }}/github" target="_blank" rel="noopener" data-github title="Show this pull request on GitHub">{{ ref }}</a>{% else %}<span class="term-ref">{{ ref }}</span>{% endif %}
+    {% if title %}<span class="term-title">{{ title }}</span>{% endif %}
+  </p>
+  <p id="term-state" class="term-state" role="status">Starting…</p>
+  <div class="term-acts">
+    <button type="button" data-move title="End the session here and carry on in the Claude desktop app">Move to desktop app</button>
+    <button type="button" data-end title="End the session here. It is kept, and can be resumed here or in the desktop app.">End session</button>
+  </div>
+</header>
+{% if also_in_desktop %}<p class="term-caution">The Claude desktop app has this session too. Use it in one place at a time.</p>{% endif %}
+<main id="terminal" class="term-screen" aria-label="Claude Code, in a terminal"></main>
+<section id="term-over" class="term-over" hidden aria-live="polite">
+  <h1 id="term-over-title">Claude has exited</h1>
+  <p id="term-over-text">The session is kept. Resume it here, or carry on in the Claude desktop app.</p>
+  <div class="term-acts">
+    <button type="button" class="primary" data-again>Resume here</button>
+    <button type="button" data-move>Open in desktop app</button>
+    <button type="button" class="quiet" data-leave>Close</button>
+  </div>
+</section>
+<noscript><p class="term-caution">The terminal needs JavaScript. Without it, run <code>claude --resume {{ session.id }}</code> in a terminal of your own.</p></noscript>
+</body>
+</html>

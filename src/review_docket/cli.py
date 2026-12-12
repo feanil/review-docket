@@ -234,7 +234,8 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
         server = serve_in_background(config, port, background_sync)
     try:
         return desktop.run(
-            base, config.data_dir, keep_open=config.desktop.keep_open, check=Path(check) if check else None
+            base, config.data_dir, keep_open=config.desktop.keep_open,
+            terminal_theme=config.sessions.terminal_theme, check=Path(check) if check else None,
         )
     finally:
         if server is not None:

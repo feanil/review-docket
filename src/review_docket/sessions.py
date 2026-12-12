@@ -5,9 +5,10 @@ session ID, the model and the effort, and reads the exact cost when the run ends
 The run is detached, so it survives the web app being restarted; whoever is
 running next picks it up again from its log.
 
-Once the first pass has finished, the session can be handed to the Claude desktop
-app. From then on this module only watches the session's transcript, to say
-whether Claude is working or waiting, and to estimate what later turns cost.
+Once the first pass has finished, the session can be carried on by hand: in a
+terminal beside the list (see terminal.py), or in the Claude desktop app. From
+then on this module only watches the session's transcript, to say whether Claude
+is working or waiting, and to estimate what later turns cost.
 
 Session records live in their own database in the data directory. They are about
 this machine's Claude sessions, so they never sync, and deleting the GitHub cache
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     run_estimate_usd  REAL,                  -- from token counts, while the first pass is running
     run_turns         INTEGER,
     run_summary       TEXT,                  -- how the first pass ended, in Claude's words
-    opened_at         TEXT,                  -- when it was first opened in the desktop app
+    opened_at         TEXT,                  -- when it was first opened, in a terminal here or in the desktop app
     later_state       TEXT,                  -- 'working' or 'waiting', once the session continues elsewhere
     later_at          TEXT,
     later_cost_usd    REAL,                  -- an estimate, for turns after the first pass
@@ -494,13 +495,18 @@ class SessionManager:
 
     # ------------------------------------------------------------ opening
 
-    def open(self, session_id: str) -> None:
-        """Bring the session up in the Claude desktop app, handing it over first if need be."""
+    def _openable(self, session_id: str) -> Session:
+        """The session, if its first pass is over and it started at all."""
         session = self._require(session_id)
         if session.is_active:
             raise SessionError("The first pass is still running here. Open it once it finishes, or stop it first.")
         if not session.cwd:
             raise SessionError("This session never started, so there is nothing to open.")
+        return session
+
+    def open(self, session_id: str) -> None:
+        """Bring the session up in the Claude desktop app, handing it over first if need be."""
+        session = self._openable(session_id)
         if self._desktop_knows(session.id):
             opened = self._focus(session.id)
         else:
@@ -509,8 +515,42 @@ class SessionManager:
             opened = self._hand_over(self.config.sessions.claude, session.id, Path(session.cwd))
         if not opened.ok:
             raise SessionError(opened.message or "The Claude desktop app did not open the session.")
-        if not session.opened_at:
-            self.store.update(session.id, opened_at=self._now())
+        self.note_opened(session.id)
+
+    def terminal_command(self, session_id: str) -> tuple[list[str], Path]:
+        """The command that carries a session on in a terminal, and the folder to run it in.
+
+        It runs where the first pass ran, with the same model, effort and permissions,
+        and with the checkout added if it is still there.
+        """
+        session = self._openable(session_id)
+        if self._find_transcript(session.id) is None:
+            raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
+        cwd = Path(session.cwd)
+        if not cwd.is_dir():
+            raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
+        profile = self.config.sessions.profile(session.profile)
+        checkout = Path(session.checkout) if session.checkout else None
+        command = claude.resume_command(
+            self.config.sessions.claude,
+            session_id=session.id,
+            model=session.model,
+            effort=session.effort,
+            permission_mode=session.permission_mode,
+            add_dirs=(checkout,) if checkout is not None and checkout.is_dir() else (),
+            allowed_tools=profile.allowed_tools if profile else (),
+        )
+        return command, cwd
+
+    def note_opened(self, session_id: str) -> None:
+        """Record that you have opened a session, the first time you do."""
+        session = self.store.get(session_id)
+        if session is not None and not session.opened_at:
+            self.store.update(session_id, opened_at=self._now())
+
+    def also_in_desktop(self, session_id: str) -> bool:
+        """Say whether the Claude desktop app lists this session, and so may have it open."""
+        return bool(self._desktop_knows(session_id))
 
     # ----------------------------------------------------------- watching
 
@@ -715,6 +755,7 @@ class SessionView:
 
     id: str
     kind: str                 # preparing, running, ready, working, waiting, quiet, open, failed, stopped
+    in_terminal: bool         # whether it is running in a terminal here now
     label: str                # two or three words, for a row
     sentence: str             # what is going on, in full
     profile: str
@@ -736,15 +777,18 @@ class SessionView:
     is_sensitive: bool
 
 
-def describe(session: Session, now: datetime, *, age=None) -> SessionView:
+def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = False) -> SessionView:
     """Turn a session record into what the pages say about it."""
     age = age or _short_age
     kind, label, sentence = _standing(session, now, age)
+    if in_terminal:
+        sentence += " It is running in a terminal here."
     cost, cost_detail = _cost(session)
     has_run = session.started_at is not None
     return SessionView(
         id=session.id,
         kind=kind,
+        in_terminal=in_terminal,
         label=label,
         sentence=sentence,
         profile=session.profile_label,

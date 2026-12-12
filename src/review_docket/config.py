@@ -122,6 +122,7 @@ class SessionsConfig:
     clone_url: str = "https://github.com/{repo}.git"
     default_profile: str = "review"
     max_running: int = 3
+    terminal_theme: str = "dark"             # the terminal beside the list: 'dark' or 'light', to suit Claude Code's own theme
     models: tuple[str, ...] = ("fable", "opus", "sonnet", "haiku")
     profiles: tuple[Profile, ...] = (Profile(name="review", label="Review"),)
     prices: tuple[tuple[str, Price], ...] = ()
@@ -334,6 +335,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
             "clone_url": str,
             "default_profile": str,
             "max_running": int,
+            "terminal_theme": str,
             "models": list,
         },
     )
@@ -363,6 +365,8 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         raise ConfigError("[sessions] claude must name the Claude Code command")
     if section.get("max_running", 1) < 1:
         raise ConfigError("[sessions] max_running must be at least 1")
+    if section.get("terminal_theme", "dark") not in ("dark", "light"):
+        raise ConfigError("[sessions] terminal_theme must be 'dark' or 'light'")
     models = tuple(section.get("models", SessionsConfig.models))
     for model in models:
         _check_model(model, "[sessions] models")
@@ -380,6 +384,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         clone_url=clone_url,
         default_profile=default_profile,
         max_running=section.get("max_running", SessionsConfig.max_running),
+        terminal_theme=section.get("terminal_theme", SessionsConfig.terminal_theme),
         models=models,
         profiles=profiles,
         prices=_prices(raw),

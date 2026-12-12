@@ -3,7 +3,8 @@
 import re
 from pathlib import Path
 
-SCRIPT = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.js").read_text()
+STATIC = Path(__file__).parent.parent / "src" / "review_docket" / "static"
+SCRIPT = (STATIC / "app.js").read_text()
 # What the script may call without defining: the language's own words, and the browser's functions.
 GIVEN = {
     "if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "async",
@@ -32,7 +33,7 @@ def test_the_script_has_each_part_the_pages_rely_on():
 def test_github_opens_in_a_named_window_not_a_frame():
     """GitHub refuses to be framed, so the script must never try. It reuses one window, found by name."""
     assert "<iframe" not in SCRIPT and "createElement(\"iframe\")" not in SCRIPT
-    assert 'window.open(address, BESIDE' in SCRIPT
+    assert "window.open(address, name" in SCRIPT and "name = BESIDE" in SCRIPT
     # The window can only be found again by name while it knows who opened it.
     assert '"noopener"' not in SCRIPT.split("function openBeside")[1].split("function markBeside")[0]
 
@@ -53,3 +54,46 @@ def test_a_question_mark_opens_the_list_of_keys_but_not_while_typing():
     assert guard < question                         # in the search box, "?" is just a character
     assert handler.index("if (keys?.open) return;") < handler.index('event.key === "Escape"')
     assert "keys.showModal()" in SCRIPT             # a real dialog: Esc and focus are the browser's job
+
+
+# ------------------------------------------------------ the terminal's page
+
+TERMINAL_SCRIPT = (STATIC / "terminal.js").read_text()
+VENDOR = STATIC / "vendor" / "xterm"
+
+
+def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
+    beside = SCRIPT.split("GitHub, beside the list")[1].split("------ drawer")[0]
+    assert 'closest?.("a[data-beside], a[data-terminal]")' in beside
+    assert "openBeside(link.href, claudeKey(link.dataset.terminal), false, TERMINAL)" in beside
+    assert 'const TERMINAL = "review-docket-claude"' in beside       # a window of its own in a browser, beside GitHub's
+    assert 'row.classList.toggle("shows-claude", onClaude)' in beside
+
+
+def test_the_terminal_emulator_is_shipped_with_its_licenses():
+    for name in ("xterm.js", "xterm.css", "addon-fit.js", "LICENSE", "LICENSE-addon-fit", "README.md"):
+        assert (VENDOR / name).is_file(), name
+    assert "e.Terminal=" in (VENDOR / "xterm.js").read_text()
+    assert "FitAddon" in (VENDOR / "addon-fit.js").read_text()
+    for name in ("LICENSE", "LICENSE-addon-fit"):
+        assert "The xterm.js authors" in (VENDOR / name).read_text() and "Permission is hereby granted" in (VENDOR / name).read_text()
+    # No pointer to a source map that is not here to be fetched.
+    assert "sourceMappingURL" not in (VENDOR / "xterm.js").read_text()[-300:]
+
+
+def test_the_terminal_page_talks_to_its_own_server_only():
+    assert "/session/${encodeURIComponent(session)}/terminal/socket" in TERMINAL_SCRIPT
+    assert "location.host" in TERMINAL_SCRIPT and "http://" not in TERMINAL_SCRIPT and "https://" not in TERMINAL_SCRIPT
+    # What Claude prints is handed to the terminal as bytes. None of it is ever made into markup.
+    assert "term.write(new Uint8Array(event.data))" in TERMINAL_SCRIPT
+    assert "innerHTML" not in TERMINAL_SCRIPT and "insertAdjacentHTML" not in TERMINAL_SCRIPT
+    assert "eval(" not in TERMINAL_SCRIPT and "new Function" not in TERMINAL_SCRIPT
+
+
+def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
+    assert 'send(encoder.encode("\\x1b\\r"))' in TERMINAL_SCRIPT           # Shift+Enter: a new line, not "send"
+    assert 'letter === "c"' in TERMINAL_SCRIPT and "copySelection()" in TERMINAL_SCRIPT
+    assert "/terminal/close" in TERMINAL_SCRIPT and "/open`" in TERMINAL_SCRIPT
+    assert 'location.assign("/shell/close")' in TERMINAL_SCRIPT           # the desktop window closes the pane
+    # A pane that is not on show reports no room. Fitting to that would have Claude redraw two columns wide.
+    assert "document.hidden || screenBox.clientWidth < 120" in TERMINAL_SCRIPT

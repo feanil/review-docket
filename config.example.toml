@@ -90,6 +90,10 @@ sync_minutes = 10
 # The app makes its own clones; it never touches a clone you work in.
 # checkouts_dir = "var/checkouts"
 
+# The terminal a session is carried on in, beside the list: "dark" or "light". Claude Code
+# colors its text for one or the other (its own /theme setting), so match it.
+# terminal_theme = "dark"
+
 # How repositories are cloned. With the https form, git uses the GitHub CLI's login.
 clone_url = "https://github.com/{repo}.git"      # or "git@github.com:{repo}.git"
 

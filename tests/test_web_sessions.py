@@ -103,7 +103,9 @@ def test_starting_a_review_moves_the_pull_request_to_your_turn(site):
     html = client.get("/").text
     assert "Review ready" in html and "$1.50" in html
     assert "Claude: 1 ready for you" in html
-    assert f'action="/session/{session.id}/open"' in html
+    # The row's button is now the way to the session's terminal, beside the list.
+    assert f'href="/session/{session.id}/terminal"' in html and f'data-terminal="{session.id}"' in html
+    assert f'action="/session/{session.id}/open"' not in html
     assert "1 of 2 pull requests" in client.get("/?session=1").text
 
 
@@ -163,12 +165,15 @@ def test_the_session_list_says_when_it_is_worth_watching(site):
     world.manager.tick()
     running = client.get("/pr/PR2/sessions").text
     assert "<html" not in running and 'data-live="true"' in running
-    assert "$ git diff" in running and ">Stop<" in running and "Open in Claude" not in running
+    assert "$ git diff" in running and ">Stop<" in running and "Open in terminal" not in running
 
     world.finish(session.id)
     finished = client.get("/pr/PR2/sessions").text
     assert 'data-live="false"' in finished
-    assert "Open in Claude" in finished and "Draft is ready." in finished and ">Stop<" not in finished
+    assert "Open in terminal" in finished and "Draft is ready." in finished and ">Stop<" not in finished
+    # Both places a session can be carried on, the terminal first. Nothing is running, so nothing to end.
+    assert finished.index("Open in terminal") < finished.index("Open in desktop app")
+    assert f'action="/session/{session.id}/open"' in finished and "End terminal" not in finished
     assert client.get("/pr/NOPE/sessions").status_code == 404
 
 

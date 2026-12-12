@@ -1,10 +1,11 @@
 {# The Claude sessions for one pull request, newest first. Redrawn by the page while one is in motion. #}
+{% from "_parts.html" import terminal_link %}
 {% set masked = detail.view.hidden %}
 {% if detail.sessions %}
 <ol class="plain sessions" data-live="{{ 'true' if detail.sessions | selectattr('live') | list else 'false' }}">
   {% for session in detail.sessions %}
   <li class="session session-{{ session.kind }}">
-    <p class="session-state"><span class="claude-mark claude-{{ session.kind }}">{{ session.label }}</span>{% if session.cost %}<span class="session-cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}</p>
+    <p class="session-state"><span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>{% if session.cost %}<span class="session-cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}</p>
     <p>{{ session.sentence }}</p>
     <p class="fine">{{ session.profile }}, with {{ session.model }} at {{ session.effort }} effort. Started {{ session.started }} ago.</p>
     {% if session.cost_detail %}<p class="fine">Cost: {{ session.cost_detail }}</p>{% endif %}
@@ -19,7 +20,11 @@
     <details class="said"><summary>What Claude said at the end of the first pass</summary><p>{{ session.summary }}</p></details>
     {% endif %}
     <div class="session-acts">
-      {% if session.can_open %}<form method="post" action="/session/{{ session.id }}/open" data-async data-quiet><button type="submit"{% if session.needs_you %} class="primary"{% endif %}>Open in Claude</button></form>{% endif %}
+      {% if session.can_open %}
+      {{ terminal_link(session, "button primary" if session.needs_you or session.in_terminal else "button", "Show terminal" if session.in_terminal else "Open in terminal", "Carry the session on in a terminal beside the list.") }}
+      <form method="post" action="/session/{{ session.id }}/open" data-async data-quiet><button type="submit" title="{% if session.in_terminal %}Ends the terminal here, then opens the session in the Claude desktop app.{% else %}Opens the session in the Claude desktop app.{% endif %}">{{ "Move to desktop app" if session.in_terminal else "Open in desktop app" }}</button></form>
+      {% if session.in_terminal %}<form method="post" action="/session/{{ session.id }}/terminal/close" data-async><button type="submit" title="Ends the terminal. The session is kept, and can be resumed.">End terminal</button></form>{% endif %}
+      {% endif %}
       {% if session.can_stop %}<form method="post" action="/session/{{ session.id }}/stop" data-async><button type="submit">Stop</button></form>{% endif %}
       {% if session.can_remove %}<form method="post" action="/session/{{ session.id }}/remove" data-async><button type="submit" class="quiet" title="Takes it off this list. The Claude session and its notes are kept.">Remove from this list</button></form>{% endif %}
     </div>

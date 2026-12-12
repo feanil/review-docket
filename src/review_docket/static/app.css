@@ -66,6 +66,12 @@ button {
   cursor: pointer;
 }
 button:hover { border-color: var(--ink-3); }
+/* A link that does what a button beside it would: it looks the part. */
+a.button {
+  display: inline-block; text-decoration: none;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 0.2rem 0.6rem;
+}
+a.button:hover { border-color: var(--ink-3); }
 
 select {
   background: var(--surface);
@@ -260,10 +266,11 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .pin:hover, .snooze:hover { color: var(--ink); border-color: var(--rule); }
 .pin[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); font-weight: 650; }
 .out { color: var(--ink-2); }
-/* The row whose pull request is showing in the GitHub window: a bar on the edge nearest that window. */
+/* The row whose pull request is showing beside the list, on GitHub or in Claude's terminal: a bar on
+   the edge nearest it, and the name of whichever of the two it is in bold. */
 .row.is-beside { box-shadow: inset -3px 0 0 var(--ink); }
 .row.is-beside.is-cursor { box-shadow: inset -3px 0 0 var(--ink), -0.5rem 0 0 var(--iris-wash); }
-.row.is-beside .out { color: var(--ink); font-weight: 700; }
+.row.shows-github .out, .row.shows-claude .claude { color: var(--ink); font-weight: 700; }
 /* A pull request with a GitHub pane kept open in the desktop window: going back to it loses nothing. */
 .row.has-pane .out::before {
   content: ""; display: inline-block; width: 0.42rem; height: 0.42rem; margin-right: 0.3rem;
@@ -295,9 +302,13 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .row:hover .claude-start, .row.is-cursor .claude-start { color: var(--ink); border-color: var(--rule); }
 
 .claude-ready, .claude-waiting { color: var(--iris); font-weight: 650; }
-button.claude-ready, button.claude-waiting { border-color: var(--iris); }
+.claude.claude-ready, .claude.claude-waiting { border-color: var(--iris); }
 .claude-quiet { color: var(--amber); }
-button.claude-quiet { border-color: color-mix(in srgb, var(--amber) 45%, transparent); border-style: dashed; }
+.claude.claude-quiet { border-color: color-mix(in srgb, var(--amber) 45%, transparent); border-style: dashed; }
+/* A session with a terminal running here: a steady dot, where one at work shows a pulsing one. */
+.claude.in-terminal::before, .claude-mark.in-terminal::before {
+  content: ""; width: 0.42rem; height: 0.42rem; border-radius: 50%; background: currentColor; flex: none;
+}
 .claude-failed { color: var(--red); }
 .claude-open, .claude-stopped { color: var(--ink-3); }
 
@@ -328,8 +339,8 @@ button.claude-quiet { border-color: color-mix(in srgb, var(--amber) 45%, transpa
 .claude-panel > .fine { margin-top: 0.5rem; max-width: 70ch; }
 code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.93em; }
 
-button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
-button.primary:hover { opacity: 0.88; }
+button.primary, a.button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
+button.primary:hover, a.button.primary:hover { opacity: 0.88; }
 button.quiet { border-color: transparent; background: none; color: var(--ink-3); }
 button.quiet:hover { color: var(--ink); border-color: var(--rule); }
 button[disabled] { opacity: 0.55; cursor: progress; }
@@ -463,6 +474,47 @@ kbd {
 
 /* A narrow pane, as when the list sits beside GitHub in the desktop window with the divider pulled
    left. The buttons drop to a line of their own under the text, so the title keeps the full width. */
+/* ------------------------------------------- a session, in a terminal */
+
+/*
+ * The page that draws a Claude session's terminal. A thin bar says whose session it is and
+ * holds the two ways out; the terminal takes everything under it. The terminal is dark or
+ * light by setting, not by the desktop's: Claude Code colours its text for one or the other.
+ */
+.term {
+  --term-font: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, ui-monospace, monospace;
+  display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+}
+.term-dark { --term-bg: #12161c; --term-fg: #dde3ea; --term-select: #3d4b5f; }
+.term-light { --term-bg: #fbfcfd; --term-fg: #17202b; --term-select: #cdd5f3; }
+.term-bar {
+  flex: none; display: flex; align-items: center; gap: 0.4rem 1rem; min-width: 0;
+  padding: 0.35rem 0.8rem; background: var(--paper); border-bottom: 1px solid var(--rule);
+}
+.term-what { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.term-name { font-weight: 700; margin-right: 0.5rem; }
+.term-ref { color: var(--ink-2); margin-right: 0.5rem; }
+.term-title { color: var(--ink-3); }
+.term-state { flex: none; color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
+.term-state:empty { display: none; }
+.term-acts { flex: none; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.term-caution {
+  flex: none; padding: 0.3rem 0.8rem; font-size: 0.93rem; color: var(--amber);
+  background: var(--surface); border-bottom: 1px solid var(--rule);
+}
+.term-screen { flex: 1 1 auto; min-width: 0; min-height: 0; padding: 0.4rem 0 0.2rem 0.6rem; background: var(--term-bg); }
+.term-screen .xterm { height: 100%; }
+.term.is-over .term-screen { opacity: 0.35; }
+.term-over {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+  width: min(30rem, calc(100vw - 2rem)); padding: 1.1rem 1.3rem 1.2rem;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+}
+.term-over[hidden] { display: none; }
+.term-over h1 { font-size: 1.15rem; margin-bottom: 0.4rem; }
+.term-over p { color: var(--ink-2); margin-bottom: 0.9rem; overflow-wrap: anywhere; }
+
 @media (max-width: 640px) {
   .lanes { padding: 0.5rem 0.8rem 2rem; }
   .rail { margin: 0 0.8rem 3rem; }

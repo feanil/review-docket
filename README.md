@@ -52,6 +52,10 @@ and it is exactly as you left it, the half-written comment included. In the list
 on show carries a bar on its right edge, and every row with a pane kept open has a dot
 before its **GitHub** button.
 
+**A Claude session opens in the same place.** Choose a row's session button (or press `c`)
+and the session comes up on the right, in a terminal. See
+[Carrying a review on](#carrying-a-review-on) below.
+
 - **Twelve panes are kept** (`keep_open` under `[desktop]`). Open a thirteenth and the one
   you have not looked at for longest is closed. Each pane is a live GitHub page and takes a
   few hundred megabytes. **Close pane** (Ctrl+W) closes the one on show.
@@ -209,18 +213,50 @@ button. One click:
 3. runs that first pass in the background, with the model and effort the profile names.
 
 The row shows what is happening, and the detail panel shows the last few things Claude
-did. When the first pass ends, the row turns to **Review ready**. Click it to open the
-session in the Claude desktop app and carry on there; click it again later to jump back
-to the same session.
+did. When the first pass ends, the row turns to **Review ready**. Click it to carry the
+session on in a terminal beside the list.
 
 | On the row | Meaning |
 |---|---|
 | Checking out, Reviewing | The first pass is under way. It can be stopped from the detail panel. |
 | Review ready | The first pass finished, and you have not opened it. |
-| Claude working | You carried on in the desktop app, and Claude is mid-turn there. |
-| Your move | Claude finished a turn there and is waiting for you. |
+| Claude working | You carried the session on, and Claude is mid-turn. |
+| Your move | Claude finished a turn and is waiting for you. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
 | Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the detail panel. |
+
+A dot before the label means the session is running in a terminal here now.
+
+### Carrying a review on
+
+Click a row's session button, or press `c`, and Claude Code resumes that session in a
+terminal: a pane beside the list in the desktop window, or a window of its own from a
+browser. It is the same Claude Code you would get from `claude --resume` in a terminal
+window, started in the notes folder with the model, effort and permissions of the first
+pass. You can read what the first pass wrote, answer it, approve what it asks for, and
+use slash commands and skills.
+
+- **Claude Code asks about the checkout each time a terminal starts.** The question is
+  "This session hasn't worked here before", and its default answer is No. It is Claude
+  Code's own check on a folder it was not started in, and a pull request's code is exactly
+  what it is for, so this app leaves the answer to you. Choose "Yes, add it" for Claude to
+  go on reading the checkout; with "No" the session starts without it.
+- **The session keeps running when you look elsewhere.** Switching to another row, or to
+  GitHub, hides the terminal and nothing more. Reloading it, or a pane being closed to
+  make room, joins the same process again. It ends when you choose **End session**, when
+  Claude Code exits, or when the app does.
+- **One place at a time.** **Move to desktop app** ends the terminal and hands the session
+  to the Claude desktop app, where it carries on. The detail panel has the same button,
+  and can also open a session in the desktop app without a terminal first. Do not have a
+  session open in both at once: each would write to the same transcript.
+- **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
+  it, Ctrl+W and F5 included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
+  selected, and Ctrl+Shift+V pastes. Click the list to use its keys again.
+- **Its zoom is its own.** Ctrl with + or − while a terminal is on show sizes the
+  terminals only, and is remembered like the other two.
+- **Dark by default.** Claude Code colors its text for a dark or a light terminal, by its
+  own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
+  `[sessions]`.
 
 ### Profiles
 
@@ -232,7 +268,7 @@ and effort, for one review.
 ### Cost
 
 The first pass reports its exact cost when it ends, as Claude Code computes it. While it
-runs, and for any turns you take later in the desktop app, the figure is an estimate from
+runs, and for any turns you take later, in a terminal or in the desktop app, the figure is an estimate from
 token counts and list prices, and is marked "about". Prices for current models are built
 in; add or correct one under `[prices]`. `max_budget_usd` on a profile stops a first pass
 that reaches that amount.
@@ -246,8 +282,9 @@ that reaches that amount.
   in a folder's own `.claude/settings.json` without asking when it is started there
   unattended. Starting beside the checkout instead means a pull request cannot bring its
   own hooks or instructions. (Checked with Claude Code 2.1.335.)
-- **The model and name carry over to the desktop app; effort and permission mode do not.**
-  Turns you take in the desktop app use its own settings.
+- **A terminal keeps the first pass's settings; the desktop app does not keep them all.**
+  The model and name carry over to the desktop app, but effort and permission mode do not:
+  turns you take there use its own settings.
 - **Checkouts are never overwritten.** A checkout with uncommitted changes or commits of
   its own is left where it is, and the review is told so.
 - **Checkouts take space.** Each one is a full working tree (about 150 MB for
@@ -313,6 +350,11 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   prompt goes in on standard input. The process is detached, so a review keeps running if
   the web app is restarted, and is picked up again from its log.
 - **Cost**: the run's JSON stream ends with `total_cost_usd`.
+- **Carry on in a terminal**: `claude --resume <uuid> --model ... --effort ...
+  --permission-mode ... --add-dir <checkout>` runs on a pseudo-terminal that the app's
+  server holds (`terminal.py`). A page draws it with [xterm.js](https://xtermjs.org),
+  which is shipped in `static/vendor/xterm/`, and a WebSocket carries the output one way
+  and the typing the other. The socket is refused to any page that is not this app's own.
 - **Open in the desktop app**: `claude --desktop --resume <uuid>` hands the session over
   as `local_<uuid>`. It needs a terminal, so the app runs it under a pseudo-terminal. It
   refuses `--session-id`, `--model`, `--effort` and `--name`, which is why the desktop app
@@ -345,9 +387,10 @@ uv run pytest
 | `checkout.py` | Check a pull request out without touching your own clones |
 | `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
+| `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
-| `desktop.py` | The desktop window: two browser views, the list and GitHub, side by side |
+| `desktop.py` | The desktop window: the list, with GitHub or a session's terminal beside it |
 | `launcher.py` | The entry in the desktop's list of applications |
 | `cli.py` | The `review-docket` command |
 

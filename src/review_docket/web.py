@@ -3,10 +3,14 @@
 The server is for one person on one machine. It listens on the loopback address
 only, refuses requests addressed to any other host name, and refuses writes that
 come from another site, because the cache behind it can hold sensitive pull requests.
+The socket that carries a terminal is held to the same rule: only this app's own
+pages may open one.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 import threading
 import time
@@ -15,10 +19,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import db
@@ -29,6 +34,7 @@ from .sessions import PullRequest, SessionError, SessionManager
 from .state import StateStore
 from .status import LANES
 from .sync import Syncer
+from .terminal import TerminalManager
 from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_url, snooze_span
 
 HERE = Path(__file__).parent
@@ -43,6 +49,11 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
 }
+# The terminal's page alone may style itself from script: the terminal emulator sets its
+# colours and sizes that way. Nothing on that page comes from GitHub; what Claude prints is
+# drawn as text in the terminal's cells, never as markup.
+TERMINAL_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+TYPED_AT_ONCE = 1_000_000      # bytes: the most one message from the page may type into a terminal
 
 
 class SyncManager:
@@ -194,6 +205,7 @@ def create_app(
     *,
     sync_manager: SyncManager | None = None,
     session_manager: SessionManager | None = None,
+    terminal_manager: TerminalManager | None = None,
     background_sync: bool = True,
     watch_sessions: bool = True,
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
@@ -201,6 +213,7 @@ def create_app(
 ) -> FastAPI:
     manager = sync_manager or SyncManager(config)
     sessions = session_manager or SessionManager(config)
+    terminals = terminal_manager or TerminalManager(sessions)
     store = StateStore(config.state_dir, config.local_state_dir)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
@@ -220,6 +233,7 @@ def create_app(
         yield
         manager.stop()
         sessions.stop_watching()     # running reviews carry on; the next start picks them up again
+        await run_in_threadpool(terminals.close_all)     # terminals do not: they end with the app
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
@@ -241,6 +255,11 @@ def create_app(
 
     def wants_sensitive(request: Request) -> bool:
         return request.cookies.get(SENSITIVE_COOKIE) == "1"
+
+    def sessions_version() -> tuple[str, bool]:
+        """A value that changes whenever the board should redraw its sessions, and whether any is in motion."""
+        version, moving = sessions.store.version()
+        return f"{version}.{terminals.revision}", moving
 
     def filters_from(request: Request) -> Filters:
         query = request.query_params
@@ -267,7 +286,7 @@ def create_app(
             data = build_board(
                 conn, config, store, filters,
                 show_sensitive=wants_sensitive(request), sessions=sessions.store.by_pr(),
-                now=clock() if clock else None,
+                in_terminal=terminals.live(), now=clock() if clock else None,
             )
         finally:
             conn.close()
@@ -287,7 +306,7 @@ def create_app(
                 "groupings": GROUPINGS,
                 "roles": ROLES,
                 "sync": manager.snapshot(data.last_sync),
-                "sessions_version": sessions.store.version()[0],
+                "sessions_version": sessions_version()[0],
             },
         )
 
@@ -297,7 +316,7 @@ def create_app(
             return build_detail(
                 conn, config, store, pr_id,
                 show_sensitive=wants_sensitive(request), sessions={pr_id: sessions.store.for_pr(pr_id)},
-                now=clock() if clock else None,
+                in_terminal=terminals.live(), now=clock() if clock else None,
             )
         finally:
             conn.close()
@@ -406,7 +425,13 @@ def create_app(
     # FastAPI runs these on worker threads so the rest of the page stays responsive.
     @app.post("/session/{session_id}/open")
     def open_session(request: Request, session_id: str):
-        return session_action(request, session_id, sessions.open)
+        """Carry the session on in the Claude desktop app. A session lives in one place at a time,
+        so a terminal that has it here is ended first."""
+        def move(session_id: str) -> None:
+            terminals.close(session_id)
+            sessions.open(session_id)
+
+        return session_action(request, session_id, move)
 
     @app.post("/session/{session_id}/stop")
     def stop_session(request: Request, session_id: str):
@@ -414,12 +439,131 @@ def create_app(
 
     @app.post("/session/{session_id}/remove")
     def remove_session(request: Request, session_id: str):
-        return session_action(request, session_id, sessions.remove)
+        def remove(session_id: str) -> None:
+            terminals.close(session_id)
+            sessions.remove(session_id)
+
+        return session_action(request, session_id, remove)
 
     @app.get("/sessions/status")
     def sessions_status():
-        version, moving = sessions.store.version()
+        version, moving = sessions_version()
         return JSONResponse({"version": version, "moving": moving})
+
+    # ------------------------------------------- a session, in a terminal
+
+    @app.get("/session/{session_id}/terminal", response_class=HTMLResponse)
+    def terminal_page(request: Request, session_id: str):
+        """The page that draws a session's terminal. Loading it starts nothing: its socket does."""
+        session = sessions.store.get(session_id) if SESSION_ID.fullmatch(session_id) else None
+        if session is None:
+            return PlainTextResponse("That session is not in the list any more.", status_code=404)
+        conn = open_db()
+        try:
+            row = conn.execute("SELECT title FROM pull_requests WHERE id = ? AND tracked = 1", (session.pr_id,)).fetchone()
+        finally:
+            conn.close()
+        masked = session.is_sensitive and not wants_sensitive(request)
+        response = templates.TemplateResponse(
+            request,
+            "terminal.html",
+            {
+                "session": session,
+                "ref": "Sensitive pull request" if masked else f"{session.repo}#{session.number}",
+                "title": "" if masked or row is None else row["title"] or "",
+                "tracked": row is not None,
+                "theme": config.sessions.terminal_theme,
+                "also_in_desktop": sessions.also_in_desktop(session.id),
+            },
+        )
+        response.headers["Content-Security-Policy"] = TERMINAL_CSP
+        return response
+
+    @app.post("/session/{session_id}/terminal/close")
+    def close_terminal(request: Request, session_id: str):
+        """End the terminal a session is running in. The session itself is kept, to be resumed."""
+        return session_action(request, session_id, terminals.close)
+
+    @app.websocket("/session/{session_id}/terminal/socket")
+    async def terminal_socket(websocket: WebSocket, session_id: str):
+        """Carry a terminal to the page that draws it: what Claude prints one way, what is typed the other.
+
+        The page speaks first, with the size it has room for. That starts Claude Code
+        on the session if no terminal is running for it, and joins the one that is otherwise.
+        """
+        # A page on any site can try to open a socket here, and the browser would let it.
+        # Only this app's own pages may have one.
+        if not _is_same_origin(websocket) or not SESSION_ID.fullmatch(session_id):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            first = await websocket.receive_json()
+        except (WebSocketDisconnect, ValueError, KeyError):
+            return
+        first = first if isinstance(first, dict) else {}
+        try:
+            terminal, fresh = await run_in_threadpool(terminals.open, session_id, first.get("cols"), first.get("rows"))
+        except SessionError as error:
+            await websocket.send_json({"type": "error", "message": str(error)})
+            await websocket.close()
+            return
+
+        loop = asyncio.get_running_loop()
+        heard: asyncio.Queue = asyncio.Queue()
+
+        def tell(data: bytes | None) -> None:      # called on the terminal's own thread
+            try:
+                loop.call_soon_threadsafe(heard.put_nowait, data)
+            except RuntimeError:
+                pass                               # the server is shutting down
+
+        async def speak() -> None:
+            while True:
+                data = await heard.get()
+                if data is None:
+                    await websocket.send_json({"type": "exit", "code": terminal.exit_code})
+                    return
+                await websocket.send_bytes(data)
+
+        async def listen() -> None:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                if message.get("bytes") is not None:
+                    await run_in_threadpool(terminal.write, message["bytes"][:TYPED_AT_ONCE])
+                    continue
+                try:
+                    said = json.loads(message.get("text") or "")
+                except ValueError:
+                    continue
+                if isinstance(said, dict) and said.get("type") == "resize":
+                    await run_in_threadpool(terminal.resize, said.get("cols"), said.get("rows"))
+
+        backlog, alive = terminal.watch(tell)
+        try:
+            if not fresh:
+                await run_in_threadpool(terminal.resize, first.get("cols"), first.get("rows"))
+            await websocket.send_json({"type": "live", "fresh": fresh})
+            if backlog:
+                await websocket.send_bytes(backlog)
+            if not alive:
+                await websocket.send_json({"type": "exit", "code": terminal.exit_code})
+                return
+            tasks = [asyncio.create_task(speak()), asyncio.create_task(listen())]
+            _, unfinished = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in unfinished:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        except (WebSocketDisconnect, RuntimeError):
+            pass                                   # the page went away mid-sentence
+        finally:
+            terminal.unwatch(tell)
+            try:
+                await websocket.close()
+            except RuntimeError:
+                pass
 
     @app.post("/sensitive")
     async def sensitive(request: Request):
@@ -481,6 +625,12 @@ def _is_cross_site(request: Request) -> bool:
     if origin is not None:
         return urlparse(origin).netloc != request.headers.get("host", "")
     return request.headers.get("sec-fetch-site") not in (None, "same-origin", "none")
+
+
+def _is_same_origin(websocket: WebSocket) -> bool:
+    """Say whether a socket is being opened by a page of this app. Browsers always say where they are from."""
+    origin = websocket.headers.get("origin")
+    return origin is not None and urlparse(origin).netloc == websocket.headers.get("host", "")
 
 
 def _done(request: Request) -> Response:

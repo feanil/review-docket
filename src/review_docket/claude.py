@@ -4,6 +4,8 @@ Three facts shape this module, all checked against Claude Code 2.1.335:
 
 - `claude -p --session-id <uuid>` starts a session under an ID we choose, and its
   JSON stream ends with the exact cost. That is how a review is started.
+- `claude --resume <uuid>` carries that session on in a terminal, where it can be
+  answered. That is what the terminal beside the list runs.
 - `claude --desktop --resume <uuid>` hands that session to the Claude desktop app.
   It refuses `--session-id`, `--model`, `--effort` and `--name`, so the desktop app
   cannot start the session itself. It needs a terminal, so it runs under a
@@ -120,6 +122,34 @@ def start_command(
     ]
     if max_budget_usd is not None:
         command += ["--max-budget-usd", f"{max_budget_usd:g}"]
+    if allowed_tools:
+        command += ["--allowedTools", *allowed_tools]
+    if add_dirs:
+        command += ["--add-dir", *(str(path) for path in add_dirs)]
+    return command
+
+
+def resume_command(
+    claude: str,
+    *,
+    session_id: str,
+    model: str,
+    effort: str,
+    permission_mode: str,
+    add_dirs: tuple[Path, ...] = (),
+    allowed_tools: tuple[str, ...] = (),
+) -> list[str]:
+    """The command that carries a session on in a terminal, with the settings its first pass had.
+
+    Without them Claude Code would pick up whatever model is your default today,
+    and lose sight of the checkout.
+    """
+    command = [
+        claude, "--resume", session_id,
+        "--model", model,
+        "--effort", effort,
+        "--permission-mode", permission_mode,
+    ]
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]
     if add_dirs:

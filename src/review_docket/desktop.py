@@ -1,4 +1,4 @@
-"""Review Docket as a desktop window: the list on the left, GitHub on the right.
+"""Review Docket as a desktop window: the list on the left, GitHub or Claude on the right.
 
 GitHub does not allow its pages inside another page, so a browser tab cannot show
 the list and a pull request side by side. A window of our own can. It holds
@@ -9,6 +9,10 @@ Every pull request you open gets a GitHub pane of its own, and only one is shown
 at a time. Going back to a pull request shows its pane exactly as you left it:
 the tab you were on, how far you had scrolled, a comment half written. The list
 is the way to switch between them.
+
+A Claude session gets a pane in the same place. It shows a page of this app that
+draws the session's terminal (see terminal.py); the session itself runs on the
+app's server, so the pane can come and go without disturbing it.
 
 The left view only ever shows this app. The page script asks for a pull request
 by trying to go to an address under /shell/, which this window answers itself
@@ -24,6 +28,7 @@ the app imports it.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -50,6 +55,8 @@ APP_NAME = "Review Docket"
 LIST_SHARE = 0.42          # how much of the window the list takes until the divider is moved
 KEEP_OPEN = 12             # how many pull requests keep a pane, unless the configuration says otherwise
 SHOW_PATH = "/shell/show"  # the page "goes" here to ask for a pull request; see ListPage
+CLOSE_PATH = "/shell/close"  # a terminal's page "goes" here to have its pane closed; see TerminalPage
+TERMINAL_PATH = re.compile(r"/session/[0-9a-f-]{36}/terminal")      # the page that draws a session's terminal
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 ICON = Path(__file__).parent / "static" / "icon.svg"
 # What an empty view shows before its page has drawn anything, by side and by the desktop's
@@ -59,6 +66,10 @@ BLANK = {
     "list": {"light": "#eef1f5", "dark": "#1a1f26"},
     "github": {"light": "#ffffff", "dark": "#0d1117"},
 }
+# A terminal is dark or light by the app's setting, whatever the desktop is.
+TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
+# What each kind of view is called when its zoom changes.
+SIDES = {"list": "The list", "github": "GitHub", "claude": "Claude"}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0)
 
@@ -80,6 +91,7 @@ WELCOME = """<!doctype html>
   <h1>GitHub opens here</h1>
   <p>Choose <strong>GitHub</strong> on any row of the list, or press <strong>g</strong>, and that pull request
      loads in this pane. Each pull request keeps a pane of its own: come back to one and it is as you left it.</p>
+  <p>A row's Claude session opens here as well, in a terminal: choose its button, or press <strong>c</strong>.</p>
   <p>These panes keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to GitHub</a>
      here once; it is remembered on this machine.</p>
   <p class="fine">Drag the divider to give either side more room.</p>
@@ -94,9 +106,24 @@ def same_site(url: str, base: str) -> bool:
 
 
 def may_show(url: str, base: str) -> bool:
-    """Say whether the list may ask for `url` in a pane: GitHub itself, or this app's own way there."""
+    """Say whether a page may ask for `url` in a pane: GitHub itself, or a page of this app."""
     there = urlparse(url)
     return (there.scheme == "https" and there.hostname == "github.com") or same_site(url, base)
+
+
+def is_terminal(url: str, base: str) -> bool:
+    """Say whether `url` is this app's page for a Claude session's terminal."""
+    return same_site(url, base) and TERMINAL_PATH.fullmatch(urlparse(url).path) is not None
+
+
+def in_desktop_flag() -> QWebEngineScript:
+    """The script that tells one of this app's pages it is inside this window."""
+    flag = QWebEngineScript()
+    flag.setName("review-docket-desktop")
+    flag.setSourceCode(IN_DESKTOP)
+    flag.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    flag.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    return flag
 
 
 class ListPage(QWebEnginePage):
@@ -119,10 +146,7 @@ class ListPage(QWebEnginePage):
             return False
         if url.path() == SHOW_PATH:
             # Not a page: the list asking for a pull request. Answer it here and stay where we are.
-            asked = parse_qs(urlparse(address).query)
-            to = asked.get("to", [""])[0]
-            if may_show(to, self._window.base):
-                self._window.show_pane(asked.get("id", [""])[0] or to, to, exact=asked.get("exact", [""])[0] == "1")
+            self._window.answer(address)
             return False
         return True
 
@@ -134,18 +158,51 @@ class GitHubPage(QWebEnginePage):
         return self
 
 
+class TerminalPage(QWebEnginePage):
+    """A Claude session's terminal. The page is this app's own, and it stays where it is."""
+
+    def __init__(self, profile: QWebEngineProfile, window: DocketWindow, key: str, parent=None) -> None:
+        super().__init__(profile, parent)
+        self._window = window
+        self._key = key
+
+    def createWindow(self, _kind):  # noqa: N802
+        # A link Claude printed. It opens beside the list, in the pane for odds and ends.
+        return self._window.pane(OTHER).page()
+
+    def acceptNavigationRequest(self, url, _kind, is_main_frame):  # noqa: N802
+        if not is_main_frame or url.scheme() not in ("http", "https"):
+            return True
+        address = url.toString()
+        window, key = self._window, self._key
+        if not same_site(address, window.base):
+            window.show_pane(OTHER, address, exact=True)
+            return False
+        # The page asking this window for something. Each is done once this request has been
+        # answered, because one of them destroys the page that is asking.
+        if url.path() == CLOSE_PATH:
+            QTimer.singleShot(0, lambda: window.close_pane(key))
+            return False
+        if url.path() == SHOW_PATH:
+            QTimer.singleShot(0, lambda: window.answer(address))
+            return False
+        return is_terminal(address, window.base)
+
+
 class DocketWindow(QMainWindow):
-    def __init__(self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN) -> None:
+    def __init__(self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark") -> None:
         super().__init__()
         self.base = base
         self.keep_open = max(keep_open, 1)
+        self.terminal_theme = terminal_theme if terminal_theme in TERMINAL_BLANK else "dark"
         self._state_path = data_dir / "desktop" / "window.json"
         self.remember = True               # turned off for a self-check, which sets a layout of its own
         self._kept = self._read_state()
-        # How far each side is zoomed. The GitHub panes share one size: it suits your eyes, not one page.
+        # How far each kind of view is zoomed. The GitHub panes share one size, and the terminals
+        # another: a size suits your eyes, not one page.
         kept_zoom = self._kept.get("zoom")
         kept_zoom = kept_zoom if isinstance(kept_zoom, dict) else {}
-        self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in ("list", "github")}
+        self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in SIDES}
         self._zooming = False              # set while this window changes a zoom itself
         self.setWindowTitle(APP_NAME)
 
@@ -168,12 +225,7 @@ class DocketWindow(QMainWindow):
 
         self.list = QWebEngineView()
         list_page = ListPage(self.profile, self, self.list)
-        flag = QWebEngineScript()
-        flag.setName("review-docket-desktop")
-        flag.setSourceCode(IN_DESKTOP)
-        flag.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        flag.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        list_page.scripts().insert(flag)
+        list_page.scripts().insert(in_desktop_flag())
         self.list.setPage(list_page)
         self._tint(self.list, "list")
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
@@ -199,20 +251,33 @@ class DocketWindow(QMainWindow):
     # ------------------------------------------------------------- panes
 
     def view(self) -> QWebEngineView:
-        """The GitHub view on show: a pull request's pane, or the welcome page before any is opened."""
+        """The view on show beside the list: a pane, or the welcome page before any is opened."""
         return self.panes[self.current] if self.current in self.panes else self.welcome
 
-    def pane(self, key: str) -> QWebEngineView:
-        """The pane kept for `key`, made if need be, and brought to the front."""
+    def side(self) -> str:
+        """What is on show beside the list: 'github', or 'claude' for a session's terminal."""
+        return self.view().property("side") or "github"
+
+    def pane(self, key: str, side: str = "github") -> QWebEngineView:
+        """The pane kept for `key`, made if need be, and brought to the front.
+
+        `side` says what a new pane is for: GitHub, or a Claude session's terminal.
+        """
         view = self.panes.get(key)
         if view is None:
             view = QWebEngineView()
-            page = GitHubPage(self.profile, view)
-            # GitHub's "copy" buttons write to the clipboard from script.
+            if side == "claude":
+                page = TerminalPage(self.profile, self, key, view)
+                page.scripts().insert(in_desktop_flag())
+                # Copying out of the terminal and pasting into it both go through the page's script.
+                page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
+            else:
+                page = GitHubPage(self.profile, view)
+            # GitHub's "copy" buttons write to the clipboard from script, and so does the terminal.
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
             view.setPage(page)
-            self._tint(view, "github")
-            self._keep_zoom(view, "github")
+            self._tint(view, side)
+            self._keep_zoom(view, side)
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.view() else None)
             view.loadFinished.connect(lambda _ok, view=view: self._refresh_bar() if view is self.view() else None)
             view.loadStarted.connect(lambda view=view: self._loading(view, 1))
@@ -230,15 +295,25 @@ class DocketWindow(QMainWindow):
         return view
 
     def show_pane(self, key: str, address: str, *, exact: bool = False) -> None:
-        """Show the pane for a pull request, loading `address` only if the pane is new.
+        """Show the pane for a pull request or a session, loading `address` only if the pane is new.
 
         A pane that already exists is shown as it was left; that is the point of keeping it.
         `exact` is for a link to one particular comment, which should be gone to even so.
         """
+        side = "claude" if is_terminal(address, self.base) else "github"
         fresh = key not in self.panes
-        view = self.pane(key)
+        view = self.pane(key, side)
         if fresh or (exact and view.url().toString() != address):
             view.setUrl(QUrl(address))
+        if side == "claude":
+            view.setFocus()        # a terminal is for typing in: the keys go to it at once
+
+    def answer(self, address: str) -> None:
+        """Do what a page asked by "going" to /shell/show: show something beside the list."""
+        asked = parse_qs(urlparse(address).query)
+        to = asked.get("to", [""])[0]
+        if may_show(to, self.base):
+            self.show_pane(asked.get("id", [""])[0] or to, to, exact=asked.get("exact", [""])[0] == "1")
 
     def close_pane(self, key: str | None = None) -> None:
         """Close a pane and forget what was open in it. With no key, the one on show."""
@@ -271,7 +346,8 @@ class DocketWindow(QMainWindow):
     def _tint(self, view: QWebEngineView, side: str) -> None:
         """Have an empty view show the colour its page is about to be, not a white sheet."""
         view.setProperty("side", side)
-        view.page().setBackgroundColor(QColor(BLANK[side]["dark" if _is_dark() else "light"]))
+        blank = TERMINAL_BLANK[self.terminal_theme] if side == "claude" else BLANK[side]["dark" if _is_dark() else "light"]
+        view.page().setBackgroundColor(QColor(blank))
 
     def _tint_all(self) -> None:
         for view in (self.list, self.welcome, *self.panes.values()):
@@ -312,9 +388,11 @@ class DocketWindow(QMainWindow):
         self._set_zoom(side, factor)
 
     def zoom_side(self) -> str:
-        """Which side the zoom keys act on: the one you last clicked or typed in."""
+        """What the zoom keys act on: the list if you last clicked or typed in it, else what is beside it."""
         focused = QApplication.focusWidget()
-        return "list" if focused is not None and (focused is self.list or self.list.isAncestorOf(focused)) else "github"
+        if focused is not None and (focused is self.list or self.list.isAncestorOf(focused)):
+            return "list"
+        return self.side()
 
     def step_zoom(self, steps: int, side: str | None = None) -> None:
         """Zoom one side a step in (1) or out (-1), or back to the page's own size (0)."""
@@ -333,18 +411,18 @@ class DocketWindow(QMainWindow):
         factor = _a_zoom(factor)
         changed = abs(factor - self.zoom[side]) > 0.004
         self.zoom[side] = factor
-        for view in (self.list,) if side == "list" else (self.welcome, *self.panes.values()):
-            self._apply_zoom(view, side)
+        for view in (self.list, self.welcome, *self.panes.values()):
+            if view.property("side") == side:
+                self._apply_zoom(view, side)
         if changed:
             self._save_state(layout=False)
-            name = "The list" if side == "list" else "GitHub"
-            QToolTip.showText(QCursor.pos(), f"{name}: {round(factor * 100)}%", self, QRect(), 1500)
+            QToolTip.showText(QCursor.pos(), f"{SIDES[side]}: {round(factor * 100)}%", self, QRect(), 1500)
 
     # ------------------------------------------------- the strip above
 
     def _github_side(self) -> QWidget:
         """The panes under a strip with what a browser tab would have given: back, forward, reload."""
-        bar = QToolBar()
+        bar = self.bar = QToolBar()
         bar.setMovable(False)
         style = self.style()
 
@@ -404,9 +482,16 @@ class DocketWindow(QMainWindow):
         return side
 
     def _refresh_bar(self) -> None:
-        """Make the strip describe the pane on show."""
+        """Make the strip describe the pane on show.
+
+        A terminal has no use for it: its page carries its own bar, with its own ways out.
+        The strip is put away, and its keys with it, so that Ctrl+W, F5 and the Alt arrows
+        reach Claude Code like any other key.
+        """
         view = self.view()
-        on_a_pane = self.current is not None
+        terminal = self.side() == "claude"
+        on_a_pane = self.current is not None and not terminal
+        self.bar.setVisible(not terminal)
         self.back.setEnabled(on_a_pane and view.history().canGoBack())
         self.forward.setEnabled(on_a_pane and view.history().canGoForward())
         self.reload.setEnabled(on_a_pane)
@@ -504,7 +589,9 @@ def _discard(view: QWebEngineView) -> None:
     view.deleteLater()
 
 
-def run(base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, check: Path | None = None) -> int:
+def run(
+    base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", check: Path | None = None
+) -> int:
     """Open the window and stay until it is closed.
 
     `check` is for testing the window without a person: it loads the list, opens the
@@ -515,7 +602,7 @@ def run(base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, check: Path | 
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName("review-docket")       # matches the launcher's file name, so the desktop pairs them
     app.setWindowIcon(QIcon(str(ICON)))
-    window = DocketWindow(base, data_dir, keep_open)
+    window = DocketWindow(base, data_dir, keep_open, terminal_theme)
     window.show()
     if check is not None:
         _check(app, window, check)

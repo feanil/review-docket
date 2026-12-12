@@ -349,6 +349,68 @@ def test_open_hands_the_session_to_the_desktop_app_once_then_only_focuses_it(wor
     assert world.focused == [session.id] and len(world.handed_over) == 1
 
 
+def test_a_terminal_carries_the_session_on_where_and_how_its_first_pass_ran(world):
+    session = world.manager.start(PR, profile="quick", model="sonnet", effort="medium")
+    with pytest.raises(SessionError, match="still running"):
+        world.manager.terminal_command(session.id)
+    world.finish(session.id)
+    with pytest.raises(SessionError, match="no record of this session"):
+        world.manager.terminal_command(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+
+    # The checkout is added only while it is still there to add.
+    command, cwd = world.manager.terminal_command(session.id)
+    assert cwd == world.config.sessions.notes_dir
+    assert command == ["claude", "--resume", session.id, "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto"]
+    checkout = world.config.checkouts_dir / "acme/widgets" / "pr-7"
+    checkout.mkdir(parents=True)
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[-2:] == ["--add-dir", str(checkout)]
+
+    with pytest.raises(SessionError, match="not in the list"):
+        world.manager.terminal_command("no-such-session")
+
+
+def test_a_terminal_keeps_the_tools_its_profile_allows(tmp_path):
+    world = World(tmp_path, profiles={"review": {"allowed_tools": ["Bash(git *)", "Read"]}})
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[command.index("--allowedTools") + 1:] == ["Bash(git *)", "Read"]
+
+
+def test_a_terminal_cannot_start_in_a_folder_that_has_gone(world):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    world.manager.store.update(session.id, cwd=str(world.config.sessions.notes_dir / "gone"))
+    with pytest.raises(SessionError, match="no longer there"):
+        world.manager.terminal_command(session.id)
+
+
+def test_opening_in_a_terminal_counts_as_opening_and_says_so(world):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    assert world.view(session.id).kind == "ready" and not world.view(session.id).in_terminal
+
+    world.manager.note_opened(session.id)
+    first = world.get(session.id).opened_at
+    assert first == world.now and world.view(session.id).kind == "open"
+    world.now = "2030-01-01T13:00:00Z"
+    world.manager.note_opened(session.id)                    # only the first time is recorded
+    assert world.get(session.id).opened_at == first
+    world.manager.note_opened("no-such-session")             # and a session that has gone is no error
+
+    running = describe(world.get(session.id), datetime(2030, 1, 1, 13, tzinfo=timezone.utc), in_terminal=True)
+    assert running.in_terminal and running.sentence.endswith("It is running in a terminal here.")
+    assert running.label == "Opened"                         # the label is its standing, as before
+
+    assert world.manager.also_in_desktop(session.id) is False
+    world.known_to_desktop.add(session.id)
+    assert world.manager.also_in_desktop(session.id) is True
+
+
 def test_open_passes_on_why_the_desktop_app_refused(world):
     session = world.manager.start(PR)
     world.finish(session.id)
