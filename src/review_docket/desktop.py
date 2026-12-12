@@ -36,7 +36,7 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from PySide6.QtCore import QByteArray, QEvent, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QEvent, QPointF, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF, QShortcut,
 )
@@ -58,6 +58,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import launcher
+
 APP_NAME = "Review Docket"
 LIST_SHARE = 0.42          # how much of the window the list takes until the divider is moved
 KEEP_OPEN = 12             # how many pull requests keep their tabs, unless the configuration says otherwise
@@ -70,7 +72,6 @@ CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a 
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
-ICON = Path(__file__).parent / "static" / "icon.svg"
 # A pull request's tabs, in the order they are shown, and what each is called. A pull request
 # that has not been opened before starts on the first.
 TABS = {"github": "GitHub", "claude": "Claude", "details": "Details"}
@@ -849,6 +850,15 @@ def _is_dark() -> bool:
     return scheme == Qt.ColorScheme.Dark
 
 
+def app_icon() -> QIcon:
+    """The app's icon: the full drawing as an SVG, sharp at any size, with a simpler one
+    for each small size. Qt uses a small one where the size matches and draws the SVG otherwise."""
+    icon = QIcon(str(launcher.ICONS / f"{launcher.NAME}.svg"))
+    for size, png in launcher.small_icons().items():
+        icon.addFile(str(png), QSize(size, size))
+    return icon
+
+
 def _house(colour: QColor) -> QIcon:
     """A small house, for the way home. Drawn here, in the colour of the words beside it,
     because the picture the style offers under that name is a folder."""
@@ -894,8 +904,8 @@ def run(
     """
     app = QApplication.instance() or QApplication(["review-docket"])
     app.setApplicationName(APP_NAME)
-    app.setDesktopFileName("review-docket")       # matches the launcher's file name, so the desktop pairs them
-    app.setWindowIcon(QIcon(str(ICON)))
+    app.setDesktopFileName(launcher.NAME)       # matches the launcher's file name, so the desktop pairs them
+    app.setWindowIcon(app_icon())
     window = DocketWindow(base, data_dir, keep_open, terminal_theme)
     window.show()
     if check is not None:

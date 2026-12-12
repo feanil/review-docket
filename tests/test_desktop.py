@@ -862,13 +862,29 @@ def test_the_loading_line_follows_the_pane_on_show(qt, tmp_path):
 
 
 @needs_qt
-def test_the_window_icon_is_a_real_picture(qt):
-    from PySide6.QtGui import QIcon
+def test_the_window_icon_has_a_drawing_of_its_own_for_each_small_size(qt):
+    from PySide6.QtGui import QIcon, QImage
 
-    from review_docket.desktop import ICON
+    from review_docket.desktop import app_icon
+    from review_docket.launcher import ICONS, small_icons
 
-    assert ICON.is_file()
-    assert not QIcon(str(ICON)).pixmap(64, 64).isNull()
+    def pixels(image: QImage) -> bytes:
+        converted = image.convertToFormat(QImage.Format.Format_RGBA8888)    # kept, so its memory lasts while it is read
+        return bytes(converted.constBits())
+
+    def differ(a: QImage, b: QImage) -> int:
+        assert a.size() == b.size()
+        return max(abs(x - y) for x, y in zip(pixels(a), pixels(b)))
+
+    icon, svg = app_icon(), QIcon(str(ICONS / "review-docket.svg"))
+    assert sorted(small_icons()) == [16, 22, 24, 32, 48]
+    for size, png in small_icons().items():
+        drawn = icon.pixmap(size, size).toImage()
+        assert differ(drawn, QImage(str(png))) <= 1, size                # the small drawing, give or take rounding
+        assert differ(drawn, svg.pixmap(size, size).toImage()) > 1, size  # not the full one shrunk
+    # Larger than that, the full drawing at the size asked for.
+    assert not icon.pixmap(256, 256).isNull()
+    assert differ(icon.pixmap(256, 256).toImage(), svg.pixmap(256, 256).toImage()) <= 1
 
 
 # ---------------------------------------------- a Claude review's terminal

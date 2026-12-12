@@ -12,3 +12,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 dist/
+
+# Mac app-bundle icons that icons/build_icons.py makes; nothing uses them until there is a bundle.
+icons/macos/

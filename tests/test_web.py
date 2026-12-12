@@ -291,7 +291,8 @@ def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
 
 def test_the_app_has_an_icon(site):
     client, _, _ = site
-    assert '<link rel="icon" type="image/svg+xml" href="/static/icon.svg">' in client.get("/").text
-    icon = client.get("/static/icon.svg")
+    # A browser shows it at the size of a tab, so the page names the drawing made for small sizes.
+    assert '<link rel="icon" type="image/svg+xml" href="/static/icons/review-docket-bold.svg">' in client.get("/").text
+    icon = client.get("/static/icons/review-docket-bold.svg")
     assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
     assert "<script" not in icon.text

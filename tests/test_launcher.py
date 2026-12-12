@@ -65,8 +65,8 @@ def test_the_entry_carries_the_terminals_path_and_the_window_s_own_name(tmp_path
     assert f"Path={tmp_path}" in lines
     # The window announces itself by this name, which is how the desktop knows the entry is the same application.
     assert "StartupWMClass=review-docket" in lines
-    icon = next(line for line in lines if line.startswith("Icon="))[5:]
-    assert Path(icon).is_file() and icon.endswith("icon.svg")
+    # The icon is a name in the desktop's icon theme, where install puts it; not a file in this checkout.
+    assert "Icon=review-docket" in lines
 
 
 def test_the_path_carried_along_is_the_terminals_own_with_each_folder_once():
@@ -86,21 +86,93 @@ def test_install_leaves_out_the_environment_it_is_running_in(tmp_path, a_config,
     assert "Exec=env PATH=/usr/bin:/bin " in launcher.install(a_config, environ=env).read_text()
 
 
-def test_install_writes_one_file_where_the_desktop_looks_and_remove_takes_it_away(tmp_path, a_config, monkeypatch):
+def installed(data: Path) -> list[str]:
+    """What is in a data folder, leaving out the index the desktop's own tool may write beside the launcher."""
+    return sorted(str(path.relative_to(data)) for path in data.rglob("*") if path.is_file() and path.name != "mimeinfo.cache")
+
+
+def test_install_writes_the_launcher_and_the_icon_where_the_desktop_looks_and_remove_takes_them_away(
+    tmp_path, a_config, monkeypatch
+):
     monkeypatch.setattr(sys, "platform", "linux")
-    env = {"XDG_DATA_HOME": str(tmp_path / "data"), "PATH": "/usr/bin:/bin"}
+    data = tmp_path / "data"
+    env = {"XDG_DATA_HOME": str(data), "PATH": "/usr/bin:/bin"}
     written = launcher.install(a_config, environ=env)
-    assert written == tmp_path / "data" / "applications" / "review-docket.desktop"
+    assert written == data / "applications" / "review-docket.desktop"
     text = written.read_text()
     assert f"--config {a_config}" in text and f"Path={a_config.parent}" in text
     assert "env PATH=/usr/bin:/bin " in text
-    assert sorted(path.name for path in (tmp_path / "data").rglob("*") if path.is_file()) in (
-        ["review-docket.desktop"], ["mimeinfo.cache", "review-docket.desktop"],      # the second is the desktop's own index
-    )
+    # The full drawing for any size, and the simpler one at each small size it was drawn for.
+    assert installed(data) == [
+        "applications/review-docket.desktop",
+        "icons/hicolor/16x16/apps/review-docket.png",
+        "icons/hicolor/22x22/apps/review-docket.png",
+        "icons/hicolor/24x24/apps/review-docket.png",
+        "icons/hicolor/32x32/apps/review-docket.png",
+        "icons/hicolor/48x48/apps/review-docket.png",
+        "icons/hicolor/scalable/apps/review-docket.svg",
+    ]
+    for where, source in launcher.theme_icons().items():
+        assert (data / "icons" / "hicolor" / where).read_bytes() == source.read_bytes()
 
     assert launcher.remove(environ=env) == written
-    assert not written.exists()
+    assert installed(data) == []
     assert launcher.remove(environ=env) is None
+
+
+def test_install_replaces_an_older_icon_and_remove_clears_one_left_without_its_launcher(tmp_path, a_config, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    data = tmp_path / "data"
+    env = {"XDG_DATA_HOME": str(data), "PATH": "/usr/bin:/bin"}
+    theme = data / "icons" / "hicolor"
+    # A size this copy of the app has no drawing for, from an older one; and someone else's icon beside it.
+    for old in (theme / "64x64" / "apps" / "review-docket.png", theme / "64x64" / "apps" / "another-app.png"):
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_bytes(b"old")
+    launcher.install(a_config, environ=env)
+    assert not (theme / "64x64" / "apps" / "review-docket.png").exists()
+    assert (theme / "64x64" / "apps" / "another-app.png").read_bytes() == b"old"
+
+    (data / "applications" / "review-docket.desktop").unlink()
+    assert launcher.remove(environ=env) is None                # there was no launcher to take away...
+    assert installed(data) == ["icons/hicolor/64x64/apps/another-app.png"]    # ...but its icon went all the same
+
+
+def test_an_icon_cache_that_is_there_is_brought_up_to_date_and_none_is_made(tmp_path, a_config, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    ran = []
+    monkeypatch.setattr(launcher, "_run", lambda tool, *arguments: ran.append([tool, *arguments]))
+    data = tmp_path / "data"
+    env = {"XDG_DATA_HOME": str(data), "PATH": "/usr/bin:/bin"}
+    theme = data / "icons" / "hicolor"
+
+    launcher.install(a_config, environ=env)
+    assert ran == [["update-desktop-database", str(data / "applications")]]
+
+    ran.clear()
+    (theme / "icon-theme.cache").write_bytes(b"")
+    launcher.remove(environ=env)
+    assert ran == [
+        ["update-desktop-database", str(data / "applications")],
+        ["gtk-update-icon-cache", "--quiet", "--force", "--ignore-theme-index", str(theme)],
+    ]
+
+
+def test_a_real_icon_cache_learns_of_the_icon(tmp_path, a_config, monkeypatch):
+    tool = shutil.which("gtk-update-icon-cache")
+    if tool is None:
+        pytest.skip("gtk-update-icon-cache is not installed")
+    monkeypatch.setattr(sys, "platform", "linux")
+    data = tmp_path / "data"
+    theme = data / "icons" / "hicolor"
+    # A cache made earlier, for another application's icon.
+    (theme / "48x48" / "apps").mkdir(parents=True)
+    shutil.copyfile(launcher.ICONS / "review-docket-48.png", theme / "48x48" / "apps" / "another-app.png")
+    subprocess.run([tool, "--quiet", "--force", "--ignore-theme-index", str(theme)], check=True)
+    assert b"review-docket" not in (theme / "icon-theme.cache").read_bytes()
+
+    launcher.install(a_config, environ={"XDG_DATA_HOME": str(data), "PATH": "/usr/bin:/bin"})
+    assert b"review-docket" in (theme / "icon-theme.cache").read_bytes()
 
 
 def test_the_file_passes_the_desktops_own_validator(tmp_path, a_config, monkeypatch):

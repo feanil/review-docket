@@ -93,11 +93,13 @@ every other row with tabs kept open carries a fainter one.
 
 **In your list of applications.** On a Linux desktop, `uv run review-docket launcher` adds
 Review Docket to the applications GNOME (or any other desktop) lists, with its own icon, so
-it starts and pins like anything else. It writes one file,
+it starts and pins like anything else. It writes
 `~/.local/share/applications/review-docket.desktop`, which records where this checkout and
 its `config.toml` are, and the `PATH` of the terminal you ran it from (a desktop starts
-applications with a shorter one, and the app needs `git`, `gh` and `claude`). Run it again
-if you move the folder; `uv run review-docket launcher --remove` takes it out.
+applications with a shorter one, and the app needs `git`, `gh` and `claude`). It also puts
+the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler drawing made
+for small sizes. Run it again if you move the folder; `uv run review-docket launcher --remove`
+takes both out.
 
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub tab is a browser view of its own, with
@@ -483,3 +485,10 @@ uv run pytest
 | `cli.py` | The `review-docket` command |
 
 `spikes/` holds throwaway experiments.
+
+`icons/` holds the drawings the app's icon is made from: a full one, and a simpler one for
+48 pixels and under. The window, the launcher and the pages' favicon all use the files that
+`icons/build_icons.py` makes from them in `src/review_docket/static/icons/`. After changing
+a drawing, run `uv run --extra desktop python icons/build_icons.py` and commit what it
+writes there. It also makes a Mac app-bundle icon in `icons/macos/`, which is not committed
+because nothing uses it yet.

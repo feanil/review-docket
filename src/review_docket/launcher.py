@@ -7,6 +7,11 @@ is installed now, so it has to be written again if the project folder moves.
 
 The window gives the desktop the same name as the file ("review-docket"), which
 is how a running window is matched to its entry: one icon, not two.
+
+The icon goes in the desktop's icon theme, under that same name. It is an SVG for
+any size, and a simpler drawing as a PNG for each small size, which the desktop
+uses where the size matches; an entry that named one file could only have the
+SVG. The files are copies, so the icon stays put if the project folder moves.
 """
 
 from __future__ import annotations
@@ -18,7 +23,8 @@ import sys
 from pathlib import Path
 
 NAME = "review-docket"
-ICON = Path(__file__).parent / "static" / "icon.svg"
+# The app's icon, as the desktop window and the web pages use it too. See icons/build_icons.py.
+ICONS = Path(__file__).parent / "static" / "icons"
 # Characters that make an argument need quoting on a launcher's Exec line.
 RESERVED = set(" \t\n\"'\\><~|&;$*?#()`")
 
@@ -27,10 +33,37 @@ class LauncherError(Exception):
     """The launcher could not be written. The message is for the user."""
 
 
+def data_home(environ: dict[str, str] | None = None) -> Path:
+    """The folder that holds this user's own launchers and icons."""
+    env = os.environ if environ is None else environ
+    return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
 def applications_dir(environ: dict[str, str] | None = None) -> Path:
     """Where this user's own launchers live."""
-    env = os.environ if environ is None else environ
-    return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    return data_home(environ) / "applications"
+
+
+def icon_theme_dir(environ: dict[str, str] | None = None) -> Path:
+    """Where this user's own icons live: the theme every other theme falls back to."""
+    return data_home(environ) / "icons" / "hicolor"
+
+
+def small_icons() -> dict[int, Path]:
+    """The icon's PNGs, each drawn for one small size, by that size in pixels."""
+    found = {}
+    for png in ICONS.glob(f"{NAME}-*.png"):
+        size = png.stem.rpartition("-")[2]
+        if size.isdigit():
+            found[int(size)] = png
+    return dict(sorted(found.items()))
+
+
+def theme_icons() -> dict[str, Path]:
+    """Where each of the icon's files goes in an icon theme's folder, and the file."""
+    placed = {f"scalable/apps/{NAME}.svg": ICONS / f"{NAME}.svg"}
+    placed.update({f"{size}x{size}/apps/{NAME}.png": png for size, png in small_icons().items()})
+    return placed
 
 
 def exec_argument(argument: str) -> str:
@@ -80,7 +113,7 @@ def carried_path(path: str, *, environment: str | None = None) -> str:
     return os.pathsep.join(kept)
 
 
-def entry(command: list[str], *, path: str, working_dir: Path, icon: Path = ICON) -> str:
+def entry(command: list[str], *, path: str, working_dir: Path) -> str:
     """The launcher file's contents.
 
     `path` is the PATH the app is started with. A desktop starts applications with
@@ -98,7 +131,7 @@ def entry(command: list[str], *, path: str, working_dir: Path, icon: Path = ICON
             "Comment=Pull requests waiting on you, with GitHub beside the list",
             f"Exec={line}",
             f"Path={value(working_dir)}",
-            f"Icon={value(icon)}",
+            f"Icon={NAME}",                   # a name in the icon theme, not a file; see install
             "Terminal=false",
             "Categories=Development;",
             "Keywords=GitHub;pull request;review;code review;",
@@ -119,14 +152,19 @@ def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path
         raise LauncherError(f"There is no configuration file at {config_path} for the launcher to use.")
     folder = applications_dir(env)
     target = folder / f"{NAME}.desktop"
+    theme = icon_theme_dir(env)
     text = entry(start_command(config_path), path=carried_path(env.get("PATH", os.defpath)), working_dir=config_path.parent)
     try:
+        _remove_icons(theme)                      # a size an older copy had and this one does not
+        for where, source in theme_icons().items():
+            (theme / where).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, theme / where)
         folder.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         target.chmod(0o644)
     except OSError as error:
-        raise LauncherError(f"Could not write {target}: {error}") from error
-    _refresh(folder)
+        raise LauncherError(f"Could not write {error.filename or target}: {error.strerror or error}") from error
+    _refresh(folder, theme)
     return target
 
 
@@ -134,21 +172,45 @@ def remove(*, environ: dict[str, str] | None = None) -> Path | None:
     """Take the launcher away again. Returns where it was, or None if there was none."""
     folder = applications_dir(environ)
     target = folder / f"{NAME}.desktop"
-    if not target.is_file():
-        return None
+    theme = icon_theme_dir(environ)
+    found = target.is_file()
     try:
-        target.unlink()
+        icons = _remove_icons(theme)
+        if found:
+            target.unlink()
     except OSError as error:
-        raise LauncherError(f"Could not remove {target}: {error}") from error
-    _refresh(folder)
-    return target
+        raise LauncherError(f"Could not remove {error.filename or target}: {error.strerror or error}") from error
+    if found or icons:
+        _refresh(folder, theme)
+    return target if found else None
 
 
-def _refresh(folder: Path) -> None:
-    """Nudge the desktop to reread its launchers. It usually notices unaided; this is belt and braces."""
-    tool = shutil.which("update-desktop-database")
-    if tool:
+def _remove_icons(theme: Path) -> int:
+    """Take this app's icon out of an icon theme's folder, at every size. Returns how many files went."""
+    gone = 0
+    for icon in theme.glob(f"*/apps/{NAME}.*"):
+        icon.unlink()
+        gone += 1
+    return gone
+
+
+def _refresh(folder: Path, theme: Path) -> None:
+    """Nudge the desktop to reread its launchers and icons. It usually notices unaided; this is belt and braces.
+
+    An icon theme's folder may hold a cache of what is in it, and a desktop can
+    trust that over the folder; so a cache that is there is brought up to date.
+    Without one the desktop reads the folder itself, and none is made.
+    """
+    _run("update-desktop-database", str(folder))
+    if (theme / "icon-theme.cache").is_file():
+        _run("gtk-update-icon-cache", "--quiet", "--force", "--ignore-theme-index", str(theme))
+
+
+def _run(tool: str, *arguments: str) -> None:
+    """Run one of the desktop's own tools if it is installed, and carry on whatever it says."""
+    found = shutil.which(tool)
+    if found:
         try:
-            subprocess.run([tool, str(folder)], capture_output=True, timeout=20, check=False)
+            subprocess.run([found, *arguments], capture_output=True, timeout=20, check=False)
         except (OSError, subprocess.SubprocessError):
             pass
