@@ -37,7 +37,8 @@ uv run review-docket read                    # have Claude read the conversation
 
 While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the config),
 and the page picks up the result by itself. A sync only refetches the details of pull
-requests that changed since the last one; `sync --full` refetches everything.
+requests that changed since the last one; `sync --full` refetches everything. Opening the
+desktop window stops a `serve` on the same port, since the window runs its own.
 
 ### The desktop window
 
@@ -83,8 +84,16 @@ every other row with tabs kept open carries a fainter one.
   you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub tabs,
   the terminals and the details each share another. All are saved as you change them and
   are there the next time you open the window.
-- **It serves itself.** The window runs the web app on a thread of its own, or joins one
-  that is already serving on the same port.
+- **It serves itself, and only while it is open.** The window runs the web app on a thread
+  of its own, and quitting stops it: its Claude terminals end (each session is kept, to
+  resume), and so does any reading Claude is doing, which picks up again in a later pass.
+  A review whose first pass is still running carries on, and the window takes it up again
+  the next time it opens.
+- **It takes over from `serve`.** A Review Docket already serving on the window's port, such
+  as a `review-docket serve` left running, is asked to stop, and the window serves in its
+  place. Two servers over the same data would each sync, have Claude read, and watch the
+  reviews. If the one on the port cannot be asked (a Review Docket from before this was
+  added), or something else has the port, the window says so and does not open.
 - **No white flash.** A tab that has not drawn its page yet is the colour that page is
   about to be (dark when your desktop is dark), and a thin line under the strip fills as
   the page loads.

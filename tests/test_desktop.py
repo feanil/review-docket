@@ -48,14 +48,61 @@ def listening():
 
 @pytest.fixture
 def fake_window(monkeypatch):
-    """Stand in for the Qt window, so that starting it can be tested without Qt."""
-    opened = []
+    """Stand in for the Qt window, so that starting it can be tested without Qt.
+
+    What the window opened on is listed; what it said in a dialog instead is in `.complaints`.
+    """
+    opened = Opened()
     module = types.ModuleType("review_docket.desktop")
     module.run = lambda base, data_dir, keep_open=12, terminal_theme="dark", check=None: (
         opened.append((base, data_dir, keep_open, check)) or 0
     )
+    module.complain = opened.complaints.append
     monkeypatch.setitem(sys.modules, "review_docket.desktop", module)
     return opened
+
+
+class Opened(list):
+    def __init__(self):
+        super().__init__()
+        self.complaints = []
+
+
+@pytest.fixture
+def standalone():
+    """A stand-in for `review-docket serve`: it answers as Review Docket does, and stops when asked to."""
+    servers = []
+
+    def start(stop_status: int = 202) -> int:
+        class Handler(Answer):
+            body = json.dumps({"generation": 0}).encode()
+
+            def do_POST(self):  # noqa: N802
+                self.send_response(stop_status)
+                self.end_headers()
+                if stop_status == 202 and self.path == "/quit":
+                    threading.Thread(target=server.shutdown).start()
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=lambda: (server.serve_forever(), server.server_close()), daemon=True).start()
+        servers.append(server)
+        return server.server_address[1]
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def fake_server(started):
+    """Stand in for serving the app from a thread, noting each server it would start."""
+    def serve(config, port, background_sync):
+        server = types.SimpleNamespace(port=port, background_sync=background_sync, stopped=False)
+        server.stop = lambda: setattr(server, "stopped", True)
+        started.append(server)
+        return server
+
+    return serve
 
 
 def free_port() -> int:
@@ -75,26 +122,44 @@ def test_who_is_serving_tells_this_app_from_anything_else(listening):
 def test_the_window_starts_its_own_server_and_stops_it_afterwards(tmp_path, monkeypatch, fake_window):
     config = parse_config({"desktop": {"keep_open": 5}}, base_dir=tmp_path)
     started = []
-
-    def serve(config, port, background_sync):
-        server = types.SimpleNamespace(should_exit=False, port=port, background_sync=background_sync)
-        started.append(server)
-        return server
-
-    monkeypatch.setattr(cli, "serve_in_background", serve)
+    monkeypatch.setattr(cli, "serve_in_background", fake_server(started))
     port = free_port()
     assert cli.run_app(config, port=port, background_sync=False) == 0
     assert fake_window == [(f"http://127.0.0.1:{port}", config.data_dir, 5, None)]
-    assert (started[0].port, started[0].background_sync, started[0].should_exit) == (port, False, True)
+    assert (started[0].port, started[0].background_sync, started[0].stopped) == (port, False, True)
 
 
-def test_the_window_joins_a_review_docket_that_is_already_serving(tmp_path, monkeypatch, fake_window, listening, capsys):
+def test_a_review_docket_already_serving_makes_way_for_the_windows_own(tmp_path, monkeypatch, fake_window, standalone, capsys):
+    """One left serving would outlive the window, so the window has it stop and serves for itself."""
+    config = parse_config({}, base_dir=tmp_path)
+    started = []
+    monkeypatch.setattr(cli, "serve_in_background", fake_server(started))
+    port = standalone()
+    assert cli.run_app(config, port=port, background_sync=True) == 0
+    assert [server.port for server in started] == [port] and started[0].stopped
+    assert fake_window[0][0] == f"http://127.0.0.1:{port}" and fake_window.complaints == []
+    assert "has stopped. The window runs its own now." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer, said", [
+    (501, "from before this version"),                # an older Review Docket, with no way to ask
+    (409, "window is already open"),                  # another window's server, with its own lock
+])
+def test_a_review_docket_that_will_not_stop_keeps_the_window_from_opening(tmp_path, monkeypatch, fake_window, standalone, answer, said):
     config = parse_config({}, base_dir=tmp_path)
     monkeypatch.setattr(cli, "serve_in_background", lambda *args: pytest.fail("it must not start a second server"))
-    port = listening({"generation": 0})
-    assert cli.run_app(config, port=port, background_sync=True) == 0
+    port = standalone(stop_status=answer)
+    assert cli.run_app(config, port=port, background_sync=True) == 1
+    assert fake_window == [] and len(fake_window.complaints) == 1 and said in fake_window.complaints[0]
+
+
+def test_a_self_check_uses_the_review_docket_already_serving_and_stops_nothing(tmp_path, monkeypatch, fake_window, listening):
+    """A check is a look at the window. It must never stop the app someone is using."""
+    config = parse_config({}, base_dir=tmp_path)
+    monkeypatch.setattr(cli, "serve_in_background", lambda *args: pytest.fail("it must not start a second server"))
+    port = listening({"generation": 0})                # answers no POST: asking it to stop would fail the run
+    assert cli.run_app(config, port=port, background_sync=True, check=str(tmp_path / "window.png")) == 0
     assert fake_window[0][0] == f"http://127.0.0.1:{port}"
-    assert "already serving" in capsys.readouterr().out
 
 
 def test_the_window_will_not_point_at_someone_elses_server(tmp_path, fake_window, listening, capsys):
@@ -102,7 +167,8 @@ def test_the_window_will_not_point_at_someone_elses_server(tmp_path, fake_window
     port = listening({"hello": "world"})
     assert cli.run_app(config, port=port, background_sync=True) == 1
     assert fake_window == []
-    assert f"something else is using port {port}" in capsys.readouterr().err
+    assert f"Something else is using port {port}" in capsys.readouterr().err
+    assert f"Something else is using port {port}" in fake_window.complaints[0]      # said where it can be seen
 
 
 def test_without_the_optional_extra_it_says_how_to_get_it(tmp_path, monkeypatch, capsys):
@@ -111,15 +177,18 @@ def test_without_the_optional_extra_it_says_how_to_get_it(tmp_path, monkeypatch,
     assert "uv sync --extra desktop" in capsys.readouterr().err
 
 
-def test_the_app_can_be_served_from_a_thread(tmp_path):
-    """The window needs the main thread for itself, so the web app has to run beside it."""
+def test_the_app_can_be_served_from_a_thread_and_stopped_with_the_window(tmp_path):
+    """The window needs the main thread for itself, so the web app has to run beside it, and end with it."""
     config = parse_config({}, base_dir=tmp_path)
     port = free_port()
     server = cli.serve_in_background(config, port, background_sync=False)
     try:
         assert cli.who_is_serving(port) == "docket"
+        assert cli.ask_to_quit(port, wait=1) is not None            # the window's own server is not asked away
     finally:
-        server.should_exit = True
+        server.stop()
+    # Stopping waits for the app to wind down, so nothing of it is left once it returns.
+    assert not server.thread.is_alive() and cli.who_is_serving(port) is None
 
 
 # ------------------------------------------------------------ the window itself

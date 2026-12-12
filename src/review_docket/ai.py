@@ -504,12 +504,43 @@ class Answer:
 class ClaudeAnalyst:
     """Asks Claude through Claude Code, with the login already on this machine."""
 
-    def __init__(self, command: str = "claude", model: str = "haiku", effort: str = "low", cwd=None, run=subprocess.run) -> None:
+    def __init__(self, command: str = "claude", model: str = "haiku", effort: str = "low", cwd=None, run=None) -> None:
         self.command = command
         self.model = model
         self.effort = effort
         self.cwd = cwd
-        self._run = run
+        self._run = run or self._run_stoppably
+        self._lock = threading.Lock()
+        self._running: set[subprocess.Popen] = set()
+        self._stopped = False
+
+    def stop(self) -> None:
+        """End every question under way, and refuse any more. For when the app is closing."""
+        with self._lock:
+            self._stopped = True
+            running = list(self._running)
+        for process in running:
+            process.kill()
+
+    def _run_stoppably(self, arguments: list[str], *, input: str, timeout: float, cwd, env, **_ignored):
+        """What `subprocess.run` does, except that `stop` can end it from another thread."""
+        with self._lock:
+            if self._stopped:
+                raise AnalystError("The app is closing.")
+            process = subprocess.Popen(
+                arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env,
+            )
+            self._running.add(process)
+        try:
+            stdout, stderr = process.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            with self._lock:
+                self._running.discard(process)
+        return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
 
     def arguments(self) -> list[str]:
         return [
@@ -606,6 +637,18 @@ class ReadingPass:
             config.sessions.claude, config.ai.model, config.ai.effort, cwd=str(config.data_dir)
         )
         self._now = clock
+        self._stopped = threading.Event()
+
+    def stop(self) -> None:
+        """Stop the pass: ask about nothing more, and end the questions under way.
+
+        Nothing is written down for a pull request whose reading was cut short: it
+        is simply read in a later pass.
+        """
+        self._stopped.set()
+        stop = getattr(self.analyst, "stop", None)
+        if stop is not None:
+            stop()
 
     def due(self, *, only: str | None = None, force: bool = False) -> tuple[list[Case], PassStats]:
         """Work out which pull requests need reading, and bring the rest up to date without a call."""
@@ -649,13 +692,15 @@ class ReadingPass:
         tally = {"answered": 0, "failed": 0, "stopped": False}
 
         def ask(case: Case) -> Answer | None:
-            """Ask about one pull request, unless the pass has already given up."""
+            """Ask about one pull request, unless the pass has already given up or been stopped."""
             with lock:
-                if tally["stopped"]:
+                if tally["stopped"] or self._stopped.is_set():
                     return None
             try:
                 answer = self.analyst.ask(case.prompt(today))
             except AnalystError:
+                if self._stopped.is_set():
+                    return None              # cut short, not a failure of Claude's
                 with lock:
                     tally["failed"] += 1
                     # Nothing has worked: it is the setup, not the pull requests. Stop spending time on it.

@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QSizePolicy,
     QSplitter,
@@ -914,6 +915,14 @@ def run(
     code = app.exec()
     window.release()
     return code
+
+
+def complain(message: str) -> None:
+    """Say why the window could not open, in a dialog. Opened from the desktop, nobody sees what it prints."""
+    app = QApplication.instance() or QApplication(["review-docket"])
+    app.setApplicationName(APP_NAME)
+    app.setWindowIcon(app_icon())
+    QMessageBox.warning(None, APP_NAME, message)
 
 
 def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:

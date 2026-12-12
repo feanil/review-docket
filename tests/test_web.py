@@ -224,6 +224,53 @@ def test_a_failed_sync_is_reported_not_raised(tmp_path):
     assert "Nothing has been fetched yet" in client.get("/").text
 
 
+def test_stopping_with_the_app_ends_a_reading_pass_and_starts_nothing_more(tmp_path, monkeypatch):
+    import threading
+
+    from review_docket import web
+    from review_docket.ai import PassStats
+
+    began, stopped = threading.Event(), threading.Event()
+
+    class Reading:
+        def __init__(self, config, conn):
+            pass
+
+        def stop(self):
+            stopped.set()
+
+        def run(self, **_):
+            began.set()
+            stopped.wait(5)
+            return PassStats()
+
+    monkeypatch.setattr(web, "ReadingPass", Reading)
+    manager = SyncManager(parse_config({"ai": {"enabled": True}}, base_dir=tmp_path), run=lambda full: "ok")
+    assert manager.start_read() and began.wait(5)
+    manager.start()                                   # queued behind the reading
+    manager.stop()
+    assert stopped.is_set()
+    for _ in range(200):
+        if not manager.snapshot(None)["running"]:
+            break
+        threading.Event().wait(0.01)
+    assert not manager.snapshot(None)["running"]      # the queued sync never ran
+    assert manager.start() is False and manager.start_read() is False
+
+
+def test_only_a_server_started_on_its_own_can_be_asked_to_stop(tmp_path):
+    config = parse_config({}, base_dir=tmp_path)
+    windows = TestClient(create_app(config, background_sync=False, allowed_hosts=("testserver",)))
+    refused = windows.post("/quit")
+    assert refused.status_code == 409 and "Close the window" in refused.text
+
+    asked = []
+    served = TestClient(create_app(config, background_sync=False, allowed_hosts=("testserver",), on_quit=lambda: asked.append(1)))
+    # Not from a page on another site, which a browser would let it try.
+    assert served.post("/quit", headers={"Origin": "https://example.com"}).status_code == 403 and asked == []
+    assert served.post("/quit").status_code == 202 and asked == [1]
+
+
 def test_the_top_bar_has_search_at_the_left_and_sync_at_the_right_and_no_name(site):
     client, _, _ = site
     html = client.get("/").text

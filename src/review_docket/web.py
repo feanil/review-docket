@@ -71,6 +71,7 @@ class SyncManager:
         self._jobs: list[tuple] = []
         self._current: tuple | None = None
         self._stop = threading.Event()
+        self._reading: ReadingPass | None = None     # the reading pass under way, to stop it with the app
         self.error: str | None = None
         self.finished_at: str | None = None
         self.summary: str | None = None
@@ -94,7 +95,7 @@ class SyncManager:
 
     def _enqueue(self, job: tuple) -> bool:
         with self._lock:
-            if job in self._jobs or job == self._current:
+            if self._stop.is_set() or job in self._jobs or job == self._current:
                 return False
             self._jobs.append(job)
             if self._current is not None:
@@ -129,7 +130,7 @@ class SyncManager:
             self.finished_at = db.utc_now()
         if self.error is None and self.config.ai.enabled and self.config.ai.after_sync:
             with self._lock:
-                if not any(job[0] == "read" and job[1] is None for job in self._jobs):
+                if not self._stop.is_set() and not any(job[0] == "read" and job[1] is None for job in self._jobs):
                     self._jobs.insert(0, ("read", None, False))
 
     def _do_read(self, only: str | None, force: bool) -> None:
@@ -155,9 +156,16 @@ class SyncManager:
 
     def _read_with_claude(self, only: str | None, force: bool, progress):
         conn = db.connect(self.config.cache_db_path)
+        reading = ReadingPass(self.config, conn)
         try:
-            return ReadingPass(self.config, conn).run(only=only, force=force, progress=progress)
+            with self._lock:
+                self._reading = reading
+            if self._stop.is_set():          # stopped while the pass was being set up
+                reading.stop()
+            return reading.run(only=only, force=force, progress=progress)
         finally:
+            with self._lock:
+                self._reading = None
             conn.close()
 
     def snapshot(self, last_sync: str | None) -> dict:
@@ -190,7 +198,17 @@ class SyncManager:
         threading.Thread(target=loop, daemon=True, name="review-docket-sync-timer").start()
 
     def stop(self) -> None:
-        self._stop.set()
+        """Stop for good, as the app closes: no more syncs, nothing queued, and no more reading.
+
+        A sync under way is left to finish or be cut off with the process: what it
+        writes is written whole or not at all.
+        """
+        with self._lock:
+            self._stop.set()
+            self._jobs.clear()
+            reading = self._reading
+        if reading is not None:
+            reading.stop()
 
 
 def _is_older_than(timestamp: str | None, minutes: int) -> bool:
@@ -210,7 +228,9 @@ def create_app(
     watch_sessions: bool = True,
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
     clock=None,
+    on_quit=None,
 ) -> FastAPI:
+    """The web app. `on_quit`, if given, stops the server it runs in: see the /quit route."""
     manager = sync_manager or SyncManager(config)
     sessions = session_manager or SessionManager(config)
     terminals = terminal_manager or TerminalManager(sessions)
@@ -632,6 +652,21 @@ def create_app(
         else:
             response.delete_cookie(SENSITIVE_COOKIE)
         return response
+
+    @app.post("/quit")
+    def quit_serving():
+        """Stop serving, if this server may be stopped that way. One started by `review-docket serve` may.
+
+        The desktop window asks this of a Review Docket it finds on its port, so that
+        its own server can take the port and end when the window does. The window's
+        own server says no: closing the window is the way to stop that one.
+        """
+        if on_quit is None:
+            return PlainTextResponse(
+                "This Review Docket belongs to the desktop window. Close the window to stop it.", status_code=409
+            )
+        on_quit()
+        return PlainTextResponse("Stopping.", status_code=202)
 
     @app.post("/sync")
     async def sync(request: Request):

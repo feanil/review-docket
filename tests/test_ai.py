@@ -1,5 +1,7 @@
 import json
 import subprocess
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -252,6 +254,54 @@ def test_a_pass_reads_what_changed_and_nothing_else(tmp_path):
     third = ReadingPass(config, conn, analyst).run()
     assert (third.read, third.unchanged) == (1, 1)
     assert "Ping?" in analyst.prompts[-1]
+
+
+def test_a_pass_that_is_stopped_asks_nothing_more_and_writes_down_nothing_it_cut_short(tmp_path):
+    config, conn, _ = a_cache(tmp_path, parallel=1)
+    stopped = []
+
+    class StoppedPartWay(FakeAnalyst):
+        def ask(self, prompt):
+            self.prompts.append(prompt)
+            reading.stop()                        # the app closes while Claude is reading this one
+            raise AnalystError("Claude Code exited with status -9 and no explanation.")
+
+        def stop(self):
+            stopped.append(True)
+
+    analyst = StoppedPartWay()
+    reading = ReadingPass(config, conn, analyst)
+    stats = reading.run()
+    assert len(analyst.prompts) == 1 and stopped == [True]        # the question under way was ended too
+    assert (stats.read, stats.failed) == (0, 0)
+    assert load_verdicts(conn) == {}                              # read again in a later pass, not marked failed
+
+
+def test_stopping_the_analyst_ends_the_question_under_way(tmp_path):
+    slow = tmp_path / "claude"
+    slow.write_text("#!/bin/sh\nexec sleep 30\n")
+    slow.chmod(0o755)
+    analyst = ClaudeAnalyst(str(slow))
+    failed = []
+
+    def ask():
+        try:
+            analyst.ask("the case")
+        except AnalystError as error:
+            failed.append(str(error))
+
+    asking = threading.Thread(target=ask)
+    asking.start()
+    for _ in range(100):                          # wait until Claude Code is running
+        if analyst._running:
+            break
+        time.sleep(0.02)
+    began = time.monotonic()
+    analyst.stop()
+    asking.join(5)
+    assert not asking.is_alive() and time.monotonic() - began < 5 and failed
+    with pytest.raises(AnalystError, match="closing"):
+        analyst.ask("another")                    # and nothing more is asked once stopped
 
 
 def test_a_reading_goes_out_of_date_when_the_pull_request_changes(tmp_path):

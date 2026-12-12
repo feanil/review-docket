@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -166,9 +167,17 @@ def run_serve(config: Config, *, port: int | None, background_sync: bool) -> int
     from .web import create_app
 
     port = port or config.server.port
+    server = None
+
+    def make_way() -> None:
+        print("The desktop window is opening and runs a server of its own, so this one is stopping.", file=sys.stderr)
+        server.should_exit = True
+
     print(f"Serving on http://127.0.0.1:{port}  (Ctrl+C to stop)")
     # Loopback only: the cache can hold sensitive pull requests.
-    uvicorn.run(create_app(config, background_sync=background_sync), host="127.0.0.1", port=port, log_level="warning")
+    app = create_app(config, background_sync=background_sync, on_quit=make_way)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=5))
+    server.run()
     return 0
 
 
@@ -225,12 +234,21 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
     base = f"http://127.0.0.1:{port}"
     server = None
     already = who_is_serving(port)
-    if already == "docket":
+    joined = already == "docket" and bool(check)
+    if joined:
+        # A self-check is a look at the window, and must never stop the app someone is using.
         print(f"Using the Review Docket that is already serving at {base}.")
+    elif already == "docket":
+        # The window's server is its own, and ends with it. One left serving on its port, by
+        # `review-docket serve` say, makes way: two servers over the same data would each sync,
+        # read and watch the reviews.
+        problem = ask_to_quit(port)
+        if problem:
+            return _cannot_open(desktop, problem, check)
+        print(f"The Review Docket that was serving at {base} has stopped. The window runs its own now.")
     elif already == "other":
-        print(f"error: something else is using port {port}. Stop it, or choose another with --port.", file=sys.stderr)
-        return 1
-    else:
+        return _cannot_open(desktop, f"Something else is using port {port}. Stop it, or choose another port with --port.", check)
+    if not joined:
         server = serve_in_background(config, port, background_sync)
     try:
         return desktop.run(
@@ -239,7 +257,38 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
         )
     finally:
         if server is not None:
-            server.should_exit = True
+            server.stop()
+
+
+def _cannot_open(desktop, problem: str, check: str | None) -> int:
+    """Say why the window cannot open: on the terminal, and in a dialog for whoever opened it from their desktop."""
+    print(f"error: {problem}", file=sys.stderr)
+    if not check:                   # a self-check has nobody to close a dialog
+        desktop.complain(problem)
+    return 1
+
+
+def ask_to_quit(port: int, wait: float = 20.0) -> str | None:
+    """Ask the Review Docket serving on a local port to stop, and wait until it has. Returns what went wrong, if anything."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/quit", method="POST", data=b"")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            answer.read()
+    except urllib.error.HTTPError as error:
+        if error.code == 409:
+            return f"Review Docket's window is already open, serving at http://127.0.0.1:{port}."
+        return (
+            f"A Review Docket from before this version is serving at http://127.0.0.1:{port}, and cannot be asked "
+            "to stop. It may be a review-docket serve left running in a terminal. Stop it, then open the window again."
+        )
+    except OSError as error:
+        return f"Could not ask the Review Docket at http://127.0.0.1:{port} to stop: {error}"
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if who_is_serving(port) is None:
+            return None
+        time.sleep(0.2)
+    return f"The Review Docket at http://127.0.0.1:{port} was asked to stop, but has not."
 
 
 def hold_window_lock(config: Config):
@@ -276,24 +325,43 @@ def who_is_serving(port: int) -> str | None:
     return "docket" if isinstance(said, dict) and "generation" in said else "other"
 
 
-def serve_in_background(config: Config, port: int, background_sync: bool):
+class BackgroundServer:
+    """The web app, served from a thread of this process for as long as the process wants it."""
+
+    def __init__(self, server, thread: threading.Thread) -> None:
+        self.server = server
+        self.thread = thread
+
+    def stop(self, wait: float = 20.0) -> None:
+        """Stop serving, and wait while the app winds down: its terminals end, and so does any reading.
+
+        Without the wait the process would exit around a server still shutting down,
+        and what the app does on its way out would be cut off.
+        """
+        self.server.should_exit = True
+        self.thread.join(wait)
+
+
+def serve_in_background(config: Config, port: int, background_sync: bool) -> BackgroundServer:
     """Run the web app on a thread of this process, and return once it is answering."""
     import uvicorn
 
     from .web import create_app
 
     # Loopback only, as with `serve`: the cache can hold sensitive pull requests.
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(config, background_sync=background_sync), host="127.0.0.1", port=port, log_level="warning")
-    )
+    server = uvicorn.Server(uvicorn.Config(
+        create_app(config, background_sync=background_sync), host="127.0.0.1", port=port, log_level="warning",
+        timeout_graceful_shutdown=5,
+    ))
     thread = threading.Thread(target=server.run, daemon=True, name="review-docket-server")
     thread.start()
     deadline = time.monotonic() + 15
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
         time.sleep(0.05)
     if not server.started:
+        server.should_exit = True
         raise ConfigError(f"The app's own server did not start on port {port}.")
-    return server
+    return BackgroundServer(server, thread)
 
 
 def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
