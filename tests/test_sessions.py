@@ -760,3 +760,155 @@ def test_a_failed_first_pass_posts_nothing(world):
     world.draft(session.id)
     world.finish(session.id, code=1, is_error=True, subtype="error_during_execution")
     assert world.get(session.id).state == "failed" and world.posted == []
+
+
+# ------------------------------------------------------------ sessions GitHub names
+
+MINE = "11111111-1111-4111-8111-111111111111"
+REVIEWED = "22222222-2222-4222-8222-222222222222"
+THEIRS = "33333333-3333-4333-8333-333333333333"
+COPIED = "44444444-4444-4444-8444-444444444444"
+ELSEWHERE = "55555555-5555-4555-8555-555555555555"
+
+
+def usage_block(session_id, newline="\n"):
+    """The end of a description or review as Claude writes it, naming the session that did the work."""
+    return newline.join([
+        "Fixes the parser.", "", "---", "", "<details>", "<summary>Claude usage details</summary>", "",
+        "Claude wrote the code and ran these on abc1234:", "", "- pytest: 12 passed.", "",
+        "Model: Claude Opus 5.5 (`claude-opus-5-5`)", "", f"Session: `{session_id}`", "", "</details>",
+    ])
+
+
+def a_transcript(world, tmp_path, session_id, *, ended="2029-12-30T10:00:00.000Z"):
+    """A session of mine on this machine: it began in a folder of its own, and ended a turn having written 100K tokens."""
+    cwd = tmp_path / "work" / session_id[:4]
+    cwd.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "transcripts" / f"{session_id}.jsonl"
+    path.parent.mkdir(exist_ok=True)
+    lines = [
+        {"type": "user", "cwd": str(cwd), "timestamp": "2029-12-30T09:00:00.500Z", "message": {"content": "Open a pull request for it."}},
+        {"type": "assistant", "cwd": str(cwd), "timestamp": ended,
+         "message": {"id": "m1", "model": "claude-opus-5-5", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": "Opened it."}], "usage": {"output_tokens": 100_000}}},
+    ]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    world.transcripts[session_id] = path
+    return cwd
+
+
+def a_cache(*prs):
+    """The GitHub cache after a sync, with me as the viewer. Each PR is (node, how it was found)."""
+    from review_docket import db
+    from review_docket.sync import Syncer
+
+    from .fakes import FakeGitHub
+
+    github = FakeGitHub()
+    for node, found_by in prs:
+        github.add_pr(node, found_by)
+    conn = db.connect_memory()
+    Syncer(parse_config({}, base_dir=Path("/nonexistent")), conn, github).run()
+    return conn
+
+
+def naming_world(world, tmp_path):
+    """My own pull request names the session that opened it. Alice's names one in my review, one in Bob's, and one in her description."""
+    from .fakes import pr_node
+    from .test_ai import review
+
+    for session_id in (MINE, REVIEWED, THEIRS, COPIED):
+        a_transcript(world, tmp_path, session_id)
+    return a_cache(
+        (pr_node("PR11", "acme/widgets", 11, author={"login": "me"}, viewerDidAuthor=True, body=usage_block(MINE, "\r\n")), "author:@me"),
+        (pr_node(
+            "PR12", "acme/widgets", 12, body=usage_block(COPIED),
+            timelineItems={"totalCount": 3, "nodes": [
+                review("E1", "me", "2029-12-30T10:00:00Z", "COMMENTED", usage_block(REVIEWED)),
+                review("E2", "bob", "2029-12-30T11:00:00Z", "COMMENTED", usage_block(THEIRS)),
+                review("E3", "me", "2029-12-30T12:00:00Z", "COMMENTED", usage_block(ELSEWHERE)),
+            ]},
+        ), "reviewed-by:@me"),
+    )
+
+
+def test_a_session_that_your_pull_request_or_your_review_names_joins_its_list(world, tmp_path):
+    conn = naming_world(world, tmp_path)
+    # Only my own description and my own reviews count, and only for a session on this machine.
+    assert world.manager.find_named(conn) == [MINE, REVIEWED]
+    assert {pr_id: [s.id for s in found] for pr_id, found in world.manager.store.by_pr().items()} == {"PR11": [MINE], "PR12": [REVIEWED]}
+
+    session = world.get(MINE)
+    assert (session.repo, session.number, session.found_in, session.state) == ("acme/widgets", 11, "description", "finished")
+    assert (session.created_at, session.finished_at) == ("2029-12-30T09:00:00Z", "2029-12-30T10:00:00Z")
+    view = world.view(MINE)
+    assert (view.kind, view.label, view.needs_you, view.found_in) == ("open", "Your session", False, "description")
+    assert view.sentence == "Named in this pull request's description. Claude last worked in it 2d ago."
+    assert view.how == "A session of yours, with claude-opus-5-5"
+    assert view.cost == "about $2.00"                    # 100K output tokens at $20 a million
+    assert view.can_open and view.can_show and not view.can_post
+    assert world.view(REVIEWED).sentence.startswith("Named in a review of yours.")
+
+    # It carries on where it ran, with the model it used, and nothing a profile of this app would add.
+    command, cwd = world.manager.terminal_command(MINE)
+    assert command == ["claude", "--resume", MINE, "--model", "claude-opus-5-5"]
+    assert cwd == Path(session.cwd) and cwd.name == MINE[:4]
+
+    # Looking again finds nothing new.
+    assert world.manager.find_named(conn) == []
+
+
+def test_a_found_session_follows_what_happens_in_it_after(world, tmp_path):
+    conn = naming_world(world, tmp_path)
+    world.manager.find_named(conn)
+    with world.transcripts[MINE].open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T11:00:00.000Z", words="Now address the review."))
+        handle.write(transcript_line("assistant", "2030-01-01T11:59:00.000Z", stop="tool_use", tool=True, usage={"output_tokens": 50_000}))
+    world.manager.tick(transcripts=True, named=False)
+    view = world.view(MINE)
+    assert (view.kind, view.label) == ("working", "Claude working")
+    assert view.cost == "about $3.00"                    # and the new turn's tokens are counted on top
+
+
+def test_a_stack_written_by_one_session_lists_it_under_each_pull_request(world, tmp_path):
+    from .fakes import pr_node
+    from .test_ai import review
+
+    a_transcript(world, tmp_path, MINE)
+    started = world.manager.start(PR)                    # a review started here, for PR1
+    conn = a_cache(
+        (pr_node("PR11", "acme/widgets", 11, author={"login": "me"}, viewerDidAuthor=True, body=usage_block(MINE)), "author:@me"),
+        (pr_node("PR13", "acme/widgets", 13, author={"login": "me"}, viewerDidAuthor=True, body=usage_block(MINE)), "author:@me"),
+        (pr_node("PR14", "acme/widgets", 14, timelineItems={"totalCount": 1, "nodes": [
+            review("E1", "me", "2029-12-30T10:00:00Z", "COMMENTED", usage_block(started.id)),
+        ]}), "reviewed-by:@me"),
+    )
+    assert world.manager.find_named(conn) == [MINE]
+    by_pr = world.manager.store.by_pr()
+    assert [(s.id, s.found_in) for s in by_pr["PR11"]] == [(MINE, "description")]
+    assert [(s.id, s.found_in) for s in by_pr["PR13"]] == [(MINE, "description")]
+    # A review started here and named in a review of another pull request is listed under that one too.
+    assert [(s.id, s.found_in) for s in by_pr["PR14"]] == [(started.id, "review")]
+    assert [(s.id, s.found_in) for s in by_pr["PR1"]] == [(started.id, None)]
+
+
+def test_a_session_you_took_off_the_list_is_not_brought_back(world, tmp_path):
+    conn = naming_world(world, tmp_path)
+    world.manager.find_named(conn)
+    world.manager.remove(MINE)
+    assert world.get(MINE) is None
+    assert world.manager.find_named(conn) == []
+    assert world.get(MINE) is None and "PR11" not in world.manager.store.by_pr()
+
+
+def test_the_watcher_looks_on_github_now_and_then_and_only_with_a_cache(world, tmp_path):
+    conn = naming_world(world, tmp_path)
+    looked = []
+    world.manager.find_named = lambda: looked.append(world.manager._ticks)
+    for _ in range(61):
+        world.manager.tick()
+    assert looked == [1, 31, 61]
+    # With no cache yet, there is nothing to look in, and nothing is made.
+    del world.manager.find_named
+    assert world.manager.find_named() == [] and not world.config.cache_db_path.exists()
+    conn.close()

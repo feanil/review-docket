@@ -367,3 +367,61 @@ def test_bundled_copies_are_listed_newest_first(tmp_path):
         binary.chmod(0o755)
     found = claude.bundled_claudes(tmp_path)
     assert [path.split("/")[-3] for path in found] == ["2.1.400", "2.1.335", "2.1.99"]
+
+
+# ------------------------------------------------------------ sessions named on GitHub
+
+ONE = "6db8e408-6e67-4b78-b1f3-04d3adb48dc6"
+TWO = "11111111-2222-4333-8444-555555555555"
+
+
+def test_a_session_is_named_on_a_line_of_its_own_in_a_usage_block():
+    body = "\r\n".join([
+        "Fixes the parser.", "", "---", "", "<details>", "<summary>Claude usage details</summary>", "",
+        "Claude wrote the code and ran these on abc1234:", "", "- pytest: 12 passed.", "",
+        "Model: Claude Opus 5.5 (`claude-opus-5-5`)", "", f"Session: `{ONE}`", "", "</details>",
+    ])
+    assert claude.sessions_named_in(body) == [ONE]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [f"Session: {ONE}", f"session: `{ONE.upper()}`", f"Claude session: `{ONE}`", f"Session ID: `{ONE}`  ", f"> Session: `{ONE}`"],
+)
+def test_the_session_line_is_read_however_it_is_dressed(line):
+    assert claude.sessions_named_in(f"Before.\n{line}\nAfter.") == [ONE]
+
+
+def test_only_a_session_line_names_a_session():
+    text = (
+        f"This follows on from `{TWO}`, and the session {TWO} is mentioned in passing.\n"
+        f"Session: `{ONE}` and something else on the same line\n"
+        f"Session: `{ONE}`\nSession: `{TWO}`\nSession: `{ONE}`\n"
+    )
+    # Each once, in the order they come, and nothing from a sentence that only mentions one.
+    assert claude.sessions_named_in(text) == [ONE, TWO]
+    assert claude.sessions_named_in(None) == [] and claude.sessions_named_in("Session: `not-an-id`") == []
+
+
+def test_a_transcript_says_where_and_when_its_session_began_and_what_it_used(tmp_path):
+    path = tmp_path / f"{ONE}.jsonl"
+    lines = [
+        {"type": "summary", "summary": "Parser fix"},
+        {"type": "user", "cwd": "/work/widgets", "timestamp": "2030-01-01T09:00:00.250Z", "message": {"content": "Fix it."}},
+        {"type": "assistant", "cwd": "/work/widgets", "timestamp": "2030-01-01T09:05:00.000Z",
+         "message": {"id": "m1", "model": "claude-opus-5-5", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": "Done."}], "usage": {"output_tokens": 50_000}}},
+    ]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    helper = tmp_path / ONE / "subagents" / "agent-1.jsonl"
+    helper.parent.mkdir(parents=True)
+    helper.write_text(json.dumps({"type": "assistant", "isSidechain": True, "timestamp": "2030-01-01T09:02:00.000Z",
+                                  "message": {"id": "h1", "model": "claude-haiku-5-5", "content": [], "usage": {"output_tokens": 1000}}}) + "\n")
+
+    transcript = claude.read_transcript(path)
+    assert (transcript.cwd, transcript.began_at) == ("/work/widgets", "2030-01-01T09:00:00.250Z")
+    reading = transcript.reading
+    assert (reading.model, reading.last_at, reading.last_kind) == ("claude-opus-5-5", "2030-01-01T09:05:00.000Z", "ended")
+    # Its helpers' tokens count toward what it cost.
+    assert set(reading.usage) == {"claude-opus-5-5", "claude-haiku-5-5"}
+    assert claude.read_transcript(tmp_path / "gone.jsonl").cwd is None

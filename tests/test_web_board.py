@@ -708,3 +708,24 @@ def test_the_list_command_groups_by_advisory_too(tmp_path, capsys):
     asked.show_sensitive = True
     assert cli.run_list(conn, config, store, asked) == 0
     assert "GHSA-2c4f-9xq7-w3hp in openedx/openedx-core (2)" in capsys.readouterr().out
+
+
+def test_only_a_review_started_here_moves_a_row_into_your_turn(tmp_path):
+    """A session GitHub names did its work where GitHub can see it. A review started here is one in hand."""
+    from review_docket.sessions import SessionStore
+
+    _, config, conn = some_waits(tmp_path)
+    sessions = SessionStore(config.sessions_db_path)
+    common = dict(pr_id="PR3", repo=CORE, number=3, name="", profile="", profile_label="", model="opus", effort="",
+                  permission_mode="", state="finished", cwd=str(tmp_path), created_at="2026-12-11T10:00:00Z",
+                  started_at="2026-12-11T10:00:00Z", finished_at="2026-12-11T11:00:00Z")
+    store = StateStore(config.state_dir, config.local_state_dir)
+
+    def lane_of_pr3():
+        board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
+        return next(found.key for found in board.lanes for group in found.groups for row in group.rows if row.id == "PR3")
+
+    sessions.add(id="found", found_in="review", **common)
+    assert lane_of_pr3() == "not_started"
+    sessions.add(id="here", **common)
+    assert lane_of_pr3() == "your_turn"

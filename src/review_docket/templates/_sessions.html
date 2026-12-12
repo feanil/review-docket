@@ -7,7 +7,7 @@
   <li class="session session-{{ session.kind }}">
     <p class="session-state"><span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>{% if session.cost %}<span class="session-cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}</p>
     <p>{{ session.sentence }}</p>
-    <p class="fine">{{ session.profile }}, with {{ session.model }} at {{ session.effort }} effort. Started {{ session.started }} ago.</p>
+    <p class="fine">{{ session.how }}. Started {{ session.started }} ago.</p>
     {% if session.cost_detail %}<p class="fine">Cost: {{ session.cost_detail }}</p>{% endif %}
     {% if session.error %}<p class="session-error">{% if masked %}It failed. The reason is hidden while masked.{% else %}{{ session.error }}{% endif %}</p>{% endif %}
     {% if session.note and not masked %}<p class="fine">{{ session.note }}</p>{% endif %}

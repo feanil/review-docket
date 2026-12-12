@@ -364,6 +364,37 @@ use slash commands and skills.
   own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
   `[sessions]`.
 
+### Sessions found on GitHub
+
+A session need not start here to be on a pull request's list. When Claude writes the
+description of a pull request you open, or a review you post, it ends it with a collapsed
+"Claude usage details" block whose last line names the session that did the work:
+
+```markdown
+Session: `6db8e408-6e67-4b78-b1f3-04d3adb48dc6`
+```
+
+That is an instruction in your own Claude Code setup (`~/.claude/CLAUDE.md`, and the
+review-style skill), not something this app adds. Claude reads the ID from
+`CLAUDE_CODE_SESSION_ID`, which Claude Code sets for every command it runs. A pull request
+whose code a later session changes gets that session's ID in place of the old one.
+
+About every 30 seconds the app looks for that line in two places: the description of
+each pull request you opened, and each review you submitted. A session it names whose
+transcript is on this machine joins that pull request's list, marked **Your session**, so
+that you can carry it on in a terminal or the desktop app like any other. It runs where it
+ran before, with the model its transcript names. A name copied from someone else's pull
+request, or one for a session on another machine, finds nothing.
+
+- **One session can belong to several pull requests.** A session that opened a whole stack
+  is listed under each of them, as is a review started here that a later review names.
+- **A found session never moves a row.** It did its work where GitHub can see it, by
+  opening the pull request or writing a review you submitted, so the lanes already show
+  it. Only a review started here counts as a review in hand.
+- **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
+  you carry it on.
+- **Removing it from the list** keeps it off, though the pull request still names it.
+
 ### Profiles
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
@@ -407,7 +438,7 @@ that reaches that amount.
 - **Sessions belong to one machine.** The notes folder can be shared between machines; the
   list of sessions cannot.
 - **Removing a session from the list** only forgets it here. The Claude session, its
-  transcript and its notes stay.
+  transcript and its notes stay, and a pull request that names it does not bring it back.
 
 ## How it finds things
 
@@ -495,6 +526,10 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   `open` on macOS) brings that session to the front.
 - **Afterwards**: the session's transcript under `~/.claude/projects/` says whether Claude
   is mid-turn or waiting, and carries the token counts that later costs are estimated from.
+- **Found on GitHub**: Claude Code sets `CLAUDE_CODE_SESSION_ID` for every command it runs,
+  in a terminal, in the desktop app and headless, which is how a session can name itself
+  in what it writes. A session is on this machine when `~/.claude/projects/*/<uuid>.jsonl`
+  exists, and its transcript gives the folder it runs in and the model it used.
 
 The link format and the transcript format are not documented, so they may change. Both are
 read defensively: if either stops working, sessions still start and finish, and only the

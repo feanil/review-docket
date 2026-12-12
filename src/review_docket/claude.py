@@ -156,23 +156,22 @@ def resume_command(
     claude: str,
     *,
     session_id: str,
-    model: str,
-    effort: str,
-    permission_mode: str,
+    model: str | None,
+    effort: str | None,
+    permission_mode: str | None,
     work_dirs: tuple[Path, ...] = (),
     allowed_tools: tuple[str, ...] = (),
 ) -> list[str]:
     """The command that carries a session on in a terminal, with the settings its first pass had.
 
     Without them Claude Code would pick up whatever model is your default today,
-    and lose sight of the checkout.
+    and lose sight of the checkout. A session this app did not start has no first
+    pass, and gives only what its transcript says.
     """
-    command = [
-        claude, "--resume", session_id,
-        "--model", model,
-        "--effort", effort,
-        "--permission-mode", permission_mode,
-    ]
+    command = [claude, "--resume", session_id]
+    for flag, value in (("--model", model), ("--effort", effort), ("--permission-mode", permission_mode)):
+        if value:
+            command += [flag, value]
     command += working_in(work_dirs)
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]
@@ -437,6 +436,63 @@ def helper_transcripts(transcript: Path) -> list[Path]:
         return sorted((transcript.parent / transcript.stem / "subagents").glob("*.jsonl"))
     except OSError:
         return []
+
+
+@dataclass
+class Transcript:
+    """What a session's transcript says about it so far."""
+
+    cwd: str | None              # the folder the session runs in
+    began_at: str | None
+    reading: Reading
+
+
+def read_transcript(path: Path) -> Transcript:
+    """Read a whole transcript, its helpers' tokens included, and say where and when the session began."""
+    follower = Follower(Reading())
+    follower.read(path)
+    for helper in helper_transcripts(path):
+        follower.read(helper)
+    follower.reading.finish()
+    cwd = began_at = None
+    try:
+        with path.open("rb") as handle:
+            for line in handle:
+                if b'"cwd"' not in line and b'"timestamp"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    cwd = cwd or (entry.get("cwd") if isinstance(entry.get("cwd"), str) else None)
+                    began_at = began_at or (entry.get("timestamp") if isinstance(entry.get("timestamp"), str) else None)
+                if cwd and began_at:
+                    break
+    except OSError:
+        pass
+    return Transcript(cwd, began_at, follower.reading)
+
+
+# ------------------------------------------------------------ sessions named on GitHub
+
+# How a pull request's description, or a review, names the Claude Code session behind it: a line
+# of its own at the end of the "Claude usage details" block, Session: `<id>`. See the README.
+SESSION_LINE = re.compile(
+    r"^[ \t>]*(?:Claude(?: Code)? )?Session(?: ID)?:[ \t]*`?"
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`?[ \t\r]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def sessions_named_in(text: str | None) -> list[str]:
+    """The Claude Code session IDs that a description or a review names, in order, each once."""
+    found: list[str] = []
+    for match in SESSION_LINE.finditer(text or ""):
+        session_id = match.group(1).lower()
+        if session_id not in found:
+            found.append(session_id)
+    return found
 
 
 # ------------------------------------------------- showing a first pass as it runs

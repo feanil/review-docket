@@ -355,8 +355,11 @@ def _load_views(
         front = foremost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
-        if front:
-            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now, front.began_at)
+        # Only a review started here counts as one in hand. A session GitHub names did its work
+        # where GitHub can see it: it opened the pull request, or wrote a review already submitted.
+        here = foremost([view for view in session_views if not view.found_in])
+        if here:
+            status = apply_session(status, here.kind, here.sentence, here.touched_at, config.status, now, here.began_at)
         status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)

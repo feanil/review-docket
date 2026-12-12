@@ -192,7 +192,7 @@ def run_sessions(config: Config, *, show_sensitive: bool) -> int:
     for session in found:
         view = describe(session, now)
         ref = "(sensitive)" if session.is_sensitive and not show_sensitive else f"{session.repo}#{session.number}"
-        print(f"{view.label:<16}{ref}  {view.profile}, {view.model} at {view.effort} effort  {view.cost or 'no cost yet'}")
+        print(f"{view.label:<16}{ref}  {view.how}  {view.cost or 'no cost yet'}")
         print(f"    {view.sentence}  claude --resume {session.id}")
         spent = (session.run_cost_usd if session.run_cost_usd is not None else session.run_estimate_usd or 0.0)
         total += spent + (session.later_cost_usd or 0.0)

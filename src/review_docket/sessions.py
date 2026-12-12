@@ -14,6 +14,12 @@ terminal beside the list (see terminal.py), or in the Claude desktop app. From
 then on this module only watches the session's transcript, to say whether Claude
 is working or waiting, and to estimate what later turns cost.
 
+A session need not start here. Claude ends the description of a pull request you
+open, and each review you post, with a "Claude usage details" block whose last line
+names the session that did the work. When such a session is on this machine, it is
+added to the list for that pull request, so that it can be carried on in the same
+way. See `find_named`.
+
 Session records live in their own database in the data directory. They are about
 this machine's Claude sessions, so they never sync, and deleting the GitHub cache
 does not lose them.
@@ -29,16 +35,16 @@ import subprocess
 import threading
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import checkout as checkouts
-from . import claude, pending
+from . import claude, db, pending
 from .config import EFFORTS, MODEL_NAME, Config, Profile
 from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -78,12 +84,28 @@ CREATE TABLE IF NOT EXISTS sessions (
     revision          INTEGER NOT NULL DEFAULT 0,
     seen_at           TEXT,                  -- when its terminal was last in front of you
     posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
-    post_note         TEXT                   -- how that went, or why it was not done
+    post_note         TEXT,                  -- how that went, or why it was not done
+    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it
 );
 CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
+-- Every pull request that names a session, where it does. One session can write a whole stack.
+CREATE TABLE IF NOT EXISTS session_prs (
+    session_id        TEXT NOT NULL,
+    pr_id             TEXT NOT NULL,
+    found_in          TEXT NOT NULL,
+    PRIMARY KEY (session_id, pr_id)
+);
+-- Sessions you took off the list. A pull request that names one does not bring it back.
+CREATE TABLE IF NOT EXISTS forgotten_sessions (
+    id                TEXT PRIMARY KEY
+);
 """
 # Columns added since the first version, for a file made before them.
-ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"))
+ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
+# How often, in ticks of the watcher, to look on GitHub for sessions of yours. A tick is a second.
+NAMED_EVERY = 30
+# Where GitHub named a session, as the page says it.
+FOUND_IN_WORDS = {"description": "this pull request's description", "review": "a review of yours"}
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -138,6 +160,7 @@ class Session:
     seen_at: str | None = None
     posted_at: str | None = None
     post_note: str | None = None
+    found_in: str | None = None       # 'description' or 'review' for a session found on GitHub, not started here
 
     @property
     def is_active(self) -> bool:
@@ -225,8 +248,26 @@ class SessionStore:
             conn.execute(f"UPDATE sessions SET {assignments}{bump} WHERE id = ?", [*values.values(), session_id])
 
     def remove(self, session_id: str) -> None:
+        """Take a session off the list for good. A pull request that names it does not bring it back."""
         with self._db() as conn:
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            conn.execute("DELETE FROM session_prs WHERE session_id = ?", (session_id,))
+            conn.execute("INSERT OR IGNORE INTO forgotten_sessions (id) VALUES (?)", (session_id,))
+
+    def link(self, session_id: str, pr_id: str, found_in: str) -> bool:
+        """Record that a pull request names a session. Says whether that is news."""
+        with self._db() as conn:
+            added = conn.execute(
+                "INSERT OR IGNORE INTO session_prs (session_id, pr_id, found_in) VALUES (?, ?, ?)",
+                (session_id, pr_id, found_in),
+            ).rowcount
+            if added:
+                conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
+        return bool(added)
+
+    def forgotten(self) -> set[str]:
+        with self._db() as conn:
+            return {row[0] for row in conn.execute("SELECT id FROM forgotten_sessions")}
 
     def get(self, session_id: str) -> Session | None:
         with self._db() as conn:
@@ -239,10 +280,22 @@ class SessionStore:
         return [_session(row) for row in rows]
 
     def by_pr(self) -> dict[str, list[Session]]:
-        """Every session, newest first, keyed by the pull request it reviews."""
+        """Every session, newest first, keyed by the pull request it reviews.
+
+        A session that other pull requests name is listed under each of them too, saying
+        where that one names it.
+        """
+        with self._db() as conn:
+            links = conn.execute("SELECT session_id, pr_id, found_in FROM session_prs").fetchall()
+        elsewhere: dict[str, list[tuple[str, str]]] = {}
+        for session_id, pr_id, found_in in links:
+            elsewhere.setdefault(session_id, []).append((pr_id, found_in))
         found: dict[str, list[Session]] = {}
         for session in self.all():
             found.setdefault(session.pr_id, []).append(session)
+            for pr_id, found_in in elsewhere.get(session.id, ()):
+                if pr_id != session.pr_id:
+                    found.setdefault(pr_id, []).append(replace(session, found_in=found_in))
         return found
 
     def for_pr(self, pr_id: str) -> list[Session]:
@@ -304,7 +357,7 @@ def draft_of(session: Session) -> Path | None:
     A file left there by an earlier review of the same pull request is not this
     session's: only one written since this session's first pass began counts.
     """
-    if not session.cwd or not session.started_at or session.is_active:
+    if not session.cwd or not session.started_at or session.is_active or session.found_in:
         return None
     path = review_file(Path(session.cwd), session.repo, session.number)
     written = _file_time(path)
@@ -367,6 +420,7 @@ class SessionManager:
         self._runs: dict[str, claude.Follower] = {}
         self._later: dict[str, claude.Follower] = {}
         self._transcripts: dict[str, Path] = {}
+        self._elsewhere: set[str] = set()       # sessions GitHub names that are not on this machine
         self._stop = threading.Event()
         self._ticks = 0
         # Says whether a session's terminal is in front of you at this moment. Whoever keeps the
@@ -584,7 +638,7 @@ class SessionManager:
         cwd = Path(session.cwd)
         if not cwd.is_dir():
             raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
-        profile = self.config.sessions.profile(session.profile)
+        profile = None if session.found_in else self.config.sessions.profile(session.profile)
         checkout = Path(session.checkout) if session.checkout else None
         command = claude.resume_command(
             self.config.sessions.claude,
@@ -631,9 +685,11 @@ class SessionManager:
     def stop_watching(self) -> None:
         self._stop.set()
 
-    def tick(self, *, transcripts: bool | None = None) -> None:
+    def tick(self, *, transcripts: bool | None = None, named: bool | None = None) -> None:
         """One pass over the sessions: read what running ones wrote, and close out any that ended."""
         self._ticks += 1
+        if named if named is not None else self._ticks % NAMED_EVERY == 1:
+            self.find_named()
         for session in self.store.in_states("running"):
             self._watch_run(session)
         for session in self.store.in_states("preparing"):
@@ -646,6 +702,59 @@ class SessionManager:
         if transcripts if transcripts is not None else self._ticks % 5 == 0:
             for session in self.store.in_states("finished", "stopped", "failed"):
                 self._watch_transcript(session)
+
+    # ------------------------------------------------- sessions GitHub names
+
+    def find_named(self, conn: sqlite3.Connection | None = None) -> list[str]:
+        """Add to the list the sessions of yours that GitHub names, and say which were new.
+
+        A session is named on the last line of the "Claude usage details" block that
+        Claude ends a description or a review with. Only two places count: the
+        description of a pull request you opened, and a review you submitted. A session
+        counts only if its transcript is on this machine, so a name copied from someone
+        else's pull request finds nothing. One that is on the list already is linked to
+        each further pull request that names it, and one you took off the list stays off.
+        """
+        if conn is None:
+            if not self.config.cache_db_path.exists():
+                return []
+            conn = db.connect(self.config.cache_db_path)
+            try:
+                return self.find_named(conn)
+            finally:
+                conn.close()
+        forgotten = self.store.forgotten()
+        added: list[str] = []
+        for place in _named_on_github(conn):
+            if place.session_id in forgotten:
+                continue
+            if self.store.get(place.session_id) is None:
+                if place.session_id in self._elsewhere or not self._add_found(place):
+                    continue
+                added.append(place.session_id)
+            self.store.link(place.session_id, place.pr_id, place.found_in)
+        return added
+
+    def _add_found(self, place: _Named) -> bool:
+        """Add a session that GitHub names, from what its transcript says. Says whether it is on this machine."""
+        path = self._find_transcript(place.session_id)
+        if path is None:
+            self._elsewhere.add(place.session_id)
+            return False
+        transcript = claude.read_transcript(path)
+        reading = transcript.reading
+        began = _plain_time(transcript.began_at) or self._now()
+        estimate = claude.estimate_cost(reading.usage, self.config.sessions.prices)
+        self.store.add(
+            id=place.session_id, pr_id=place.pr_id, repo=place.repo, number=place.number,
+            is_sensitive=int(place.is_sensitive), name=f"{place.repo}#{place.number}",
+            profile="", profile_label="A session of yours", model=reading.model or "", resolved_model=reading.model,
+            effort="", permission_mode="", state="finished", cwd=transcript.cwd,
+            created_at=began, started_at=began, finished_at=_plain_time(reading.last_at) or began,
+            run_estimate_usd=estimate.usd or None, activity=_activity_json(reading), found_in=place.found_in,
+        )
+        self._transcripts[place.session_id] = path
+        return True
 
     def _watch_run(self, session: Session) -> None:
         logs = self.config.session_logs_dir
@@ -787,6 +896,45 @@ class SessionManager:
         self.store.update(session.id, **values)
 
 
+@dataclass(frozen=True)
+class _Named:
+    """A place on GitHub that names a session: a pull request's description, or a review of yours on it."""
+
+    session_id: str
+    pr_id: str
+    repo: str
+    number: int
+    is_sensitive: bool
+    found_in: str
+
+
+def _named_on_github(conn: sqlite3.Connection) -> list[_Named]:
+    """Every session that the descriptions of your pull requests, and your reviews, name. Oldest reviews last."""
+    viewer = (db.get_meta(conn, "viewer") or "").lower()
+    if not viewer:
+        return []
+    texts = [
+        (row, "description")
+        for row in conn.execute(
+            "SELECT id, repo, number, is_sensitive, body FROM pull_requests "
+            "WHERE viewer_is_author = 1 AND body LIKE '%session%'"
+        )
+    ]
+    texts += [
+        (row, "review")
+        for row in conn.execute(
+            "SELECT p.id, p.repo, p.number, p.is_sensitive, e.body FROM pr_events e JOIN pull_requests p ON p.id = e.pr_id "
+            "WHERE e.kind = 'review' AND lower(e.actor) = ? AND e.body LIKE '%session%' ORDER BY e.created_at DESC",
+            (viewer,),
+        )
+    ]
+    return [
+        _Named(session_id, row["id"], row["repo"], row["number"], bool(row["is_sensitive"]), found_in)
+        for row, found_in in texts
+        for session_id in claude.sessions_named_in(row["body"])
+    ]
+
+
 def _in_background(work, *args) -> None:
     threading.Thread(target=work, args=args, daemon=True, name="review-docket-session-start").start()
 
@@ -896,6 +1044,17 @@ class SessionView:
     note: str | None
     summary: str | None
     is_sensitive: bool
+    found_in: str | None = None   # where GitHub named it, for a session not started here
+
+    @property
+    def how(self) -> str:
+        """How it was set up, as far as is known: "Full review, with opus at high effort"."""
+        words = self.profile
+        if self.model:
+            words += f", with {self.model}"
+            if self.effort:
+                words += f" at {self.effort} effort"
+        return words
 
 
 def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = False) -> SessionView:
@@ -935,6 +1094,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         error=session.error,
         note=session.note,
         summary=session.run_summary,
+        found_in=session.found_in,
         is_sensitive=session.is_sensitive,
     )
 
@@ -963,6 +1123,9 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         if session.is_seen:
             return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
+    if session.found_in:
+        where = FOUND_IN_WORDS.get(session.found_in, "GitHub")
+        return "open", "Your session", f"Named in {where}. Claude last worked in it {age(session.finished_at, now)} ago."
     if session.opened_at:
         return "open", "Opened", f"The first pass finished {age(session.finished_at, now)} ago, and you have opened it."
     return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."
