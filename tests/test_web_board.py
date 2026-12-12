@@ -489,6 +489,72 @@ def test_a_row_does_not_say_twice_what_its_checks_are_doing(tmp_path):
     assert '<span class="tag tag-bad">checks failing</span>' in client.get("/pr/PR1").text
 
 
+def some_waits(tmp_path):
+    """PR1 has waited on me since Alice first answered my review; PR2 has waited on Bob since mine; PR3 has no start."""
+    config = parse_config({}, base_dir=tmp_path)
+    github = FakeGitHub()
+    github.add_pr(
+        pr_node(
+            "PR1", CORE, 1, title="Answered twice", updatedAt="2026-12-10T00:00:00Z",
+            viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": "2026-12-01T00:00:00Z", "reviewCommit": {"oid": "sha-1"}},
+            latestOpinionatedReviews={"nodes": [{"author": ME, "reviewState": "CHANGES_REQUESTED", "submittedAt": "2026-12-01T00:00:00Z"}]},
+            timelineItems={"totalCount": 3, "nodes": [
+                review("E1", "me", "2026-12-01T00:00:00Z", "CHANGES_REQUESTED", "Please fix the parser."),
+                comment("E2", "alice", "2026-12-04T00:00:00Z", "Fixed most of it."),
+                comment("E3", "alice", "2026-12-10T00:00:00Z", "And the rest. Ready for another look."),
+            ]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node(
+            "PR2", CORE, 2, title="Over to Bob", author={"login": "bob"}, updatedAt="2026-12-08T00:00:00Z",
+            viewerLatestReview={"reviewState": "COMMENTED", "submittedAt": "2026-12-08T00:00:00Z", "reviewCommit": {"oid": "sha-2"}},
+            timelineItems={"totalCount": 1, "nodes": [review("E4", "me", "2026-12-08T00:00:00Z", "COMMENTED", "One question.")]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(pr_node("PR3", CORE, 3, title="Asked, but not when", updatedAt="2026-12-09T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
+                     allowed_hosts=("testserver",), clock=lambda: NOW)
+    return TestClient(app), config, conn
+
+
+def test_a_row_says_how_long_it_has_waited_as_well_as_when_it_was_last_touched(tmp_path):
+    client, _, _ = some_waits(tmp_path)
+    html = client.get("/").text
+    # Alice answered a week ago and again yesterday. It has waited on me since her first answer.
+    mine = row_of(html, "PR1")
+    assert "/pr/PR1" in lane(html, "your_turn", "ready")
+    assert '<span class="waited" title="How long it has been waiting on you">waiting 7d</span>' in mine
+    assert '<span class="age" title="Last activity by a person">1d ago</span>' in mine
+    # Where the next move is someone else's, it says so.
+    theirs = row_of(html, "PR2")
+    assert "/pr/PR2" in lane(html, "their_turn", "blocked")
+    assert '<span class="waited" title="How long it has been waiting on someone else">waiting 3d</span>' in theirs
+    # A row that cannot tell when its wait began says nothing of one.
+    assert 'class="waited"' not in row_of(html, "PR3") and "ago</span>" in row_of(html, "PR3")
+
+
+def test_the_list_command_says_how_long_a_row_has_waited_too(tmp_path, capsys):
+    from argparse import Namespace
+
+    from review_docket import cli
+
+    _, config, conn = some_waits(tmp_path)
+    store = StateStore(config.state_dir, config.local_state_dir)
+    asked = Namespace(group_by="none", role=None, repo=None, label=None, author=None, lane=None, show_sensitive=False)
+    assert cli.run_list(conn, config, store, asked) == 0
+    lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line.startswith("  openedx/")}
+    # The command reads the real clock, so the ages themselves are whatever today makes them.
+    assert re.search(r"@alice  \d+[mhdw] ago, waiting \d+[mhdw]$", lines[f"{CORE}#1"])
+    assert re.search(r"@bob  \d+[mhdw] ago, waiting \d+[mhdw]$", lines[f"{CORE}#2"])
+    assert re.search(r"@alice  \d+[mhdw] ago$", lines[f"{CORE}#3"])
+
+
 # ------------------------------------------------- by security advisory
 
 FORK_A = "openedx/openedx-core-ghsa-2c4f-9xq7-w3hp"

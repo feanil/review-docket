@@ -404,8 +404,9 @@ def _row_text(row: PrView, indent: str) -> str:
     if row.status.read:
         flags.append("Claude's reading")
     tail = f"  [{', '.join(flags)}]" if flags else ""
+    waiting = f", waiting {row.waiting}" if row.waiting else ""
     return (
-        f"{indent}{row.ref}  {title}  @{row.author or '?'}  {row.updated} ago{tail}\n"
+        f"{indent}{row.ref}  {title}  @{row.author or '?'}  {row.updated} ago{waiting}{tail}\n"
         f"{indent}    {row.status.reason}"
     )
 

@@ -154,6 +154,14 @@ did what and when:
 The marker beside each row has two cells: the left is you, the right is them, and a
 filled cell has the next move.
 
+Each row gives two times: how long it has been waiting, and how long since a person last
+acted on it. The wait runs from when the pull request came to stand as it does: the
+author's first reply or push since your review, a re-request, a reviewer's first comment
+on yours, or your own last move when it now waits on someone else. A row that cannot tell
+when that was gives only the second time. Your turn and Ready to merge put the longest
+wait first. The other lanes put the most recent activity first, except that Not started
+puts requests for your review ahead of the rest.
+
 Every lane opens and closes from its heading, and each row in Blocked starts with the
 names of who or what it waits on, set apart so that you can run an eye down the lane.
 
