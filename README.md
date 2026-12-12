@@ -29,7 +29,7 @@ uv run review-docket launcher                # add that window to your desktop's
 uv run review-docket serve                   # the web app alone, at http://127.0.0.1:8642
 uv run review-docket sync                    # fetch from GitHub into the local cache
 uv run review-docket list                    # the same lanes, in the terminal
-uv run review-docket list --group-by stack   # or: epic, label, repo
+uv run review-docket list --group-by stack   # or: epic, advisory, label, repo
 uv run review-docket show openedx/openedx-core#978
 uv run review-docket sessions                # Claude review sessions started here, with their cost
 uv run review-docket read                    # have Claude read the conversations that changed
@@ -331,6 +331,14 @@ that reaches that amount.
 - **Stacks**: GitHub's native stacks, pull requests that target another pull request's
   branch, "depends on #12" style phrases in descriptions, and cross-repository pairs that
   mention each other.
+- **Security advisories**: GitHub gives an advisory a private fork to work out its fix in,
+  and names the fork for the repository and the advisory (`owner/repo-ghsa-xxxx-xxxx-xxxx`).
+  A pull request belongs to the advisory whose fork it is in. One that only names an
+  advisory in its title or description does not.
+
+**Group by**, above the lanes, gathers each lane's rows under any of these, or by label or
+repository. Grouped by advisory, a fix and its backports sit together under the advisory's
+ID and the repository it is for, and everything that is not security work comes after.
 
 ## Where things are kept
 
@@ -348,6 +356,10 @@ The web app and `list` hide both the repository and the title unless you ask to 
 ("Show names" in the web app, `--show-sensitive` on the command line), because the name of
 an advisory fork is itself a disclosure. Set `track = false` under `[sensitive]` on a
 machine that should not fetch them at all.
+
+Grouping by advisory keeps to the same rule. While names are masked, each advisory's group
+is headed "Security advisory 1", "Security advisory 2" and so on, and nothing in the page
+carries the advisory's ID. An advisory has the same number in every lane.
 
 A masked row's GitHub link still opens the pull request's own page. It goes by way of this
 app (`/pr/<id>/github`), which sends the browser on, so that the address shown when the
@@ -404,7 +416,7 @@ uv run pytest
 | Module | Job |
 |---|---|
 | `sync.py`, `queries.py`, `github.py` | Fetch from GitHub into the cache (`db.py`) |
-| `refs.py`, `grouping.py` | Find references in text; work out epics and stacks |
+| `refs.py`, `grouping.py` | Find references in text; work out epics, stacks and security advisories |
 | `status.py` | The lane rules, and how far a reading may change them |
 | `ai.py` | What Claude is shown, how it is asked, and the pass that keeps readings current |
 | `state.py` | Pins and lane changes, split between the shared and local stores |

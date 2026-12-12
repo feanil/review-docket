@@ -471,3 +471,132 @@ def test_every_link_to_github_is_marked_for_the_window_beside_the_list(tmp_path)
     css = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.css").read_text()
     assert ".in-desktop .row .out { display: none; }" in css
     assert ".in-desktop .solo .bar, .in-desktop .detail-head a[data-beside] { display: none; }" in css
+
+
+# ------------------------------------------------- by security advisory
+
+FORK_A = "openedx/openedx-core-ghsa-2c4f-9xq7-w3hp"
+FORK_B = "openedx/openedx-platform-ghsa-7mvr-c777-76hp"
+
+
+def some_advisories(tmp_path):
+    """Two public pull requests, and three in the private forks of two security advisories."""
+    config = parse_config({}, base_dir=tmp_path)
+    github = FakeGitHub()
+
+    def add(pr_id, repo, number, title, **more):
+        github.add_pr(
+            pr_node(pr_id, repo, number, title=title, updatedAt="2026-12-09T00:00:00Z", reviewRequests=ASKED, **more),
+            "review-requested:@me",
+        )
+
+    add("PR1", CORE, 1, "Fresh parser fix")
+    # It names an advisory, in its title and in its description, but it does not live in the advisory's fork.
+    add("PR2", CORE, 2, "Follow-up to GHSA-2c4f-9xq7-w3hp", body="Hardens what GHSA-2c4f-9xq7-w3hp fixed.")
+    add("PR10", FORK_A, 1, "Escape the widget name", private=True)
+    add("PR11", FORK_A, 2, "Backport: escape the widget name", private=True, baseRefName="release/2026")
+    add("PR12", FORK_B, 1, "Check the caller's role", private=True, author={"login": "bob"})
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
+                     allowed_hosts=("testserver",), clock=lambda: NOW)
+    return TestClient(app), config, conn
+
+
+def groups_in(html):
+    """Each group on the page: its key, its heading, how many rows it says it has, and the rows in it."""
+    found = []
+    for chunk in html.split('<details class="group"')[1:]:
+        key = chunk.split('data-key="')[1].split('"')[0]
+        heading, count = re.search(r"<summary>(.*?) <span class=\"count\">(\d+)</span></summary>", chunk).groups()
+        rows = re.findall(r'<article class="row[^"]*" data-id="([^"]+)"', chunk.split("</details>")[0])
+        found.append((key, heading, int(count), rows))
+    return found
+
+
+def test_advisory_forks_are_told_from_other_repositories():
+    from review_docket.grouping import Advisory, advisory_of
+
+    assert advisory_of(FORK_A) == Advisory(id="GHSA-2c4f-9xq7-w3hp", repo="openedx/openedx-core")
+    assert advisory_of("openedx/Open-edX-GHSA-7MVR-C777-76HP") == Advisory(id="GHSA-7mvr-c777-76hp", repo="openedx/Open-edX")
+    for other in (CORE, "openedx/ghsa-tools", "openedx/core-ghsa-1234-abcd", "openedx/core-ghsa-2c4f-9xq7-w3hp-notes",
+                  "openedx/core-ghsa-2c4f-9xq7-w3h", "ghsa-2c4f-9xq7-w3hp"):
+        assert advisory_of(other) is None, other
+    # What a page carries for the group gives nothing of the advisory away, and is the same every time.
+    key = advisory_of(FORK_A).key
+    assert re.fullmatch(r"advisory-[0-9a-f]{10}", key) and key == advisory_of(FORK_A.upper()).key
+    assert key != advisory_of(FORK_B).key
+    assert not any(part in key for part in ("2c4f", "9xq7", "w3hp"))
+
+
+def test_grouping_by_advisory_puts_a_forks_pull_requests_together(tmp_path):
+    client, _, _ = some_advisories(tmp_path)
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    html = client.get("/?group=advisory").text
+    assert '<a href="/?group=advisory" aria-current="true">Advisory</a>' in html
+    groups = groups_in(lane(html, "not_started", "snoozed"))
+    assert [(heading, count, sorted(rows)) for _, heading, count, rows in groups] == [
+        ("GHSA-2c4f-9xq7-w3hp in openedx/openedx-core", 2, ["PR10", "PR11"]),          # the fix and its backport
+        ("GHSA-7mvr-c777-76hp in openedx/openedx-platform", 1, ["PR12"]),
+        # Everything else comes last. Naming an advisory is not being part of one.
+        ("Not a security advisory", 2, ["PR1", "PR2"]),
+    ]
+    # A lane with nothing in it has no groups, and the other groupings are as they were.
+    assert groups_in(lane(html, "your_turn", "ready")) == []
+    assert "GHSA-2c4f-9xq7-w3hp in" not in client.get("/?group=repo").text
+
+
+def test_while_masked_an_advisorys_group_is_numbered_and_gives_nothing_away(tmp_path):
+    client, _, _ = some_advisories(tmp_path)
+    html = client.get("/?group=advisory").text
+    groups = groups_in(lane(html, "not_started", "snoozed"))
+    assert [(heading, count, sorted(rows)) for _, heading, count, rows in groups] == [
+        ("Security advisory 1", 2, ["PR10", "PR11"]),
+        ("Security advisory 2", 1, ["PR12"]),
+        ("Not a security advisory", 2, ["PR1", "PR2"]),
+    ]
+    # Nothing of either advisory is anywhere in the page: not in a heading, a key, a link or a title.
+    # (The public pull request that names one is the only place its name appears.)
+    hidden = html.replace("Follow-up to GHSA-2c4f-9xq7-w3hp", "").lower()
+    for secret in ("ghsa", "2c4f", "9xq7", "w3hp", "7mvr", "c777", "76hp", "openedx-platform", "escape the widget", "caller"):
+        assert secret not in hidden, secret
+    masked_keys = [key for key, _, _, _ in groups]
+    assert all(re.fullmatch(r"not_started:advisory:(advisory-[0-9a-f]{10}|none)", key) for key in masked_keys)
+
+    # A group folded while masked is the same group with names on show: its key does not change.
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    shown = groups_in(lane(client.get("/?group=advisory").text, "not_started", "snoozed"))
+    assert [key for key, _, _, _ in shown] == masked_keys
+
+
+def test_an_advisory_keeps_its_number_whatever_else_is_filtered_out(tmp_path):
+    client, _, _ = some_advisories(tmp_path)
+    html = client.get("/?group=advisory&author=bob").text
+    assert "1 of 5 pull requests" in html
+    assert [(heading, rows) for _, heading, _, rows in groups_in(html)] == [("Security advisory 2", ["PR12"])]
+    # And in whatever lane its pull requests are: one of the first advisory's is snoozed.
+    client.post("/pr/PR11/lane", content="lane=snoozed", headers=FETCH)
+    html = client.get("/?group=advisory").text
+    assert [(heading, rows) for _, heading, _, rows in groups_in(lane(html, "snoozed"))] == [("Security advisory 1", ["PR11"])]
+    first, second, _ = groups_in(lane(html, "not_started", "snoozed"))
+    assert (first[1], first[3]) == ("Security advisory 1", ["PR10"]) and second[1] == "Security advisory 2"
+
+
+def test_the_list_command_groups_by_advisory_too(tmp_path, capsys):
+    from argparse import Namespace
+
+    from review_docket import cli
+    from review_docket.state import StateStore
+
+    _, config, conn = some_advisories(tmp_path)
+    store = StateStore(config.state_dir, config.local_state_dir)
+    asked = Namespace(group_by="advisory", role=None, repo=None, label=None, author=None, lane=None, show_sensitive=False)
+    assert cli.run_list(conn, config, store, asked) == 0
+    out = capsys.readouterr().out
+    assert "Security advisory 1 (2)" in out and "Security advisory 2 (1)" in out and "Not a security advisory (2)" in out
+    assert "ghsa" not in out.lower().replace("follow-up to ghsa-2c4f-9xq7-w3hp", "")
+
+    asked.show_sensitive = True
+    assert cli.run_list(conn, config, store, asked) == 0
+    assert "GHSA-2c4f-9xq7-w3hp in openedx/openedx-core (2)" in capsys.readouterr().out

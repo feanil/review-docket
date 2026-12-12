@@ -55,7 +55,7 @@
       </p>
       <div class="segmented" role="group" aria-label="Group each lane by">
         <span class="segmented-label">Group by</span>
-        {% set group_names = {"none": "Nothing", "epic": "Epic", "stack": "Stack", "label": "Label", "repo": "Repository"} %}
+        {% set group_names = {"none": "Nothing", "epic": "Epic", "stack": "Stack", "advisory": "Advisory", "label": "Label", "repo": "Repository"} %}
         {% for name in groupings %}
         <a href="{{ link(group=None if name == 'none' else name) }}"{% if filters.group_by == name %} aria-current="true"{% endif %}>{{ group_names[name] }}</a>
         {% endfor %}

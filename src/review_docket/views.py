@@ -26,7 +26,7 @@ from .status import (
 
 HIDDEN_REF = "(sensitive)"
 HIDDEN_TITLE = "Sensitive pull request, masked"
-GROUPINGS = ("none", "epic", "stack", "label", "repo")
+GROUPINGS = ("none", "epic", "stack", "advisory", "label", "repo")
 # Lanes whose rows are never folded away for being quiet. What waits on you stays in view
 # however long it has waited: a count is easy to pass over, and someone is waiting. What you
 # snoozed is already out of the way, and should be where you left it when you look for it.
@@ -134,6 +134,9 @@ class PrView:
     session: SessionView | None = None    # the Claude session a row should show, if there are any
     session_count: int = 0
     blockers: tuple[str, ...] = ()        # for a blocked row: who or what it waits on, to scan for
+    # The security advisory whose private fork it is in. As much a secret as the repository's
+    # name: nothing may show it while the row is hidden.
+    advisory: grouping.Advisory | None = None
 
     @property
     def lane(self) -> str:
@@ -380,6 +383,7 @@ def _load_views(
             session=front,
             session_count=len(session_views),
             blockers=status.blockers if status.lane == "blocked" else (),
+            advisory=grouping.advisory_of(row["repo"]),
         )
     return views, groups
 
@@ -449,6 +453,8 @@ def _group(
         )
     if group_by == "stack":
         return _stacked(rows, groups, conn, views, show_sensitive)
+    if group_by == "advisory":
+        return _by_advisory(rows, views)
     return [Group("all", None, None, rows)]
 
 
@@ -464,6 +470,36 @@ def _bucketed(rows: list[PrView], keys, leftover: str) -> list[Group]:
     ordered = sorted(buckets.values(), key=lambda group: (-len(group.rows), (group.title or "").lower()))
     if rest:
         ordered.append(Group("none", leftover, None, rest))
+    return ordered
+
+
+def _by_advisory(rows: list[PrView], views: dict[str, PrView]) -> list[Group]:
+    """Group rows by the security advisory whose private fork they are in.
+
+    A pull request belongs to an advisory by where it lives, not by what it says: one
+    that only names an advisory in its text is not grouped under it.
+
+    While a row is masked its advisory is as much a secret as its repository, so the
+    group is numbered and not named. The numbers go by the advisories' own order across
+    everything tracked, so one advisory has one number in every lane, whatever is
+    filtered out.
+    """
+    numbers = {
+        name: number
+        for number, name in enumerate(sorted({view.advisory.id for view in views.values() if view.advisory}), start=1)
+    }
+    found: dict[str, Group] = {}
+    rest: list[PrView] = []
+    for view in rows:
+        advisory = view.advisory
+        if advisory is None:
+            rest.append(view)
+            continue
+        title = f"Security advisory {numbers[advisory.id]}" if view.hidden else f"{advisory.id} in {advisory.repo}"
+        found.setdefault(advisory.id, Group(advisory.key, title, None, [])).rows.append(view)
+    ordered = [found[name] for name in sorted(found, key=lambda name: (-len(found[name].rows), numbers[name]))]
+    if rest:
+        ordered.append(Group("none", "Not a security advisory", None, rest))
     return ordered
 
 

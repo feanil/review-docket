@@ -95,7 +95,7 @@ def test_titles_from_github_are_escaped(site):
 
 def test_sensitive_pull_requests_are_masked_until_asked_for(site):
     client, _, _ = site
-    for path in ("/", "/pr/PR4", "/?group=repo", "/?group=stack"):
+    for path in ("/", "/pr/PR4", "/?group=repo", "/?group=stack", "/?group=advisory"):
         html = client.get(path).text
         assert "ghsa" not in html and "Secret fix" not in html, path
     assert "1 sensitive pull request masked" in client.get("/").text

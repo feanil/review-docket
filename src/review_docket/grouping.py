@@ -1,7 +1,9 @@
-"""Group pull requests by epic and by stack, from what the sync stored."""
+"""Group pull requests by epic, by stack and by security advisory, from what the sync stored."""
 
 from __future__ import annotations
 
+import hashlib
+import re
 import sqlite3
 from dataclasses import dataclass
 
@@ -10,6 +12,38 @@ ORDERED_KINDS = {"stack_native", "base_branch", "depends_on"}
 # Relations that only say two pull requests mention each other.
 LOOSE_KINDS = {"mention", "crossref"}
 FORMAL_LINKS = {"closing"}
+
+
+# GitHub gives a security advisory a private fork to work out its fix in, and names the fork
+# after the repository and the advisory: owner/repo-ghsa-xxxx-xxxx-xxxx.
+ADVISORY_FORK = re.compile(r"(?P<repo>.+)-ghsa-(?P<rest>[0-9a-z]{4}(?:-[0-9a-z]{4}){2})", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Advisory:
+    """A security advisory, as far as the name of its private fork tells."""
+
+    id: str        # as GitHub writes it: GHSA-xxxx-xxxx-xxxx
+    repo: str      # the repository the advisory is for
+
+    @property
+    def key(self) -> str:
+        """A handle that does not give the advisory away.
+
+        It is what a page carries for the group, and what a browser remembers a folded group
+        by, so it has to be safe to leave lying about while the advisory's name is masked.
+        Too short to be worked back to the one advisory it came from, it is still the same
+        every time, so a group stays folded whether or not names are on show.
+        """
+        return "advisory-" + hashlib.sha256(self.id.encode()).hexdigest()[:10]
+
+
+def advisory_of(repo: str) -> Advisory | None:
+    """The security advisory a repository was made for, if it is an advisory's private fork."""
+    found = ADVISORY_FORK.fullmatch(repo)
+    if found is None:
+        return None
+    return Advisory(id=f"GHSA-{found['rest'].lower()}", repo=found["repo"])
 
 
 @dataclass(frozen=True)
