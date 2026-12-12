@@ -712,10 +712,10 @@ def test_the_list_command_groups_by_advisory_too(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     ("found_in", "lane"),
-    [(None, "your_turn"), ("review", "your_turn"), ("description", "not_started")],
+    [(None, "your_turn"), ("review", "your_turn"), ("description", "your_turn")],
 )
-def test_a_review_tied_to_a_session_of_yours_is_a_review_in_hand(tmp_path, found_in, lane):
-    """Started here or named in a review of yours, a session counts. One that wrote your own pull request does not."""
+def test_any_session_of_yours_tied_to_a_pull_request_is_one_in_hand(tmp_path, found_in, lane):
+    """Started here, or named in a review of yours or in your own pull request's description, a session counts."""
     from review_docket.sessions import SessionStore
 
     _, config, conn = some_waits(tmp_path)

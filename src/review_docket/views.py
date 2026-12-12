@@ -355,11 +355,10 @@ def _load_views(
         front = foremost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
-        # A review in hand: one started here, or one of yours on GitHub that names its session.
-        # A session named in your own pull request's description wrote it rather than reviewed it.
-        in_hand = foremost([view for view in session_views if view.found_in != "description"])
-        if in_hand:
-            status = apply_session(status, in_hand.kind, in_hand.sentence, in_hand.touched_at, config.status, now, in_hand.began_at)
+        # A session in hand, whether it started here or GitHub names it: in a review of yours, or
+        # in the description of a pull request of yours.
+        if front:
+            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now, front.began_at)
         status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)

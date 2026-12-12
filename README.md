@@ -196,10 +196,11 @@ choose the "Zz" again to wake it. A row whose snooze
 ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
 folded away.
 
-A pull request with a Claude review in hand counts as begun: it moves from Not started
+A pull request with a Claude session in hand counts as begun: it moves from Not started
 (or Stalled) to Your turn, and stays there for as long as the session has been touched
-within `stalled_after_days`. A review in hand is one started here, or a session of yours
-that one of your reviews on GitHub names (see "Sessions found on GitHub" below).
+within `stalled_after_days`. A session in hand is a review started here, or a session of
+yours that GitHub names: in one of your reviews, or in the description of a pull request
+you opened (see "Sessions found on GitHub" below).
 
 ## Claude's readings
 
@@ -390,9 +391,9 @@ request, or one for a session on another machine, finds nothing.
 
 - **One session can belong to several pull requests.** A session that opened a whole stack
   is listed under each of them, as is a review started here that a later review names.
-- **A review tied to a session of yours is a review in hand**, as one started here is,
-  whether the review is submitted or pending. A session named in your own pull request's
-  description wrote it rather than reviewed it, so it never moves a row.
+- **A found session is a session in hand**, as a review started here is, wherever it was
+  named: in your own pull request's description, or in a review of yours, submitted or
+  pending.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
 - **Removing it from the list** keeps it off, though the pull request still names it.
