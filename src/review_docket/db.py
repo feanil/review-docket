@@ -11,7 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS pull_requests (
     viewer_review_at    TEXT,
     viewer_review_sha   TEXT,
     viewer_pending_at   TEXT,              -- when the viewer started a review they have not submitted
+    viewer_pending_body TEXT,              -- what that review says so far: it can name the Claude session drafting it
     stack_id            TEXT,              -- GitHub's native stack, when there is one
     stack_number        INTEGER,
     stack_position      INTEGER,
@@ -242,6 +243,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM pr_events WHERE kind = 'review' AND state = 'PENDING'")
         conn.execute("UPDATE pull_requests SET detail_updated_at = NULL")
     # Version 4 adds the pr_verdicts table, which the schema above creates.
+    if version < 5:
+        # Version 5 keeps the text of an unsubmitted review. Every sync reads it, so nothing is refetched.
+        _add_column(conn, "pull_requests", "viewer_pending_body", "TEXT")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 

@@ -198,7 +198,8 @@ folded away.
 
 A pull request with a Claude review in hand counts as begun: it moves from Not started
 (or Stalled) to Your turn, and stays there for as long as the session has been touched
-within `stalled_after_days`.
+within `stalled_after_days`. A review in hand is one started here, or a session of yours
+that one of your reviews on GitHub names (see "Sessions found on GitHub" below).
 
 ## Claude's readings
 
@@ -380,7 +381,8 @@ review-style skill), not something this app adds. Claude reads the ID from
 whose code a later session changes gets that session's ID in place of the old one.
 
 About every 30 seconds the app looks for that line in two places: the description of
-each pull request you opened, and each review you submitted. A session it names whose
+each pull request you opened, and each review of yours, whether you have submitted it or
+it is still pending. A session it names whose
 transcript is on this machine joins that pull request's list, marked **Your session**, so
 that you can carry it on in a terminal or the desktop app like any other. It runs where it
 ran before, with the model its transcript names. A name copied from someone else's pull
@@ -388,9 +390,9 @@ request, or one for a session on another machine, finds nothing.
 
 - **One session can belong to several pull requests.** A session that opened a whole stack
   is listed under each of them, as is a review started here that a later review names.
-- **A found session never moves a row.** It did its work where GitHub can see it, by
-  opening the pull request or writing a review you submitted, so the lanes already show
-  it. Only a review started here counts as a review in hand.
+- **A review tied to a session of yours is a review in hand**, as one started here is,
+  whether the review is submitted or pending. A session named in your own pull request's
+  description wrote it rather than reviewed it, so it never moves a row.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
 - **Removing it from the list** keeps it off, though the pull request still names it.

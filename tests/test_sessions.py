@@ -912,3 +912,15 @@ def test_the_watcher_looks_on_github_now_and_then_and_only_with_a_cache(world, t
     del world.manager.find_named
     assert world.manager.find_named() == [] and not world.config.cache_db_path.exists()
     conn.close()
+
+
+def test_a_review_you_have_not_submitted_can_name_its_session_too(world, tmp_path):
+    """A review a session drafted and left pending on GitHub is the plainest review in hand there is."""
+    from .fakes import pr_node
+
+    a_transcript(world, tmp_path, REVIEWED)
+    pending = {"nodes": [{"createdAt": "2029-12-31T09:00:00Z", "body": usage_block(REVIEWED)}]}
+    conn = a_cache((pr_node("PR15", "acme/widgets", 15, pendingReviews=pending), "review-requested:@me"))
+    assert world.manager.find_named(conn) == [REVIEWED]
+    assert [(s.id, s.found_in) for s in world.manager.store.by_pr()["PR15"]] == [(REVIEWED, "review")]
+    assert world.manager.terminal_command(REVIEWED)[0][:3] == ["claude", "--resume", REVIEWED]

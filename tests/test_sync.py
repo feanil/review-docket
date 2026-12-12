@@ -101,14 +101,15 @@ def test_unsubmitted_review_is_noticed_without_a_detail_fetch(conn):
     assert pr_row(conn, "PR1")["viewer_pending_at"] is None
 
     # Starting a review does not move the pull request's updatedAt.
-    pr["pendingReviews"] = {"nodes": [{"createdAt": "2026-12-05T00:00:00Z"}]}
+    pr["pendingReviews"] = {"nodes": [{"createdAt": "2026-12-05T00:00:00Z", "body": "Draft so far."}]}
     sync(conn, github)
     assert github.count("PrDetails") == 1
     assert pr_row(conn, "PR1")["viewer_pending_at"] == "2026-12-05T00:00:00Z"
+    assert pr_row(conn, "PR1")["viewer_pending_body"] == "Draft so far."      # it can name the session drafting it
 
     pr["pendingReviews"] = {"nodes": []}  # submitted or discarded
     sync(conn, github)
-    assert pr_row(conn, "PR1")["viewer_pending_at"] is None
+    assert pr_row(conn, "PR1")["viewer_pending_at"] is None and pr_row(conn, "PR1")["viewer_pending_body"] is None
 
 
 def test_timeline_rows_that_github_dropped_are_forgotten(conn):

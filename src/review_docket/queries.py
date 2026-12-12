@@ -66,7 +66,7 @@ query SearchPrs($query: String!, $after: String) {{
         reviewDecision
         repository {{ nameWithOwner isPrivate }}
         commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ state }} }} }} }}
-        pendingReviews: reviews(states: PENDING, first: 1) {{ nodes {{ createdAt }} }}
+        pendingReviews: reviews(states: PENDING, first: 1) {{ nodes {{ createdAt body }} }}
       }}
     }}
   }}
@@ -124,7 +124,7 @@ fragment PrDetailFields on PullRequest {{
     nodes {{ author {{ __typename login }} reviewState: state submittedAt }}
   }}
   viewerLatestReview {{ reviewState: state submittedAt reviewCommit: commit {{ oid }} }}
-  pendingReviews: reviews(states: PENDING, first: 1) {{ nodes {{ createdAt }} }}
+  pendingReviews: reviews(states: PENDING, first: 1) {{ nodes {{ createdAt body }} }}
   commits(last: 1) {{
     totalCount
     nodes {{ commit {{ oid committedDate statusCheckRollup {{ state }} }} }}

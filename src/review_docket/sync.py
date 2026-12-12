@@ -353,6 +353,7 @@ class Syncer:
                 "viewer_review_at": review.get("submittedAt"),
                 "viewer_review_sha": (review.get("reviewCommit") or {}).get("oid"),
                 "viewer_pending_at": _pending_at(pr),
+                "viewer_pending_body": _pending_body(pr),
                 "stack_id": stack["id"] if stack else None,
                 "stack_number": stack["number"] if stack else None,
                 "stack_position": entry.get("position"),
@@ -680,6 +681,7 @@ class Syncer:
                     review_decision=item.light["reviewDecision"],
                     ci_state=_ci_state(last["commit"] if last else None),
                     viewer_pending_at=_pending_at(item.light),
+                    viewer_pending_body=_pending_body(item.light),
                 )
             assignments = ", ".join(f"{column} = ?" for column in values)
             conn.execute(
@@ -944,6 +946,12 @@ def _pending_at(pr: dict) -> str | None:
     """When the viewer started a review they have not yet submitted, if they have one."""
     nodes = [node for node in (pr.get("pendingReviews") or {}).get("nodes") or [] if node]
     return nodes[0]["createdAt"] if nodes else None
+
+
+def _pending_body(pr: dict) -> str | None:
+    """What the viewer's unsubmitted review says so far, if they have one."""
+    nodes = [node for node in (pr.get("pendingReviews") or {}).get("nodes") or [] if node]
+    return nodes[0].get("body") if nodes else None
 
 
 def _ci_state(commit: dict | None) -> str | None:

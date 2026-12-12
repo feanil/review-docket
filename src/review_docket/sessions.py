@@ -710,7 +710,8 @@ class SessionManager:
 
         A session is named on the last line of the "Claude usage details" block that
         Claude ends a description or a review with. Only two places count: the
-        description of a pull request you opened, and a review you submitted. A session
+        description of a pull request you opened, and a review of yours, submitted or
+        still pending. A session
         counts only if its transcript is on this machine, so a name copied from someone
         else's pull request finds nothing. One that is on the list already is linked to
         each further pull request that names it, and one you took off the list stays off.
@@ -909,7 +910,11 @@ class _Named:
 
 
 def _named_on_github(conn: sqlite3.Connection) -> list[_Named]:
-    """Every session that the descriptions of your pull requests, and your reviews, name. Oldest reviews last."""
+    """Every session that the descriptions of your pull requests, and your reviews, name.
+
+    A review counts whether you have submitted it or not. Unsubmitted ones come first, then
+    the rest newest first.
+    """
     viewer = (db.get_meta(conn, "viewer") or "").lower()
     if not viewer:
         return []
@@ -918,6 +923,13 @@ def _named_on_github(conn: sqlite3.Connection) -> list[_Named]:
         for row in conn.execute(
             "SELECT id, repo, number, is_sensitive, body FROM pull_requests "
             "WHERE viewer_is_author = 1 AND body LIKE '%session%'"
+        )
+    ]
+    texts += [
+        (row, "review")
+        for row in conn.execute(
+            "SELECT id, repo, number, is_sensitive, viewer_pending_body AS body FROM pull_requests "
+            "WHERE viewer_pending_body LIKE '%session%'"
         )
     ]
     texts += [
