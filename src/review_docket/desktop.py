@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -230,6 +231,51 @@ class AppPage(QWebEnginePage):
             QTimer.singleShot(0, lambda: window.answer(address, key))
             return False
         return url.path() == self._home        # itself again, as when it reloads
+
+
+class PanelTitle(QWidget):
+    """A dock's title bar: a grip and the panel's name to drag it by, and a button that turns the panel off.
+
+    Qt's own title bar is drawn in the colours around it, and in a dark theme it all but
+    disappears: the docks look like fixed panels. This one stands apart from what it heads.
+    It handles no presses of its own, so a drag on it reaches the dock and moves it.
+    """
+
+    def __init__(self, dock: QDockWidget, name: str) -> None:
+        super().__init__(dock)
+        self.setObjectName("panel-title")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.tint()
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip(f"Drag {name} by this bar beside, above or below another panel, or onto one as a tab")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 2, 2, 2)
+        row.setSpacing(6)
+        grip = QLabel("\u283f")                    # a braille block of dots: the usual sign for "drag here"
+        grip.setEnabled(False)
+        row.addWidget(grip)
+        self.name = QLabel(name)
+        font = self.name.font()
+        font.setBold(True)
+        self.name.setFont(font)
+        row.addWidget(self.name)
+        row.addStretch(1)
+        self.close_button = QToolButton()
+        self.close_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
+        self.close_button.setAutoRaise(True)
+        self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_button.setToolTip(f"Turn {name} off for this pull request")
+        self.close_button.setCursor(Qt.CursorShape.ArrowCursor)
+        self.close_button.clicked.connect(dock.close)
+        row.addWidget(self.close_button)
+
+    def tint(self) -> None:
+        """Stand a step apart from the window around it: lighter in a dark theme, darker in a light one."""
+        around = QApplication.palette().color(QPalette.ColorRole.Window)
+        dark = around.lightness() < 128
+        strip = around.lighter(150) if dark else around.darker(108)
+        edge = around.lighter(190) if dark else around.darker(125)
+        self.setStyleSheet(f"#panel-title {{ background: {strip.name()}; border-bottom: 1px solid {edge.name()}; }}")
 
 
 @dataclass(frozen=True)
@@ -605,14 +651,23 @@ class DocketWindow(QMainWindow):
     def _floated(self, dock: QDockWidget, floating: bool) -> None:
         """A dock never leaves the window. None can be dragged out; this puts back one that got out anyway.
 
-        On its way back it is hidden for a moment. That is not its close button.
+        While you drag a dock, Qt lifts it out of the window until you drop it, floatable or
+        not, and puts it back itself if it is dropped nowhere it can go. That is not floating,
+        and pulling it back in mid-drag would break the drag. So the check waits for the
+        event loop to turn, and leaves alone a dock the mouse is still holding.
         """
-        if floating and not self._arranging:
-            self._arranging = True
-            try:
-                dock.setFloating(False)
-            finally:
-                self._arranging = False
+        if floating:
+            QTimer.singleShot(0, lambda: self._put_back(dock))
+
+    def _put_back(self, dock: QDockWidget) -> None:
+        """Put a floating dock back in the window. On its way it is hidden for a moment: not its close button."""
+        if not dock.isFloating() or QApplication.mouseButtons() != Qt.MouseButton.NoButton or self._arranging:
+            return
+        self._arranging = True
+        try:
+            dock.setFloating(False)
+        finally:
+            self._arranging = False
 
     def _set_layout(self, row: str, layout: Layout, *, soon: bool = False) -> None:
         """Note a pull request's layout, so that it comes back so: later in this run, or in the next."""
@@ -824,6 +879,23 @@ class DocketWindow(QMainWindow):
         for view in (self.list, self.welcome, *self.panes.values()):
             self._tint(view, view.property("side"))
         self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
+        self._style_switches()
+        for title in self.titles.values():
+            title.tint()
+
+    def _style_switches(self) -> None:
+        """Plain words with room around them, and a line under the ones that are on. One that cannot be
+        used is dimmed: the theme's own colour for that can be all but the background's."""
+        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        style = (
+            "QToolButton { padding: 7px 16px 5px; margin: 0; border: 0; border-bottom: 2px solid transparent;"
+            " background: transparent; color: palette(window-text); }"
+            "QToolButton:checked { border-bottom-color: palette(highlight); }"
+            "QToolButton:hover:!checked { background: palette(midlight); }"
+            f"QToolButton:disabled {{ color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.45); }}"
+        )
+        for button in (self.list_toggle, *self.toggles.values()):
+            button.setStyleSheet(style)
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one in the GitHub panel."""
@@ -904,14 +976,6 @@ class DocketWindow(QMainWindow):
         row.setContentsMargins(4, 0, 4, 0)
         row.setSpacing(0)
         # The keyboard stays where it was when a switch is used with the pointer: with the list, or a page.
-        style = (
-            "QToolButton { padding: 7px 16px 5px; margin: 0; border: 0; border-bottom: 2px solid transparent;"
-            " background: transparent; color: palette(window-text); }"
-            "QToolButton:checked { border-bottom-color: palette(highlight); }"
-            "QToolButton:hover:!checked { background: palette(midlight); }"
-            "QToolButton:disabled { color: palette(mid); }"
-        )
-
         def switch(text: str, tip: str) -> QToolButton:
             made = QToolButton()
             made.setText(text)
@@ -920,7 +984,6 @@ class DocketWindow(QMainWindow):
             made.setCheckable(True)
             made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             made.setAutoRaise(True)
-            made.setStyleSheet(style)
             row.addWidget(made)
             return made
 
@@ -938,6 +1001,7 @@ class DocketWindow(QMainWindow):
             button = switch(name, f"Show or hide {name} for this pull request")
             button.clicked.connect(lambda on, panel=panel: self.toggle(panel, on))
             self.toggles[panel] = button
+        self._style_switches()
         row.addStretch(1)
 
         # The panels are docks in a main window of their own, so that arranging them cannot move the list.
@@ -952,13 +1016,15 @@ class DocketWindow(QMainWindow):
             QMainWindow.DockOption.AllowNestedDocks | QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.AnimatedDocks
         )
         self.docks: dict[str, QDockWidget] = {}
+        self.titles: dict[str, PanelTitle] = {}
         for panel, name in PANELS.items():
             dock = QDockWidget(name)
             dock.setObjectName(f"panel-{panel}")                # how Qt's record of the arrangement knows it
             # Moved and closed, never floated: no way out of the window is offered.
             dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetClosable)
             dock.setWidget(self._github_panel() if panel == "github" else self.stacks[panel])
-            dock.setStyleSheet("QDockWidget::title { padding: 3px 8px; }")
+            self.titles[panel] = PanelTitle(dock, name)
+            dock.setTitleBarWidget(self.titles[panel])
             dock.topLevelChanged.connect(lambda floating, dock=dock: self._floated(dock, floating))
             dock.visibilityChanged.connect(lambda _visible, panel=panel: self._dock_turned(panel))
             dock.dockLocationChanged.connect(lambda _area: self._dock_moved())
@@ -1060,6 +1126,7 @@ class DocketWindow(QMainWindow):
             button.setEnabled(panel in can and shown != [panel])
             # A dock's close button is its switch: the last one on, and the welcome page's, have none.
             closable = button.isEnabled() and panel in shown
+            self.titles[panel].close_button.setVisible(closable)
             wanted = movable | QDockWidget.DockWidgetFeature.DockWidgetClosable if closable else movable
             if self.docks[panel].features() != wanted:
                 self._arranging = True           # a dock redrawn for its new title bar is not one you closed

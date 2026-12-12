@@ -533,6 +533,62 @@ def test_a_panel_is_never_floated_out_of_the_window(qt, tmp_path):
 
 
 @needs_qt
+def test_a_panel_dragged_by_its_title_bar_docks_somewhere_new_and_stays_in_the_window(qt, tmp_path):
+    """While it is dragged Qt lifts the dock out of the window. Pulling it back in mid-drag crashed the window."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1", "details")
+        qt.processEvents()
+        assert beside(window, "github", "details")
+        details, title, github_dock = window.docks["details"], window.titles["details"], window.docks["github"]
+        start = QPoint(60, title.height() // 2)                                 # on its name, not its close button
+        here = title.mapToGlobal(start)
+        there = github_dock.mapToGlobal(QPoint(github_dock.width() // 2, int(github_dock.height() * 0.9)))
+        QTest.mousePress(title, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+        for step in range(1, 31):
+            QTest.mouseMove(details, details.mapFromGlobal(here + (there - here) * step / 30), 10)
+            qt.processEvents()
+        QTest.mouseRelease(details, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, details.mapFromGlobal(there))
+        QTest.qWait(300)
+        assert not details.isFloating() and on_show(window) == ["github", "details"]
+        assert not beside(window, "github", "details")                          # somewhere else than it was
+        assert window.layout_of("PR1").arrangement                              # and noted, for this pull request
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_each_panel_has_a_title_bar_that_stands_out_from_the_theme(qt, tmp_path, monkeypatch):
+    from PySide6.QtGui import QColor, QPalette
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1", "details")
+        for panel, name in (("github", "GitHub"), ("claude", "Claude"), ("details", "Details")):
+            title = window.titles[panel]
+            assert window.docks[panel].titleBarWidget() is title and title.name.text() == name and title.name.font().bold()
+        # Its close button is there exactly when the panel can be turned off.
+        assert not window.titles["github"].close_button.isHidden() and not window.titles["details"].close_button.isHidden()
+        window.toggle("details", False)
+        assert window.titles["github"].close_button.isHidden()
+        # A step apart from the window around it, whichever way the theme goes.
+        for around, lighter in (("#202020", True), ("#f0f0f0", False)):
+            palette = QPalette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(around))
+            monkeypatch.setattr("review_docket.desktop.QApplication.palette", lambda palette=palette: palette)
+            window._tint_all()
+            strip = QColor(window.titles["github"].styleSheet().split("background: ")[1][:7])
+            assert (strip.lightness() > QColor(around).lightness()) == lighter
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_a_panels_close_button_turns_it_off_and_the_last_one_has_none(qt, tmp_path):
     from PySide6.QtWidgets import QDockWidget
 
