@@ -12,7 +12,7 @@ the tab you left it on, exactly as you left it: where you were on GitHub, how fa
 you had scrolled, a comment half written. The list is the way to switch between
 pull requests, and the tabs between one pull request's views.
 
-A Review tab shows a page of this app that draws a Claude session's terminal (see
+A Claude tab shows a page of this app that draws a Claude session's terminal (see
 terminal.py); the session itself runs on the app's server, so the pane can come
 and go without disturbing it. A Details tab shows this app's own page about the
 pull request.
@@ -36,8 +36,10 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from PySide6.QtCore import QByteArray, QEvent, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QByteArray, QEvent, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF, QShortcut,
+)
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
@@ -63,7 +65,7 @@ KEPT_TABS = 400            # how many pull requests' last tabs are remembered fr
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
 ROW_PATH = "/shell/row"            # show a pull request beside the list, on one of its tabs
-TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whether it has a Review tab
+TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whether it has a Claude tab
 CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a terminal that has been ended
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -71,13 +73,12 @@ OTHER = "(other)"          # the pane for anything that is not one pull request'
 ICON = Path(__file__).parent / "static" / "icon.svg"
 # A pull request's tabs, in the order they are shown, and what each is called. A pull request
 # that has not been opened before starts on the first.
-TABS = {"github": "GitHub", "review": "Review", "details": "Details"}
+TABS = {"github": "GitHub", "claude": "Claude", "details": "Details"}
 FIRST_TAB = next(iter(TABS))
-# The kind of page each tab holds. Each kind has a zoom of its own, and a colour while it is empty.
-SIDE_OF = {"github": "github", "review": "claude", "details": "details"}
-# The Details tab was called History for its first day. What that day's window wrote down still counts.
-ONCE_CALLED = {"history": "details"}
-# What an empty view shows before its page has drawn anything, by kind and by the desktop's
+# Two of the tabs went by other names for their first day. What that day's window wrote down still counts.
+ONCE_CALLED = {"history": "details", "review": "claude"}
+# Each tab holds its own kind of page, and each kind has a zoom of its own and a colour while it
+# is empty. What an empty view shows before its page has drawn anything, by kind and by the desktop's
 # light or dark setting. Each is the colour the page itself is about to be (this app's own
 # background; GitHub's), so that a page coming in is a change of content and not a flash.
 BLANK = {
@@ -88,7 +89,7 @@ BLANK = {
 # A terminal is dark or light by the app's setting, whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
 # What each kind of view is called when its zoom changes.
-SIDES = {"list": "The list", "github": "GitHub", "claude": "Review", "details": "Details"}
+SIDES = {"list": "The list", **TABS}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0)
 
@@ -118,7 +119,7 @@ WELCOME = """<!doctype html>
 <body><main>
   <h1>Pull requests open here</h1>
   <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens in
-     this pane with tabs of its own: <strong>GitHub</strong>, <strong>Review</strong> once it has a Claude
+     this pane with tabs of its own: <strong>GitHub</strong>, <strong>Claude</strong> once it has a Claude
      review, and <strong>Details</strong>.</p>
   <p>Each pull request comes back on the tab you left it on, and each tab is kept as you left it.</p>
   <p>The GitHub tabs keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
@@ -237,7 +238,7 @@ class DocketWindow(QMainWindow):
         kept_tabs = kept_tabs if isinstance(kept_tabs, dict) else {}
         kept_tabs = {row: ONCE_CALLED.get(tab, tab) for row, tab in kept_tabs.items() if isinstance(tab, str)}
         self.last_tab: dict[str, str] = {row: tab for row, tab in kept_tabs.items() if tab in TABS and tab != FIRST_TAB}
-        # The session each pull request's Review tab shows. One with no review has no such tab.
+        # The session each pull request's Claude tab shows. One with no review has no such tab.
         self.review: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self.setWindowTitle(APP_NAME)
@@ -306,10 +307,10 @@ class DocketWindow(QMainWindow):
         return self.view().property("tab") if self.current in self.panes else None
 
     def tabs_of(self, row: str | None) -> list[str]:
-        """The tabs a pull request has. Review is among them only once it has a review."""
+        """The tabs a pull request has. Claude is among them only once it has a review."""
         if row is None:
             return []
-        return [tab for tab in TABS if tab != "review" or row in self.review]
+        return [tab for tab in TABS if tab != "claude" or row in self.review]
 
     def show_row(self, row: str, tab: str | None = None, *, address: str | None = None, exact: bool = False) -> None:
         """Show a pull request beside the list: on `tab`, or with none named on the tab it was last on.
@@ -321,10 +322,10 @@ class DocketWindow(QMainWindow):
         asked = tab in TABS
         if not asked:
             tab = self.last_tab.get(row, FIRST_TAB)
-        if tab == "review" and row not in self.review:
+        if tab == "claude" and row not in self.review:
             tab = FIRST_TAB                # it has no review to show, or has one no longer
         place = quote(row, safe="")
-        if tab == "review":
+        if tab == "claude":
             key, home = f"claude:{self.review[row]}", f"{self.base}/session/{self.review[row]}/terminal"
         elif tab == "details":
             key, home = f"details:{row}", f"{self.base}/pr/{place}"
@@ -332,13 +333,13 @@ class DocketWindow(QMainWindow):
             # The app's own way to the pull request: it sends the pane on to GitHub.
             key, home = f"github:{row}", f"{self.base}/pr/{place}/github"
         fresh = key not in self.panes
-        view = self.pane(key, SIDE_OF[tab], row=row, tab=tab, home=home)
+        view = self.pane(key, tab, row=row, tab=tab, home=home)
         if tab == "github" and exact and address:
             if view.url().toString() != address:
                 view.setUrl(QUrl(address))
         elif fresh:
             view.setUrl(QUrl(home))
-        if asked and tab == "review":
+        if asked and tab == "claude":
             view.setFocus()        # a terminal is for typing in: asked for by name, the keys go to it at once
 
     def show_other(self, address: str) -> None:
@@ -371,6 +372,7 @@ class DocketWindow(QMainWindow):
             view.setPage(page)
             view.setProperty("row", row)
             view.setProperty("tab", tab)
+            view.setProperty("home", home)        # where it started, and where Home takes it back to
             self._tint(view, side)
             self._keep_zoom(view, side)
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.view() else None)
@@ -410,7 +412,7 @@ class DocketWindow(QMainWindow):
     def learn(self, row: str, session: str) -> None:
         """Take a page's word for which review a pull request has, or that it has none.
 
-        Its Review tab comes and goes with this. A review whose terminal is open here
+        Its Claude tab comes and goes with this. A review whose terminal is open here
         is left where it is whatever is said: a newer review may have taken its
         place on the row, but this is the one you are in the middle of.
         """
@@ -445,7 +447,7 @@ class DocketWindow(QMainWindow):
         elif url.path == ROW_PATH:
             tab = asked.get("tab") or None
             session = asked.get("session")
-            if tab == "review" and session and SESSION_ID.fullmatch(session):
+            if tab == "claude" and session and SESSION_ID.fullmatch(session):
                 self.review[row] = session        # a review asked for by name is the one to show
             elif session is not None:
                 self.learn(row, session)
@@ -561,6 +563,7 @@ class DocketWindow(QMainWindow):
     def _tint_all(self) -> None:
         for view in (self.list, self.welcome, *self.panes.values()):
             self._tint(view, view.property("side"))
+        self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one on show."""
@@ -632,7 +635,7 @@ class DocketWindow(QMainWindow):
     def _github_side(self) -> QWidget:
         """The panes, under the tabs of the pull request on show and a strip for getting about GitHub.
 
-        The strip has what a browser tab would have given: back, forward, reload.
+        The strip has what a browser tab would have given: back, forward, reload, and a way home.
         """
         # The keyboard stays where it was when a tab is chosen with the pointer: with the list, or a page.
         tabs = self.tabbar = QTabBar()
@@ -672,6 +675,9 @@ class DocketWindow(QMainWindow):
                               QStyle.StandardPixmap.SP_ArrowForward, Qt.Modifier.ALT | Qt.Key.Key_Right)
         self.reload = action("Reload", "Reload (F5)", lambda: self.view().reload(),
                              QStyle.StandardPixmap.SP_BrowserReload, Qt.Key.Key_F5)
+        self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home,
+                           keys=Qt.Modifier.ALT | Qt.Key.Key_Home)
+        self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
 
         # Where the pane is, to read and to copy. It is not a place to type: the list is how you get around.
         self.address = QLineEdit()
@@ -755,6 +761,7 @@ class DocketWindow(QMainWindow):
         self.back.setEnabled(browsing and view.history().canGoBack())
         self.forward.setEnabled(browsing and view.history().canGoForward())
         self.reload.setEnabled(browsing)
+        self.home.setEnabled(browsing and bool(view.property("home")))
         self.outside.setEnabled(browsing)
         self.close_action.setEnabled(self.current is not None and side != "claude")
         url = view.url()
@@ -763,6 +770,13 @@ class DocketWindow(QMainWindow):
         self.address.setCursorPosition(0)        # show the start of a long address, not its tail
         self.address.setToolTip(shown)
         self._show_progress()
+
+    def go_home(self) -> None:
+        """Take the GitHub tab on show back to its pull request's own page, wherever it has wandered."""
+        view = self.view()
+        home = view.property("home")
+        if self.side() == "github" and home:
+            view.setUrl(QUrl(home))
 
     def _open_outside(self) -> None:
         url = self.view().url()
@@ -833,6 +847,25 @@ def _is_dark() -> bool:
     if scheme == Qt.ColorScheme.Unknown:
         return QApplication.palette().window().color().lightness() < 128
     return scheme == Qt.ColorScheme.Dark
+
+
+def _house(colour: QColor) -> QIcon:
+    """A small house, for the way home. Drawn here, in the colour of the words beside it,
+    because the picture the style offers under that name is a folder."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(colour, 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    for outline in (
+        [(7, 33), (32, 10), (57, 33)],                    # the roof
+        [(15, 27), (15, 55), (49, 55), (49, 27)],         # the walls
+        [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
+    ):
+        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
+    painter.end()
+    return QIcon(picture)
 
 
 def _a_zoom(value) -> float:

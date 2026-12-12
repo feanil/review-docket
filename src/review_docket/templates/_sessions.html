@@ -11,6 +11,8 @@
     {% if session.cost_detail %}<p class="fine">Cost: {{ session.cost_detail }}</p>{% endif %}
     {% if session.error %}<p class="session-error">{% if masked %}It failed. The reason is hidden while masked.{% else %}{{ session.error }}{% endif %}</p>{% endif %}
     {% if session.note and not masked %}<p class="fine">{{ session.note }}</p>{% endif %}
+    {# What became of the review it drafted. Why one was not posted can name files, so it is hidden with the rest. #}
+    {% if session.post_note %}<p class="{{ 'fine' if session.posted else 'session-error' }}">{% if masked and not session.posted %}Its review was not posted to GitHub. The reason is hidden while masked.{% else %}{{ session.post_note }}{% endif %}</p>{% endif %}
     {% if session.activity and not masked and session.kind in ("running", "working", "quiet") %}
     <ol class="plain doing" aria-label="What Claude did last">
       {% for when, text in session.activity %}<li><span class="fine">{{ when }}</span> {{ text }}</li>{% endfor %}
@@ -25,6 +27,7 @@
       <form method="post" action="/session/{{ session.id }}/open" data-async data-quiet><button type="submit" title="{% if session.in_terminal %}Ends the terminal here, then opens the session in the Claude desktop app.{% else %}Opens the session in the Claude desktop app.{% endif %}">{{ "Move to desktop app" if session.in_terminal else "Open in desktop app" }}</button></form>
       {% if session.in_terminal %}<form method="post" action="/session/{{ session.id }}/terminal/close" data-async><button type="submit" title="Ends the terminal. The session is kept, and can be resumed.">End terminal</button></form>{% endif %}
       {% endif %}
+      {% if session.can_post %}<form method="post" action="/session/{{ session.id }}/post" data-async><button type="submit" title="Posts the review Claude drafted to the pull request as a pending review. Only you can see it until you submit it on GitHub.">{{ "Post again as a pending review" if session.posted else "Post as a pending review" }}</button></form>{% endif %}
       {% if session.can_stop %}<form method="post" action="/session/{{ session.id }}/stop" data-async><button type="submit">Stop</button></form>{% endif %}
       {% if session.can_remove %}<form method="post" action="/session/{{ session.id }}/remove" data-async><button type="submit" class="quiet" title="Takes it off this list. The Claude session and its notes are kept.">Remove from this list</button></form>{% endif %}
     </div>

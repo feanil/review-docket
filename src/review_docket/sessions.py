@@ -5,6 +5,10 @@ session ID, the model and the effort, and reads the exact cost when the run ends
 The run is detached, so it survives the web app being restarted; whoever is
 running next picks it up again from its log.
 
+A first pass ends by writing its review to a file. When it has, the app posts
+that file to the pull request as a pending review (see pending.py): a draft only
+you can see, to read and submit on GitHub.
+
 Once the first pass has finished, the session can be carried on by hand: in a
 terminal beside the list (see terminal.py), or in the Claude desktop app. From
 then on this module only watches the session's transcript, to say whether Claude
@@ -30,10 +34,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import checkout as checkouts
-from . import claude
+from . import claude, pending
 from .config import EFFORTS, MODEL_NAME, Config, Profile
+from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -70,17 +75,24 @@ CREATE TABLE IF NOT EXISTS sessions (
     later_tokens      INTEGER NOT NULL DEFAULT 0,
     later_unpriced    TEXT,                  -- models used later that have no known price
     activity          TEXT NOT NULL DEFAULT '[]',
-    revision          INTEGER NOT NULL DEFAULT 0
+    revision          INTEGER NOT NULL DEFAULT 0,
+    seen_at           TEXT,                  -- when its terminal was last in front of you
+    posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
+    post_note         TEXT                   -- how that went, or why it was not done
 );
 CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
 """
+# Columns added since the first version, for a file made before them.
+ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"))
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
 QUIET_AFTER = timedelta(minutes=3)
 # Fields that change what the board shows. Changing any of them tells open pages to redraw it.
 # Costs and activity that move while Claude works are left out: the board would never sit still.
-BOARD_FIELDS = frozenset({"state", "error", "run_cost_usd", "opened_at", "later_state", "finished_at", "started_at"})
+BOARD_FIELDS = frozenset({
+    "state", "error", "run_cost_usd", "opened_at", "later_state", "finished_at", "started_at", "seen_at", "posted_at", "post_note",
+})
 
 
 class SessionError(Exception):
@@ -123,10 +135,19 @@ class Session:
     later_tokens: int
     later_unpriced: str | None
     activity: tuple[tuple[str | None, str], ...]
+    seen_at: str | None = None
+    posted_at: str | None = None
+    post_note: str | None = None
 
     @property
     def is_active(self) -> bool:
         return self.state in ACTIVE_STATES
+
+    @property
+    def is_seen(self) -> bool:
+        """Whether you have had its terminal in front of you since Claude last finished a turn in it."""
+        ended = _plain_time(self.later_at)
+        return bool(self.seen_at and ended and self.seen_at >= ended)
 
     @property
     def touched_at(self) -> str:
@@ -177,6 +198,10 @@ class SessionStore:
                     if version != SCHEMA_VERSION:
                         conn.execute("PRAGMA journal_mode = WAL")
                         conn.executescript(SCHEMA)
+                        have = {column[1] for column in conn.execute("PRAGMA table_info(sessions)")}
+                        for column, kind in ADDED_COLUMNS:
+                            if column not in have:
+                                conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
                         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                     self._ready = True
             yield conn
@@ -268,6 +293,30 @@ class PullRequest:
     is_sensitive: bool
 
 
+def review_file(notes_dir: Path, repo: str, number: int) -> Path:
+    """Where a review is written for the app to post: beside the notes for the same pull request."""
+    return notes_dir / repo.split("/")[-1] / f"pr-{number}-review.json"
+
+
+def draft_of(session: Session) -> Path | None:
+    """The review this session wrote for posting, if it wrote one.
+
+    A file left there by an earlier review of the same pull request is not this
+    session's: only one written since this session's first pass began counts.
+    """
+    if not session.cwd or not session.started_at or session.is_active:
+        return None
+    path = review_file(Path(session.cwd), session.repo, session.number)
+    written = _file_time(path)
+    return path if written and written >= session.started_at else None
+
+
+def post_to_github(pr_id: str, draft: pending.Draft, commit: str | None) -> pending.Outcome:
+    """Post a draft as a pending review, signed in as the GitHub command-line tool is."""
+    with GitHubClient(find_token()) as github:
+        return pending.post(github, pr_id, draft, commit)
+
+
 def launch(command: list[str], *, cwd: Path, prompt_path: Path, log_path: Path, error_path: Path):
     """Start a headless Claude Code run, detached from this process, and return its handle."""
     with prompt_path.open("rb") as prompt, log_path.open("ab") as log, error_path.open("ab") as errors:
@@ -295,11 +344,14 @@ class SessionManager:
         kill=os.killpg,
         spawn=None,
         clock=now_utc,
+        post_review=post_to_github,
     ) -> None:
         self.config = config
         self.store = store or SessionStore(config.sessions_db_path)
         self._prepare = prepare
         self._launch = launcher
+        self._post_review = post_review
+        self._posting: set[str] = set()
         self._hand_over = hand_over
         self._focus = focus
         self._desktop_knows = desktop_knows
@@ -317,6 +369,9 @@ class SessionManager:
         self._transcripts: dict[str, Path] = {}
         self._stop = threading.Event()
         self._ticks = 0
+        # Says whether a session's terminal is in front of you at this moment. Whoever keeps the
+        # terminals sets this; until then nothing is.
+        self.in_view = lambda session_id: False
 
     # ----------------------------------------------------------- starting
 
@@ -542,6 +597,15 @@ class SessionManager:
         )
         return command, cwd
 
+    def note_seen(self, session_id: str) -> None:
+        """Record that the session's terminal is in front of you, or was until just now.
+
+        Whatever Claude has said in it so far, you have seen. A turn it finished while
+        you were elsewhere stops asking for you.
+        """
+        if self.store.get(session_id) is not None:
+            self.store.update(session_id, seen_at=self._now())
+
     def note_opened(self, session_id: str) -> None:
         """Record that you have opened a session, the first time you do."""
         session = self.store.get(session_id)
@@ -633,6 +697,53 @@ class SessionManager:
             values["state"] = "failed"
             values["error"] = _failure(result, logs / f"{session.id}.err")
         self.store.update(session.id, **values)
+        if values["state"] == "finished" and self.config.sessions.post_reviews:
+            self._spawn(self._post_unasked, session.id)
+
+    # ------------------------------------------------- the pending review
+
+    def _post_unasked(self, session_id: str) -> None:
+        """Post a first pass's review once it has finished. Whatever goes wrong is noted on the session."""
+        try:
+            self.post_draft(session_id, asked=False)
+        except SessionError:
+            pass                      # already written down, where the session's details show it
+        except Exception as error:  # noqa: BLE001 - a review that finished must not be lost to this
+            self.store.update(session_id, post_note=f"The draft was not posted: {error.__class__.__name__}: {error}")
+
+    def post_draft(self, session_id: str, *, asked: bool = True) -> None:
+        """Put the review a session drafted on GitHub, as a pending review of yours.
+
+        `asked` says you chose this yourself. Then a draft that cannot be posted is
+        an error to tell you about at once. Done unasked, after a first pass, a
+        session with no draft is simply one whose profile did not ask for one.
+        """
+        session = self.store.get(session_id)
+        if session is None:
+            raise SessionError("That session is not in the list any more.")
+        if session.is_active:
+            raise SessionError("The first pass is still running. Its review can be posted once it has finished.")
+        path = draft_of(session)
+        if path is None:
+            if not asked:
+                return
+            raise SessionError("This session has not written a review to post. A profile's prompt asks for one as {review_file}.")
+        with self._lock:
+            if session_id in self._posting:
+                raise SessionError("This review is being posted already.")
+            self._posting.add(session_id)
+        try:
+            try:
+                outcome = self._post_review(session.pr_id, pending.read_draft(path), session.head_sha)
+            except pending.DraftError as error:
+                outcome = pending.Outcome(False, f"The draft in {path.name} was not posted: {error}.")
+            except GitHubError as error:
+                outcome = pending.Outcome(False, f"GitHub did not take the pending review: {error}")
+            self.store.update(session_id, post_note=outcome.note, **({"posted_at": self._now()} if outcome.posted else {}))
+        finally:
+            self._posting.discard(session_id)
+        if not outcome.posted:
+            raise SessionError(outcome.note)
 
     def _watch_transcript(self, session: Session) -> None:
         """See whether a session has carried on somewhere else (the desktop app, usually) since its first pass."""
@@ -665,8 +776,12 @@ class SessionManager:
             "later_tokens": estimate.tokens,
             "later_unpriced": ", ".join(estimate.unpriced) or None,
         }
-        if state != session.later_state:
+        # Written again when a new turn has ended, though the word for it is the same: a turn that
+        # began and ended between two looks at the transcript must still redraw the row.
+        if state != session.later_state or (state == "waiting" and reading.last_at != session.later_at):
             values["later_state"] = state
+        if state == "waiting" and self.in_view(session.id):
+            values["seen_at"] = self._now()      # it finished with you watching: there is nothing to tell you
         if reading.activity:
             values["activity"] = _activity_json(reading)
         self.store.update(session.id, **values)
@@ -692,6 +807,7 @@ def render_prompt(profile: Profile, pr: PullRequest, *, checkout: Path, notes_di
         head_sha=head_sha,
         checkout=checkout,
         notes_dir=notes_dir,
+        review_file=review_file(notes_dir, pr.repo, pr.number),
     ).rstrip()
     if len(profile.skills) == 1:
         prompt += f"\n\nUse the {profile.skills[0]} skill for this."
@@ -767,6 +883,9 @@ class SessionView:
     can_open: bool
     can_stop: bool
     can_remove: bool
+    can_post: bool            # whether it wrote a review that can go to GitHub as a pending review
+    posted: bool              # whether that has been done
+    post_note: str | None     # how it went, or why it was not done
     live: bool                # whether it is worth polling for changes
     needs_you: bool
     touched_at: str
@@ -781,6 +900,8 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
     """Turn a session record into what the pages say about it."""
     age = age or _short_age
     kind, label, sentence = _standing(session, now, age)
+    if session.posted_at:
+        sentence += " Its review is on GitHub as a pending review."
     if in_terminal:
         sentence += " It is running in a terminal here."
     cost, cost_detail = _cost(session)
@@ -800,6 +921,9 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         can_open=has_run and not session.is_active,
         can_stop=session.is_active and session.stop_requested_at is None,
         can_remove=not session.is_active,
+        can_post=draft_of(session) is not None,
+        posted=session.posted_at is not None,
+        post_note=session.post_note,
         live=session.is_active or kind == "working",
         needs_you=kind in ("ready", "waiting", "quiet"),
         touched_at=session.touched_at,
@@ -832,7 +956,9 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
     if session.later_state == "working":
         return "working", "Claude working", "Claude is working in this session."
     if session.later_state == "waiting":
-        return "waiting", "Your move", f"Claude finished its turn {age(session.later_at, now)} ago and is waiting for you."
+        if session.is_seen:
+            return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
+        return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
     if session.opened_at:
         return "open", "Opened", f"The first pass finished {age(session.finished_at, now)} ago, and you have opened it."
     return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."

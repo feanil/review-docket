@@ -71,19 +71,37 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}")
 PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 PROMPT_FIELDS = (
     "url", "repo", "owner", "repo_name", "number", "title", "author",
-    "base", "head", "head_sha", "checkout", "notes_dir",
+    "base", "head", "head_sha", "checkout", "notes_dir", "review_file",
 )
 
+# A review ends as a file the app can post, not as something Claude posts: see pending.py.
 DEFAULT_PROMPT = """\
 Review pull request {url}.
 
 The pull request's code is checked out at {checkout}, on the branch pr-{number}.
 The branch it targets is there as origin/{base}. Read the code in that checkout
-rather than only the diff, and do not push or post anything to GitHub.
+rather than only the diff, and do not push or post anything to GitHub yourself.
 
-Write your notes and the draft review under {notes_dir}/{repo_name}/, in files
-whose names start with pr-{number}-. When the draft is ready, stop and summarize
-what you found.
+Keep your working notes under {notes_dir}/{repo_name}/, in files whose names
+start with pr-{number}-.
+
+When the review is ready, write it to {review_file} as JSON, in this form:
+
+    {{"body": "The review's summary, in Markdown.",
+      "comments": [
+        {{"path": "src/widgets/parser.py", "line": 42, "body": "A comment on that line."}},
+        {{"path": "src/widgets/parser.py", "start_line": 10, "line": 14, "body": "A comment on those lines."}},
+        {{"path": "docs/format.md", "body": "A comment on the file as a whole."}}
+      ]}}
+
+A line is its number in the file as the pull request leaves it, and has to be a
+line that the pull request's diff shows. To comment on a line the pull request
+removes, give its number in the file as it was and add "side": "LEFT". Whatever
+belongs to no one line goes in the summary.
+
+The app posts that file to the pull request as a pending review: a draft that
+only I can see, which I read, change and submit on GitHub myself. Then stop and
+summarize what you found.
 """
 
 
@@ -122,6 +140,7 @@ class SessionsConfig:
     clone_url: str = "https://github.com/{repo}.git"
     default_profile: str = "review"
     max_running: int = 3
+    post_reviews: bool = True                # put a finished first pass's draft on GitHub as a pending review
     terminal_theme: str = "dark"             # the terminal beside the list: 'dark' or 'light', to suit Claude Code's own theme
     models: tuple[str, ...] = ("fable", "opus", "sonnet", "haiku")
     profiles: tuple[Profile, ...] = (Profile(name="review", label="Review"),)
@@ -335,6 +354,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
             "clone_url": str,
             "default_profile": str,
             "max_running": int,
+            "post_reviews": bool,
             "terminal_theme": str,
             "models": list,
         },
@@ -384,6 +404,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         clone_url=clone_url,
         default_profile=default_profile,
         max_running=section.get("max_running", SessionsConfig.max_running),
+        post_reviews=section.get("post_reviews", SessionsConfig.post_reviews),
         terminal_theme=section.get("terminal_theme", SessionsConfig.terminal_theme),
         models=models,
         profiles=profiles,

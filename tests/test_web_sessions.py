@@ -1,5 +1,6 @@
 """The web app's side of Claude review sessions, with Claude Code itself faked."""
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,7 +63,18 @@ def test_every_row_offers_a_review_and_says_what_one_click_starts(site):
     client, _ = site
     html = client.get("/").text
     assert html.count('class="claude claude-start"') == 2
-    assert "Start a Claude review: Full review, with opus at high effort" in html
+    # The button opens a list of the ways to start one. The usual way is first and says what it is.
+    menu = html.split('data-id="PR2"')[1].split("</article>")[0].split('<details class="review-menu">')[1].split("</details>")[0]
+    assert '<summary class="claude claude-start"' in menu and ">Review</summary>" in menu
+    choices = re.split(r'class="choice(?: choice-(?:default|more))?"', menu)[1:]
+    assert len(choices) == 3
+    assert "Start a review the usual way: Full review, with opus at high effort" in choices[0]
+    assert '<span class="choice-name">Full review</span><span class="choice-how">opus, high · default</span>' in choices[0]
+    assert '<span class="choice-name">Quick</span><span class="choice-how">haiku, low</span>' in choices[1]
+    assert menu.count('action="/pr/PR2/session"') == 2
+    assert 'name="profile" value="review"' in menu and 'name="profile" value="quick"' in menu
+    # And the last is the way to anything else: the form in the pull request's details.
+    assert 'href="/pr/PR2" data-detail data-tab="details"' in choices[2] and "Another model or effort" in choices[2]
     detail = client.get("/pr/PR2").text
     assert "No Claude session for this pull request yet." in detail
     assert '<option value="review" selected>Full review (opus, high)</option>' in detail
@@ -230,3 +242,58 @@ def test_a_plain_form_post_still_works_without_the_page_script(site):
     sent = client.post("/pr/PR2/session", content="profile=review", headers={"Referer": "http://testserver/?group=epic"}, follow_redirects=False)
     assert (sent.status_code, sent.headers["location"]) == (303, "/?group=epic")
     assert len(world.launched) == 1
+
+
+# ------------------------------------------------------ the pending review
+
+
+def test_a_posted_review_is_said_on_the_row_and_in_the_details(site):
+    client, world = site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    world.draft(session.id)
+    world.post_outcome = world.post_outcome.__class__(True, "Posted to GitHub as a pending review, with 1 comment on the lines.")
+    world.finish(session.id)
+
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert "Its review is on GitHub as a pending review." in row
+    listed = client.get("/pr/PR2/sessions").text
+    assert '<p class="fine">Posted to GitHub as a pending review, with 1 comment on the lines.</p>' in listed
+    # It can be posted again, for when you have discarded that one and had Claude change the draft.
+    assert f'action="/session/{session.id}/post"' in listed and "Post again as a pending review" in listed
+
+
+def test_a_review_that_was_not_posted_says_why_and_offers_to_post_it(site):
+    client, world = site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    world.draft(session.id)
+    world.post_outcome = world.post_outcome.__class__(False, "You already have a pending review on this pull request, so the draft was not posted.")
+    world.finish(session.id)
+
+    listed = client.get("/pr/PR2/sessions").text
+    assert '<p class="session-error">You already have a pending review on this pull request, so the draft was not posted.</p>' in listed
+    assert ">Post as a pending review</button>" in listed
+    # The button says why not on the page, as any refused action does; once GitHub takes it, the note changes.
+    refused = client.post(f"/session/{session.id}/post", headers=FETCH)
+    assert refused.status_code == 409 and "already have a pending review" in refused.text
+    world.post_outcome = world.post_outcome.__class__(True, "Posted to GitHub as a pending review.")
+    assert client.post(f"/session/{session.id}/post", headers=FETCH).status_code == 204
+    assert len(world.posted) == 3 and "Post again" in client.get("/pr/PR2/sessions").text
+    assert client.post("/session/not-a-session/post", headers=FETCH).status_code == 404
+    assert client.post(f"/session/{session.id}/post", headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_why_a_sensitive_review_was_not_posted_is_hidden_while_masked(site):
+    client, world = site
+    client.post("/pr/PR4/session", headers=FETCH)
+    session = only_session(world)
+    world.draft(session.id)
+    world.post_outcome = world.post_outcome.__class__(False, "GitHub did not take the pending review: src/secret_parser.py is not in the diff")
+    world.finish(session.id)
+    listed = client.get("/pr/PR4/sessions").text
+    assert "secret_parser" not in listed and "Its review was not posted to GitHub. The reason is hidden while masked." in listed
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    assert "secret_parser.py is not in the diff" in client.get("/pr/PR4/sessions").text
+    # The draft of a sensitive pull request is kept with the notes that never leave this machine.
+    assert world.config.data_dir in (world.config.notes_dir_for(sensitive=True) / "x").parents

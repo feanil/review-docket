@@ -54,7 +54,7 @@ def test_in_the_desktop_window_the_script_asks_for_a_row_and_selects_it():
 def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_last_one():
     # GitHub, and only a link to one comment says where on GitHub; the review, by its session; the details.
     assert 'showRow(id, "github", exact ? { github: address, exact: "1" } : {})' in BESIDE
-    assert 'showRow(id, "review", { session })' in BESIDE
+    assert 'showRow(id, "claude", { session })' in BESIDE
     assert 'showRow(id, "details")' in BESIDE
     # A row's title names no tab, so the window shows the one the row was last on.
     assert 'showRow(wanted, link.dataset.tab || (solo ? "details" : ""))' in BESIDE
@@ -105,7 +105,7 @@ def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
     assert "showReview(id, link.dataset.terminal, link.href)" in BESIDE
     assert "openBeside(address, TERMINAL)" in BESIDE
     assert 'const TERMINAL = "review-docket-claude"' in BESIDE       # a window of its own in a browser, beside GitHub's
-    assert 'row.classList.toggle("shows-claude", on && showing.tab === "review")' in BESIDE
+    assert 'row.classList.toggle("shows-claude", on && showing.tab === "claude")' in BESIDE
 
 
 def test_the_terminal_emulator_is_shipped_with_its_licenses():

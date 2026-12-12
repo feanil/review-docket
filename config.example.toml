@@ -101,8 +101,13 @@ clone_url = "https://github.com/{repo}.git"      # or "git@github.com:{repo}.git
 # on Linux; when this one is older, the copy inside the desktop app is used for that step.
 claude = "claude"
 
-default_profile = "review"   # what one click on "Review" starts
+default_profile = "review"   # the first choice under a row's "Review" button
 max_running = 3              # how many first passes may run at once
+# When a first pass has written its review to the file the prompt names as {review_file},
+# post it to the pull request as a pending review: a draft only you can see, to read,
+# change and submit on GitHub yourself. The app does the posting; Claude is never given
+# the means. false leaves the draft as a file, with a button to post it by hand.
+post_reviews = true
 models = ["fable", "opus", "sonnet", "haiku"]   # offered when starting a review by hand
 
 # A profile is one way of starting a review. Add as many as you like.
@@ -120,19 +125,39 @@ allowed_tools = []           # e.g. ["Bash(git *)", "Bash(gh pr view *)"]
 # Stop the first pass if it has cost this much. Leave out for no limit.
 # max_budget_usd = 10
 # What Claude is asked to do. The app fills in {url}, {repo}, {owner}, {repo_name},
-# {number}, {title}, {author}, {base}, {head}, {head_sha}, {checkout} and {notes_dir}.
-# {title}, {author} and {head} are written by the pull request's author; leave them
-# out unless you want a stranger's words in your instructions.
+# {number}, {title}, {author}, {base}, {head}, {head_sha}, {checkout}, {notes_dir}
+# and {review_file}. {title}, {author} and {head} are written by the pull request's
+# author; leave them out unless you want a stranger's words in your instructions.
+# {review_file} is where the app looks for the review to post as a pending review
+# ({notes_dir}/{repo_name}/pr-{number}-review.json). A prompt that never asks for
+# that file gets nothing posted. Write a literal brace as {{ or }}.
 prompt = """
 Review pull request {url}.
 
 The pull request's code is checked out at {checkout}, on the branch pr-{number}.
 The branch it targets is there as origin/{base}. Read the code in that checkout
-rather than only the diff, and do not push or post anything to GitHub.
+rather than only the diff, and do not push or post anything to GitHub yourself.
 
-Write your notes and the draft review under {notes_dir}/{repo_name}/, in files
-whose names start with pr-{number}-. When the draft is ready, stop and summarize
-what you found.
+Keep your working notes under {notes_dir}/{repo_name}/, in files whose names
+start with pr-{number}-.
+
+When the review is ready, write it to {review_file} as JSON, in this form:
+
+    {{"body": "The review's summary, in Markdown.",
+      "comments": [
+        {{"path": "src/widgets/parser.py", "line": 42, "body": "A comment on that line."}},
+        {{"path": "src/widgets/parser.py", "start_line": 10, "line": 14, "body": "A comment on those lines."}},
+        {{"path": "docs/format.md", "body": "A comment on the file as a whole."}}
+      ]}}
+
+A line is its number in the file as the pull request leaves it, and has to be a
+line that the pull request's diff shows. To comment on a line the pull request
+removes, give its number in the file as it was and add "side": "LEFT". Whatever
+belongs to no one line goes in the summary.
+
+The app posts that file to the pull request as a pending review: a draft that
+only I can see, which I read, change and submit on GitHub myself. Then stop and
+summarize what you found.
 """
 
 # [profiles.quick]

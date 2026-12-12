@@ -315,6 +315,30 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .claude-start { color: var(--ink-3); }
 .row:hover .claude-start, .row.is-cursor .claude-start { color: var(--ink); border-color: var(--rule); }
 
+/* Starting a review. The button opens a short list of the ways to start one, hung from its
+   right edge: the usual profile first, then the others, then the way to anything else. */
+.review-menu { position: relative; }
+.review-menu > summary { list-style: none; }
+.review-menu > summary::-webkit-details-marker { display: none; }
+.review-menu[open] > summary { color: var(--ink); border-color: var(--ink-3); }
+.review-choices {
+  position: absolute; right: 0; top: calc(100% + 0.25rem); z-index: 4;
+  display: grid; min-width: 15rem; padding: 0.3rem;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
+}
+.choice {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1.25rem; width: 100%;
+  padding: 0.35rem 0.6rem; white-space: nowrap; text-align: left; text-decoration: none;
+  background: none; border: 0; border-radius: 5px; color: var(--ink); cursor: pointer;
+}
+.choice:hover, .choice:focus-visible { background: var(--iris-wash); }
+.choice-default .choice-name { font-weight: 650; }
+.choice-how { color: var(--ink-3); font-size: 0.93rem; }
+.choice-more { margin-top: 0.3rem; padding-top: 0.45rem; border-top: 1px solid var(--rule); border-radius: 0 0 5px 5px; color: var(--ink-2); }
+/* The row whose list is open stands above the rows after it, which the list hangs over. */
+.row:has(.review-menu[open]) { position: relative; z-index: 3; opacity: 1; }
+
 .claude-ready, .claude-waiting { color: var(--iris); font-weight: 650; }
 .claude.claude-ready, .claude.claude-waiting { border-color: var(--iris); }
 .claude-quiet { color: var(--amber); }
@@ -544,6 +568,7 @@ kbd {
   .row .meta { justify-content: flex-start; }
   /* The Claude control and the row's own buttons share the last line. */
   .row .claude-cell { grid-column: 2; grid-row: auto; display: flex; align-items: baseline; gap: 0.5rem; margin-left: -0.5rem; }
+  .review-choices { right: auto; left: 0; }
   .row .acts { grid-column: 3; grid-row: auto; justify-content: flex-start; flex-wrap: wrap; gap: 0.1rem 0.4rem; }
   .claude-cell .cost { padding-right: 0; }
   .controls { align-items: flex-start; }

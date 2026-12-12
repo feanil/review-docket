@@ -12,7 +12,7 @@
   const over = document.getElementById("term-over");
   const overTitle = document.getElementById("term-over-title");
   const overText = document.getElementById("term-over-text");
-  // In the desktop window this page is a pull request's Review tab, and asks the window for things
+  // In the desktop window this page is a pull request's Claude tab, and asks the window for things
   // by "going" to an address the window answers itself. In a browser it is a tab or window.
   const inDesktop = window.reviewDocketDesktop === true;
 
@@ -71,7 +71,10 @@
     clearTimeout(fitting);
     fitting = setTimeout(fitToRoom, 60);
   }).observe(screenBox);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) fitToRoom(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) fitToRoom();
+    tellView();
+  });
 
   // ---------------------------------------------------------- the socket
 
@@ -119,6 +122,7 @@
         tries = 0;
         say("");
         term.focus();
+        tellView();
       } else if (said.type === "exit") {
         finish("Claude has exited", "The session is kept. Resume it here, or carry on in the Claude desktop app.");
       } else if (said.type === "error") {
@@ -138,6 +142,12 @@
 
   function send(bytes) {
     if (live && socket.readyState === WebSocket.OPEN) socket.send(bytes);
+  }
+
+  // Say whether this page is on show. A turn Claude finishes while you are looking at it is not
+  // something the list needs to tell you about; one it finishes while you are elsewhere is.
+  function tellView() {
+    if (live && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "view", visible: !document.hidden }));
   }
 
   term.onData((typed) => send(encoder.encode(typed)));

@@ -37,7 +37,10 @@
     const html = await partial(location.href);
     await released();
     if (mine !== boardAsked) return;      // a newer request is on its way; its answer is the one to show
+    // A list of ways to start a review that is open stays open, if its row still offers one.
+    const choosing = document.querySelector(".review-menu[open]")?.closest(".row")?.dataset.id;
     board.innerHTML = html;
+    if (choosing) rowOf(choosing)?.querySelector(".review-menu")?.setAttribute("open", "");
     restoreGroups();
     markBeside();
     tellReview();
@@ -157,7 +160,7 @@
     askWindow("row", { id, tab, ...(row ? { session: told[id] } : {}), ...more });
   }
 
-  // Tell the window which review the row on show has, when that is news to it: its Review tab comes
+  // Tell the window which review the row on show has, when that is news to it: its Claude tab comes
   // and goes with this. `known` is what the window has just said it believes.
   function tellReview(known) {
     const row = inDesktop ? rowOf(showing.row) : null;
@@ -211,8 +214,8 @@
 
   // A Claude review, carried on in a terminal.
   function showReview(id, session, address) {
-    if (inDesktop) showRow(id, "review", { session });
-    else if (openBeside(address, TERMINAL)) nowShowing(id, "review");
+    if (inDesktop) showRow(id, "claude", { session });
+    else if (openBeside(address, TERMINAL)) nowShowing(id, "claude");
     setTimeout(checkSessions, 1500);      // by then the terminal has started, and the row can say so
   }
 
@@ -226,6 +229,8 @@
   // show, the rows with tabs kept open, the sessions with a terminal, and the review it has for the row.
   window.reviewDocketPanes = (state) => {
     const moved = state.row !== showing.row;
+    // Going to a terminal, or leaving one, changes what you have seen of its session.
+    const claudeCameOrWent = (moved || state.tab !== showing.tab) && (state.tab === "claude" || showing.tab === "claude");
     const started = [...state.terminals].sort().join();
     const terminalsChanged = started !== terminals;
     terminals = started;
@@ -237,7 +242,7 @@
     if (row && !row.classList.contains("is-cursor")) setCursor(row);
     tellReview(state.review || "");
     // A terminal that has come or gone usually means a session has started or ended in one.
-    if (terminalsChanged) setTimeout(checkSessions, 600);
+    if (terminalsChanged || claudeCameOrWent) setTimeout(checkSessions, 800);
   };
 
   // The desktop window passes on word that another of its pages changed something this one may be
@@ -255,7 +260,7 @@
       const on = row.dataset.id === showing.row;
       row.classList.toggle("is-beside", on);
       row.classList.toggle("shows-github", on && showing.tab === "github");
-      row.classList.toggle("shows-claude", on && showing.tab === "review");
+      row.classList.toggle("shows-claude", on && showing.tab === "claude");
       row.classList.toggle("has-pane", withPanes.has(row.dataset.id));
     }
   }
@@ -276,11 +281,24 @@
     return true;
   }
 
+  // The list of ways to start a review, hung from a row's Review button. One at a time, and
+  // away again at a click anywhere else.
+  function closeReviewMenus(except = null) {
+    for (const menu of document.querySelectorAll(".review-menu[open]")) {
+      if (menu !== except) menu.removeAttribute("open");
+    }
+  }
+
   document.addEventListener("click", (event) => {
     if (event.target.closest?.("[data-close]")) {
       closeDetail();
       return;
     }
+    // A click on a Review button opens its own list, which the browser does by itself; every other
+    // list goes, and so does this one once a way out of it has been chosen.
+    const menu = event.target.closest?.(".review-menu");
+    closeReviewMenus(event.target.closest?.(".review-choices a") ? null : menu);
+    if (menu) setCursor(menu.closest(".row"), false);
     const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-detail]");
     // A modified click keeps its usual meaning: a new tab, a new window, a download.
     if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -572,6 +590,7 @@
   document.addEventListener("keydown", (event) => {
     if (keys?.open) return;       // while the list of keys is up, the keys in it do nothing
     if (event.key === "Escape") {
+      closeReviewMenus();
       closeDetail();
       return;
     }
@@ -605,10 +624,19 @@
       // Snooze the row, or wake it if it is snoozed: the one button every row has for both.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
-      // Show the row's Claude review in its terminal. With none to show, its details, where one is started.
+      // Show the row's Claude review in its terminal. With none to show, the ways to start one.
       const control = current.querySelector(".claude:not(.claude-start)");
-      if (control) control.click();
-      else showDetails(current.dataset.id, current.querySelector("a.title"));
+      const menu = current.querySelector(".review-menu");
+      if (control) {
+        control.click();
+      } else if (menu) {
+        event.preventDefault();
+        closeReviewMenus(menu);
+        menu.setAttribute("open", "");
+        menu.querySelector(".choice")?.focus();      // Enter starts the usual review; Tab goes on to the others
+      } else {
+        showDetails(current.dataset.id, current.querySelector("a.title"));
+      }
     } else if (event.key === "/") {
       event.preventDefault();
       document.getElementById("q")?.focus();

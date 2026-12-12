@@ -224,7 +224,7 @@ def test_the_window_has_the_list_on_the_left_and_a_pull_requests_tabs_on_the_rig
         assert window.view() is window.welcome and window.current is None and window.row is None and window.panes == {}
         assert labels(window) == [] and window.tabbar.isHidden() and window.tab() is None
         assert window.address.isReadOnly() and window.address.text() == ""
-        assert not any(action.isEnabled() for action in (window.back, window.forward, window.reload, window.close_action))
+        assert not any(action.isEnabled() for action in (window.back, window.forward, window.reload, window.home, window.close_action))
     finally:
         window.release()
 
@@ -249,7 +249,7 @@ def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_strip_that_is_pu
 
         # A terminal you were typing in is ended and its pane goes: the same, for the same reason.
         window.learn("PR1", SESSION)
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         assert window.focusWidget() in (window.view(), window.view().focusProxy())
         window.close_pane(CLAUDE)
         assert window.tab() == "github" and window.focusWidget() in (window.view(), window.view().focusProxy())
@@ -278,7 +278,7 @@ def test_a_pull_request_opens_on_github_with_a_details_tab_beside_it(qt, tmp_pat
         assert (window.row, window.tab(), window.current) == ("PR1", "github", "github:PR1")
         assert isinstance(first.page(), GitHubPage) and first.page().requestedUrl().toString() == github("PR1")
         assert first.page().profile() is window.list.page().profile()               # one sign-in for all of them
-        # No Review tab: this pull request has no review.
+        # No Claude tab: this pull request has no review.
         assert labels(window) == ["GitHub", "Details"] and not window.tabbar.isHidden()
         assert window.tabbar.currentIndex() == 0
         assert not window.bar.isHidden() and window.reload.isEnabled() and window.close_action.isEnabled()
@@ -363,7 +363,8 @@ def test_the_last_tabs_are_remembered_from_one_run_to_the_next(qt, tmp_path):
 
 
 @needs_qt
-def test_what_was_written_down_while_the_tab_was_called_history_still_counts(qt, tmp_path):
+def test_what_was_written_down_under_a_tabs_first_name_still_counts(qt, tmp_path):
+    """Details was History for a day, and Claude was Review."""
     (tmp_path / "desktop").mkdir()
     (tmp_path / "desktop" / "window.json").write_text(
         '{"zoom": {"list": 1.25, "github": 1.1, "claude": 1.0, "history": 1.5}, "tabs": {"PR1": "history", "PR2": "review"}}'
@@ -371,13 +372,13 @@ def test_what_was_written_down_while_the_tab_was_called_history_still_counts(qt,
     window = a_window(tmp_path)
     try:
         assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.5}
-        assert window.last_tab == {"PR1": "details", "PR2": "review"}
+        assert window.last_tab == {"PR1": "details", "PR2": "claude"}
         window.show_row("PR1")
         assert window.tab() == "details" and window.view().zoomFactor() == pytest.approx(1.5)
         # Written down again, it is under the name the tab has now.
         window.show_row("PR3", "details")
         kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-        assert kept["tabs"] == {"PR1": "details", "PR2": "review", "PR3": "details"}
+        assert kept["tabs"] == {"PR1": "details", "PR2": "claude", "PR3": "details"}
         assert "history" not in kept["zoom"] and kept["zoom"]["details"] == 1.5
     finally:
         window.release()
@@ -415,6 +416,40 @@ def test_a_github_tab_is_only_sent_somewhere_new_by_a_link_to_one_particular_com
         window.show_row("PR2", "github", address=github("PR2") + "?comment=3", exact=True)
         assert (window.row, window.tab()) == ("PR2", "github")
         assert window.view().page().requestedUrl().toString() == github("PR2") + "?comment=3"
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_home_takes_a_github_tab_back_to_its_own_pull_request(qt, tmp_path):
+    from PySide6.QtCore import QUrl
+
+    window = a_window(tmp_path)
+    try:
+        assert not window.home.isEnabled()                       # nothing is open: nowhere is home
+        window.show_row("PR1")
+        window.show_row("PR2")
+        assert window.home.isEnabled() and window.home.shortcut().toString() == "Alt+Home"
+        assert not window.home.icon().pixmap(32, 32).isNull()    # a house of our own: the style's "home" is a folder
+        # You follow links away from the pull request: to a commit, another pull request, a user's page.
+        page = window.view().page()
+        window.view().setUrl(QUrl(github("PR2") + "?somewhere=else"))
+        assert page.requestedUrl().toString() == github("PR2") + "?somewhere=else"
+        window.home.trigger()
+        assert page.requestedUrl().toString() == github("PR2")   # its own pull request, not the last one opened
+        window.show_row("PR1", "github", address=github("PR1") + "?comment=4", exact=True)
+        window.home.trigger()
+        assert window.view().page().requestedUrl().toString() == github("PR1")
+
+        # The other tabs have no strip, and so no Home; a page that is no pull request's has no home to go to.
+        window.show_row("PR1", "details")
+        assert not window.home.isEnabled()
+        window.go_home()                                         # asked anyway, it leaves the details where they are
+        assert window.view().page().requestedUrl().toString() == details("PR1")
+        window.show_other("https://example.invalid/docs")
+        assert not window.home.isEnabled() and window.reload.isEnabled()
+        window.go_home()
+        assert window.view().page().requestedUrl().toString() == "https://example.invalid/docs"
     finally:
         window.release()
 
@@ -532,8 +567,8 @@ def test_the_list_is_told_what_is_on_show_and_what_is_kept_behind_it(qt, tmp_pat
         window.show_row("PR1")
         assert last() == {"row": "PR1", "tab": "github", "rows": ["PR1"], "terminals": [], "review": None}
         window.learn("PR2", SESSION)
-        window.show_row("PR2", "review")
-        assert last() == {"row": "PR2", "tab": "review", "rows": ["PR1", "PR2"], "terminals": [SESSION], "review": SESSION}
+        window.show_row("PR2", "claude")
+        assert last() == {"row": "PR2", "tab": "claude", "rows": ["PR1", "PR2"], "terminals": [SESSION], "review": SESSION}
         window.show_row("PR2", "details")
         assert last()["tab"] == "details" and last()["terminals"] == [SESSION]
         window.show_other("https://example.invalid/docs")
@@ -845,18 +880,18 @@ CLAUDE = f"claude:{SESSION}"
 
 
 @needs_qt
-def test_a_review_tab_appears_once_a_pull_request_has_a_review(qt, tmp_path):
+def test_a_claude_tab_appears_once_a_pull_request_has_a_review(qt, tmp_path):
     window = a_window(tmp_path)
     try:
         window.show_row("PR1")
         assert labels(window) == ["GitHub", "Details"]
         # Asked for a review it does not have, it shows what it does have.
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         assert window.tab() == "github"
 
         # The list sees the row gain a review, and says so. The tab appears; what is on show stays put.
         window.learn("PR1", SESSION)
-        assert labels(window) == ["GitHub", "Review", "Details"]
+        assert labels(window) == ["GitHub", "Claude", "Details"]
         assert window.tab() == "github" and window.tabbar.currentIndex() == 0 and list(window.panes) == ["github:PR1"]
         window.learn("PR1", SESSION)                 # said again: nothing changes
         window.learn("PR2", "not-a-session")         # nonsense is no review
@@ -869,13 +904,13 @@ def test_a_review_tab_appears_once_a_pull_request_has_a_review(qt, tmp_path):
         window.learn("PR2", SESSION)
         assert labels(window) == ["GitHub", "Details"]
         window.show_row("PR2")
-        assert labels(window) == ["GitHub", "Review", "Details"]
+        assert labels(window) == ["GitHub", "Claude", "Details"]
     finally:
         window.release()
 
 
 @needs_qt
-def test_a_review_tab_is_a_terminal_with_no_browser_strip(qt, tmp_path):
+def test_a_claude_tab_is_a_terminal_with_no_browser_strip(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
 
     window = a_window(tmp_path)
@@ -884,16 +919,16 @@ def test_a_review_tab_is_a_terminal_with_no_browser_strip(qt, tmp_path):
         window.learn("PR1", SESSION)
         assert window.side() == "github" and not window.bar.isHidden() and window.close_action.isEnabled()
 
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         view = window.view()
-        assert (window.row, window.tab(), window.current, window.side()) == ("PR1", "review", CLAUDE, "claude")
+        assert (window.row, window.tab(), window.current, window.side()) == ("PR1", "claude", CLAUDE, "claude")
         assert isinstance(view.page(), AppPage)
         assert view.page().requestedUrl().toString() == TERMINAL
         assert window.tabbar.currentIndex() == 1
         # The terminal's page has its own bar. The strip is put away, and its keys with it, so that
         # Ctrl+W, F5 and the Alt arrows are typed into Claude Code and do nothing to the pane.
         assert window.bar.isHidden()
-        for action in (window.back, window.forward, window.reload, window.close_action, window.outside):
+        for action in (window.back, window.forward, window.reload, window.home, window.close_action, window.outside):
             assert not action.isEnabled()
         # The page is told it is in this window, and may copy and paste.
         assert [script.name() for script in view.page().scripts().toList()] == ["review-docket-desktop"]
@@ -911,12 +946,12 @@ def test_a_review_tab_is_a_terminal_with_no_browser_strip(qt, tmp_path):
         assert not window.bar.isHidden() and window.close_action.isEnabled()
         window.show_row("PR1")                       # GitHub is what it was left on
         assert window.tab() == "github"
-        window.tabbar.setCurrentIndex(1)             # the Review tab, chosen with the pointer
+        window.tabbar.setCurrentIndex(1)             # the Claude tab, chosen with the pointer
         assert window.view() is view and list(window.panes) == ["details:PR1", "github:PR1", CLAUDE]
         # Left on its review, a pull request comes back on its review.
         window.show_row("PR2")
         window.show_row("PR1")
-        assert window.tab() == "review" and window.view() is view
+        assert window.tab() == "claude" and window.view() is view
     finally:
         window.release()
 
@@ -926,20 +961,20 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
     window = a_window(tmp_path)
     try:
         window.learn("PR1", SESSION)
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         mine = window.view()
         # A second review is started and takes the first one's place on the row. While its first pass
         # runs the row has no review to open at all; then it has the newer one.
         window.learn("PR1", "")
         window.learn("PR1", NEWER)
-        assert window.review["PR1"] == SESSION and window.view() is mine and labels(window) == ["GitHub", "Review", "Details"]
+        assert window.review["PR1"] == SESSION and window.view() is mine and labels(window) == ["GitHub", "Claude", "Details"]
 
-        # The details list both. Asked for by name, the newer one is what the Review tab shows.
+        # The details list both. Asked for by name, the newer one is what the Claude tab shows.
         ask = asking(window.list.page())
-        ask("row", id="PR1", tab="review", session=NEWER)
+        ask("row", id="PR1", tab="claude", session=NEWER)
         assert window.review["PR1"] == NEWER and window.current == f"claude:{NEWER}" and window.view() is not mine
         assert CLAUDE in window.panes                 # the older one's terminal is still there to go back to
-        ask("row", id="PR1", tab="review", session=SESSION)
+        ask("row", id="PR1", tab="claude", session=SESSION)
         assert window.view() is mine
 
         # Once its terminal is closed, the row's own review is the one to show again.
@@ -954,8 +989,8 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 def test_a_pull_request_left_on_a_review_it_no_longer_has_comes_back_on_github(qt, tmp_path):
     first = a_window(tmp_path)
     first.learn("PR1", SESSION)
-    first.show_row("PR1", "review")
-    assert json.loads((tmp_path / "desktop" / "window.json").read_text())["tabs"] == {"PR1": "review"}
+    first.show_row("PR1", "claude")
+    assert json.loads((tmp_path / "desktop" / "window.json").read_text())["tabs"] == {"PR1": "claude"}
     first.release()
 
     again = a_window(tmp_path)
@@ -966,9 +1001,9 @@ def test_a_pull_request_left_on_a_review_it_no_longer_has_comes_back_on_github(q
         assert (again.row, again.tab()) == ("PR1", "github") and labels(again) == ["GitHub", "Details"]
         again.close_row()
         # And had the review still been there, the row would have come back on it.
-        again.last_tab["PR1"] = "review"
+        again.last_tab["PR1"] = "claude"
         ask("row", id="PR1", tab="", session=SESSION)
-        assert (again.row, again.tab()) == ("PR1", "review")
+        assert (again.row, again.tab()) == ("PR1", "claude")
     finally:
         again.release()
 
@@ -982,7 +1017,7 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
     try:
         window.show_row("PR1")
         window.learn("PR1", SESSION)
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         page = window.view().page()
         clicked = QWebEnginePage.NavigationType.NavigationTypeLinkClicked
         ask = asking(page, qt)
@@ -1000,12 +1035,12 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
 
         # Its session has been ended: the terminal goes, once the page's request has been answered,
         # and the pull request stays on show. The review is still there to be resumed.
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         assert page.acceptNavigationRequest(QUrl(BASE + "/shell/close"), clicked, True) is False
         assert CLAUDE in window.panes
         qt.processEvents()
         assert CLAUDE not in window.panes and (window.row, window.tab()) == ("PR1", "github")
-        assert not window.bar.isHidden() and labels(window) == ["GitHub", "Review", "Details"]
+        assert not window.bar.isHidden() and labels(window) == ["GitHub", "Claude", "Details"]
 
         # The details are held to their own page the same way, and their links ask the window.
         window.show_row("PR1", "details")
@@ -1016,8 +1051,8 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
         assert ask("row", id="PR2", tab="details") is False                                       # the next in its stack
         assert (window.row, window.tab()) == ("PR2", "details")
         window.show_row("PR1", "details")
-        assert ask("row", id="PR1", tab="review", session=SESSION) is False                       # "Open in terminal"
-        assert (window.row, window.tab()) == ("PR1", "review")
+        assert ask("row", id="PR1", tab="claude", session=SESSION) is False                       # "Open in terminal"
+        assert (window.row, window.tab()) == ("PR1", "claude")
     finally:
         window.release()
 
@@ -1027,7 +1062,7 @@ def test_an_ended_terminal_gives_way_to_github_if_that_is_open_and_to_the_detail
     window = a_window(tmp_path)
     try:
         window.learn("PR1", SESSION)
-        window.show_row("PR1", "review")             # straight to its review: nothing else of it is open
+        window.show_row("PR1", "claude")             # straight to its review: nothing else of it is open
         window.close_pane(CLAUDE)
         assert (window.row, window.tab()) == ("PR1", "details") and list(window.panes) == ["details:PR1"]
         # It is what the pull request is now left on, so going back to it does not start the terminal again.
@@ -1035,7 +1070,7 @@ def test_an_ended_terminal_gives_way_to_github_if_that_is_open_and_to_the_detail
         window.show_row("PR1")
         assert window.tab() == "details"
         # A terminal that is not on show closes without anything moving.
-        window.show_row("PR1", "review")
+        window.show_row("PR1", "claude")
         window.show_row("PR2")
         window.close_pane(CLAUDE)
         assert (window.row, window.tab()) == ("PR2", "github") and CLAUDE not in window.panes
@@ -1072,7 +1107,7 @@ def test_terminals_have_a_zoom_of_their_own(qt, tmp_path):
     window = a_window(tmp_path)
     window.show_row("PR1")
     window.learn("PR1", SESSION)
-    window.show_row("PR1", "review")
+    window.show_row("PR1", "claude")
     terminal = window.view()
     assert window.zoom_side() == "claude"           # the zoom keys act on what is beside the list
     window.step_zoom(1)
@@ -1086,7 +1121,7 @@ def test_terminals_have_a_zoom_of_their_own(qt, tmp_path):
     try:
         assert again.zoom["claude"] == 1.25
         again.learn("PR1", SESSION)
-        again.show_row("PR1", "review")
+        again.show_row("PR1", "claude")
         assert again.view().zoomFactor() == pytest.approx(1.25)
     finally:
         again.release()
@@ -1102,7 +1137,7 @@ def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_
             window = a_window(tmp_path, terminal_theme=theme)
             try:
                 window.learn("PR1", SESSION)
-                window.show_row("PR1", "review")
+                window.show_row("PR1", "claude")
                 assert window.view().page().backgroundColor().name() == colour
                 window._tint_all()
                 assert window.view().page().backgroundColor().name() == colour

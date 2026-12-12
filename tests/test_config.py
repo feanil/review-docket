@@ -138,3 +138,13 @@ def test_the_desktop_window_keeps_a_dozen_panes_unless_told_otherwise(tmp_path):
 def test_the_terminal_is_dark_unless_told_otherwise(tmp_path):
     assert parse_config({}, base_dir=tmp_path).sessions.terminal_theme == "dark"
     assert parse_config({"sessions": {"terminal_theme": "light"}}, base_dir=tmp_path).sessions.terminal_theme == "light"
+
+
+def test_posting_reviews_is_on_unless_turned_off(tmp_path):
+    assert parse_config({}, tmp_path).sessions.post_reviews is True
+    assert parse_config({"sessions": {"post_reviews": False}}, tmp_path).sessions.post_reviews is False
+    with pytest.raises(ConfigError, match="post_reviews"):
+        parse_config({"sessions": {"post_reviews": "yes"}}, tmp_path)
+    # A profile's own prompt may name the file the app posts, and may leave it out.
+    named = parse_config({"profiles": {"x": {"prompt": 'Write the review to {review_file}, as {{"body": "..."}}.'}}}, tmp_path)
+    assert "{review_file}" in named.sessions.profiles[0].prompt

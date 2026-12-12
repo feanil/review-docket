@@ -9,7 +9,11 @@ import pytest
 from review_docket.checkout import Checkout, CheckoutError
 from review_docket.claude import Opened
 from review_docket.config import parse_config
-from review_docket.sessions import PullRequest, SessionError, SessionManager, describe, foremost, render_prompt
+from review_docket.github import GitHubError
+from review_docket.pending import Comment, Draft, Outcome
+from review_docket.sessions import (
+    PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, foremost, render_prompt, review_file,
+)
 
 PR = PullRequest(
     id="PR1", repo="acme/widgets", number=7, title="Fix the parser", url="https://github.com/acme/widgets/pull/7",
@@ -57,6 +61,8 @@ class World:
         self.focused = []
         self.hand_over_result = Opened(True)
         self.transcripts = {}
+        self.posted = []
+        self.post_outcome = Outcome(True, "Posted to GitHub as a pending review.")
         self.manager = SessionManager(
             self.config,
             prepare=self.prepare,
@@ -69,7 +75,24 @@ class World:
             kill=lambda pid, signum: self.signals.append((pid, signum)),
             spawn=lambda work, *args: work(*args),
             clock=lambda: self.now,
+            post_review=self.post_review,
         )
+
+    def post_review(self, pr_id, draft, commit):
+        self.posted.append((pr_id, draft, commit))
+        if isinstance(self.post_outcome, Exception):
+            raise self.post_outcome
+        return self.post_outcome
+
+    def draft(self, session_id, review=None, *, written=None):
+        """Write the review a first pass would leave for the app to post. `written` dates the file."""
+        session = self.get(session_id)
+        path = review_file(self.config.notes_dir_for(sensitive=session.is_sensitive), session.repo, session.number)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(review or {"body": "Looks right.", "comments": [{"path": "a.py", "line": 3, "body": "Hm."}]}))
+        at = datetime.fromisoformat(written or self.now).timestamp()
+        os.utime(path, (at, at))
+        return path
 
     def prepare(self, *, repos_dir, checkouts_dir, clone_url, repo, number, base_ref):
         if self.checkout_error:
@@ -468,8 +491,113 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
         handle.write(transcript_line("assistant", later.replace("00.000", "40.000"), stop="end_turn", usage={"output_tokens": 50_000}))
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("waiting", "Your move", True)
+    assert (view.kind, view.label, view.needs_you) == ("waiting", "Input needed", True)
+    assert "you have not seen it yet" in view.sentence
     assert view.cost == "about $4.00"
+
+
+def a_turn_ended_at(world, tmp_path, at="2030-01-01T13:00:40.000Z"):
+    """A finished review that was carried on, with Claude's latest turn ended at `at`. Returns the session and its transcript."""
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    transcript.write_text(
+        transcript_line("user", "2030-01-01T13:00:00.000Z", words="What about the tests?")
+        + transcript_line("assistant", at, stop="end_turn")
+    )
+    world.now = "2030-01-01T13:00:45Z"
+    world.manager.tick(transcripts=True)
+    return session, transcript
+
+
+def test_input_is_needed_only_for_a_turn_you_have_not_seen(world, tmp_path):
+    """It used to say "Your move" after every turn Claude finished, for ever: replying never cleared it."""
+    session, transcript = a_turn_ended_at(world, tmp_path)
+    assert world.view(session.id).label == "Input needed" and not world.get(session.id).is_seen
+
+    # Its terminal comes in front of you. What Claude said, you have now seen.
+    world.now = "2030-01-01T13:05:00Z"
+    world.manager.note_seen(session.id)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("open", "Opened", False)
+    assert "you have seen it" in view.sentence
+    world.manager.note_seen("no-such-session")              # harmless
+
+    # You reply, and Claude answers while you are elsewhere: that turn you have not seen.
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
+    world.now = "2030-01-01T13:06:05Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Claude working"
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("assistant", "2030-01-01T13:09:00.000Z", stop="end_turn"))
+    world.now = "2030-01-01T13:09:03Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Input needed"
+
+
+def test_a_whole_turn_between_two_looks_at_the_transcript_still_redraws_the_row(world, tmp_path):
+    """You reply and Claude answers at once. The watcher sees "waiting" both times; the row must change all the same."""
+    session, transcript = a_turn_ended_at(world, tmp_path)
+    world.now = "2030-01-01T13:05:00Z"
+    world.manager.note_seen(session.id)
+    assert world.view(session.id).label == "Opened"
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
+        handle.write(transcript_line("assistant", "2030-01-01T13:06:02.000Z", stop="end_turn"))
+    world.now = "2030-01-01T13:06:04Z"
+    before = world.manager.store.version()
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Input needed"
+    assert world.manager.store.version() != before                       # the pages are told
+    # Looking again with nothing new written changes nothing, and says so.
+    before = world.manager.store.version()
+    world.manager.tick(transcripts=True)
+    assert world.manager.store.version() == before
+
+
+def test_a_turn_that_ends_while_you_are_watching_never_asks_for_you(world, tmp_path):
+    session, transcript = a_turn_ended_at(world, tmp_path)
+    world.manager.in_view = lambda session_id: session_id == session.id      # its terminal is on show
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
+        handle.write(transcript_line("assistant", "2030-01-01T13:06:20.000Z", stop="end_turn"))
+    world.now = "2030-01-01T13:06:22Z"
+    before = world.manager.store.version()
+    world.manager.tick(transcripts=True)
+    # In the same breath as learning the turn ended: the row never shows "Input needed" in between.
+    assert world.get(session.id).seen_at == "2030-01-01T13:06:22Z" and world.get(session.id).is_seen
+    assert world.view(session.id).label == "Opened"
+    assert world.manager.store.version() != before          # and the pages are told to redraw
+
+
+def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
+    import sqlite3
+
+    from review_docket import sessions as module
+
+    path = tmp_path / "sessions.db"
+    old = module.SCHEMA
+    for column, _ in module.ADDED_COLUMNS:
+        line = next(line for line in old.splitlines() if line.strip().startswith(column + " "))
+        old = old.replace(line + "\n", "")
+    old = old.replace("revision          INTEGER NOT NULL DEFAULT 0,", "revision          INTEGER NOT NULL DEFAULT 0")
+    conn = sqlite3.connect(path)
+    conn.executescript(old)
+    conn.execute(
+        "INSERT INTO sessions (id, pr_id, repo, number, name, profile, profile_label, model, effort, permission_mode, state, created_at) "
+        "VALUES ('s1', 'PR1', 'acme/widgets', 7, 'Review', 'review', 'Review', 'opus', 'high', 'auto', 'finished', '2030-01-01T00:00:00Z')"
+    )
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    store = SessionStore(path)
+    kept = store.get("s1")
+    assert (kept.state, kept.seen_at, kept.posted_at, kept.post_note) == ("finished", None, None, None)
+    store.update("s1", seen_at="2030-01-02T00:00:00Z")
+    assert SessionStore(path).get("s1").seen_at == "2030-01-02T00:00:00Z"       # and a second opening changes nothing
 
 
 def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path):
@@ -538,3 +666,95 @@ def test_prompt_placeholders_are_filled_and_stray_braces_survive(tmp_path):
     config = parse_config({"profiles": {"x": {"prompt": "PR {number} of {owner}/{repo_name} by {author} onto {base}: {{keep}} {head_sha}"}}}, tmp_path)
     prompt = render_prompt(config.sessions.profiles[0], PR, checkout=tmp_path, notes_dir=tmp_path, head_sha="abc")
     assert prompt == "PR 7 of acme/widgets by alice onto main: {keep} abc\n"
+
+
+# ------------------------------------------------------ the pending review
+
+
+def test_a_first_pass_that_wrote_a_review_has_it_posted_as_a_pending_review(world):
+    session = world.manager.start(PR)
+    path = world.draft(session.id)
+    assert path == world.config.sessions.notes_dir / "widgets" / "pr-7-review.json"
+    assert world.posted == []                                # not while the first pass is still writing it
+    world.finish(session.id)
+
+    (sent,) = world.posted
+    assert sent == ("PR1", Draft("Looks right.", (Comment("a.py", "Hm.", line=3),)), "abc123")
+    kept = world.get(session.id)
+    assert kept.posted_at == world.now and kept.post_note == "Posted to GitHub as a pending review."
+    view = world.view(session.id)
+    assert view.posted and view.can_post and view.post_note == "Posted to GitHub as a pending review."
+    assert view.sentence.endswith("You have not opened it yet. Its review is on GitHub as a pending review.")
+
+
+def test_the_prompt_says_where_the_review_goes_and_asks_for_nothing_to_be_posted(world):
+    session = world.manager.start(PR, profile="quick")
+    assert "{review_file}" not in world.launched[0]["prompt"]
+    world.finish(session.id)
+    assert world.posted == [] and world.get(session.id).post_note is None      # that profile asks for no review: nothing to say
+
+    from review_docket.config import DEFAULT_PROMPT, Profile
+
+    prompt = render_prompt(Profile("review", "Review"), PR, checkout=Path("/co"), notes_dir=Path("/notes"), head_sha="abc")
+    assert "write it to /notes/widgets/pr-7-review.json as JSON" in prompt
+    assert '{"body": "The review\'s summary, in Markdown.",' in prompt           # the braces come out single
+    assert "do not push or post anything to GitHub yourself" in prompt and "pending review" in prompt
+    assert "{review_file}" in DEFAULT_PROMPT
+
+
+def test_a_review_left_by_an_earlier_session_is_not_this_ones_to_post(world):
+    session = world.manager.start(PR)
+    world.draft(session.id, written="2029-12-31T00:00:00Z")      # from the last round, before this first pass began
+    world.finish(session.id)
+    assert world.posted == [] and draft_of(world.get(session.id)) is None
+    assert not world.view(session.id).can_post
+    with pytest.raises(SessionError, match="has not written a review to post"):
+        world.manager.post_draft(session.id)
+
+
+def test_a_draft_that_cannot_be_posted_is_noted_and_can_be_posted_by_hand_later(world):
+    session = world.manager.start(PR)
+    world.draft(session.id, {"body": "", "comments": []})
+    world.finish(session.id)                                   # unasked: the reason is written down, nothing raised
+    assert world.get(session.id).state == "finished" and world.posted == []
+    view = world.view(session.id)
+    assert not view.posted and view.can_post
+    assert view.post_note == "The draft in pr-7-review.json was not posted: it has neither a summary nor any comments."
+
+    # You ask Claude to put it right, in the terminal, and then post it yourself.
+    world.now = "2030-01-01T12:30:00Z"
+    world.draft(session.id)
+    world.post_outcome = Outcome(False, "You already have a pending review on this pull request, so the draft was not posted.")
+    with pytest.raises(SessionError, match="already have a pending review"):
+        world.manager.post_draft(session.id)
+    assert world.get(session.id).posted_at is None and "already have a pending review" in world.get(session.id).post_note
+
+    world.post_outcome = GitHubError("Could not reach GitHub: timed out")
+    with pytest.raises(SessionError, match="GitHub did not take the pending review: Could not reach GitHub"):
+        world.manager.post_draft(session.id)
+
+    world.post_outcome = Outcome(True, "Posted to GitHub as a pending review, with 1 comment on the lines.")
+    world.manager.post_draft(session.id)
+    assert world.get(session.id).posted_at == world.now and world.view(session.id).posted
+
+
+def test_posting_is_only_for_a_first_pass_that_is_over_and_can_be_turned_off(tmp_path):
+    world = World(tmp_path, sessions={"post_reviews": False})
+    session = world.manager.start(PR)
+    world.draft(session.id)
+    with pytest.raises(SessionError, match="still running"):
+        world.manager.post_draft(session.id)
+    world.finish(session.id)
+    assert world.posted == [] and world.get(session.id).post_note is None      # turned off: the draft stays a file
+    assert world.view(session.id).can_post                                      # with the button to post it yourself
+    world.manager.post_draft(session.id)
+    assert len(world.posted) == 1 and world.get(session.id).posted_at
+    with pytest.raises(SessionError, match="not in the list"):
+        world.manager.post_draft("no-such-session")
+
+
+def test_a_failed_first_pass_posts_nothing(world):
+    session = world.manager.start(PR)
+    world.draft(session.id)
+    world.finish(session.id, code=1, is_error=True, subtype="error_during_execution")
+    assert world.get(session.id).state == "failed" and world.posted == []

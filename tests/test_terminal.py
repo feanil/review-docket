@@ -206,6 +206,7 @@ class Sessions:
         self.refuse = None
         self.asked = []
         self.opened = []
+        self.seen = []
 
     def terminal_command(self, session_id):
         self.asked.append(session_id)
@@ -215,6 +216,9 @@ class Sessions:
 
     def note_opened(self, session_id):
         self.opened.append(session_id)
+
+    def note_seen(self, session_id):
+        self.seen.append(session_id)
 
 
 def test_a_session_has_one_terminal_however_often_it_is_opened(tmp_path):
@@ -240,6 +244,27 @@ def test_a_session_has_one_terminal_however_often_it_is_opened(tmp_path):
     finally:
         manager.close_all()
     assert manager.live() == frozenset()
+
+
+def test_the_manager_knows_whether_a_terminal_is_in_front_of_you(tmp_path):
+    """A turn Claude finishes while you are looking at it is not news; one it finishes while you are away is."""
+    sessions = Sessions(tmp_path)
+    manager = TerminalManager(sessions)
+    one_page, another = object(), object()
+    assert not manager.in_view("s1")
+    manager.view("s1", one_page, False)             # a page that was never on show goes away: nothing to note
+    assert sessions.seen == [] and not manager.in_view("s1")
+
+    manager.view("s1", one_page, True)              # it comes into view: you have seen what is there
+    assert manager.in_view("s1") and sessions.seen == ["s1"] and not manager.in_view("s2")
+    manager.view("s1", another, True)               # the same terminal in a second window
+    manager.view("s1", one_page, False)
+    assert manager.in_view("s1")                    # still on show in the other
+    manager.view("s1", another, False)
+    # Out of view. You had seen everything up to this moment, and that is noted as you leave.
+    assert not manager.in_view("s1") and sessions.seen == ["s1", "s1", "s1", "s1"]
+    manager.view("s1", another, False)              # said twice: nothing more
+    assert sessions.seen == ["s1", "s1", "s1", "s1"]
 
 
 def test_a_terminal_that_exits_by_itself_is_forgotten(tmp_path):

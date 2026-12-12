@@ -210,6 +210,7 @@ class TerminalManager:
         self._which = which
         self._lock = threading.Lock()
         self._open: dict[str, Terminal] = {}
+        self._viewers: dict[str, set] = {}     # the pages that have a session's terminal on show right now
         self.revision = 0            # goes up whenever a terminal opens or closes, so pages know to redraw
 
     def open(self, session_id: str, cols: int, rows: int) -> tuple[Terminal, bool]:
@@ -245,6 +246,29 @@ class TerminalManager:
         """The sessions that have a terminal running."""
         with self._lock:
             return frozenset(session_id for session_id, terminal in self._open.items() if terminal.alive)
+
+    def view(self, session_id: str, viewer, visible: bool) -> None:
+        """Note that a page showing a session's terminal has come into view, or gone out of it.
+
+        Either way you have seen what Claude said up to now: you are looking at it, or you
+        were until this moment. `viewer` is anything that stands for the one page.
+        """
+        with self._lock:
+            viewers = self._viewers.setdefault(session_id, set())
+            was_viewed = bool(viewers)
+            if visible:
+                viewers.add(viewer)
+            else:
+                viewers.discard(viewer)
+            if not viewers:
+                del self._viewers[session_id]
+        if visible or was_viewed:
+            self._sessions.note_seen(session_id)
+
+    def in_view(self, session_id: str) -> bool:
+        """Say whether any page has this session's terminal on show at the moment."""
+        with self._lock:
+            return bool(self._viewers.get(session_id))
 
     def close(self, session_id: str) -> bool:
         """End a session's terminal and wait for it to go. Returns whether there was one."""

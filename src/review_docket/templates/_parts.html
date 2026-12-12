@@ -38,9 +38,25 @@
 {% elif session %}
 <a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="details" title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}
-<form method="post" action="/pr/{{ row.id }}/session" data-async>
-  <button type="submit" class="claude claude-start" title="Start a Claude review: {{ launch.hint }}">Review</button>
-</form>
+{# The button opens a short list of the ways to start a review: the usual one first, then the others. #}
+<details class="review-menu">
+  <summary class="claude claude-start" title="Start a Claude review, and choose how">Review</summary>
+  <div class="review-choices" role="group" aria-label="Start a review with">
+    {% for profile in launch.profiles if profile.name == launch.default_profile %}
+    <form method="post" action="/pr/{{ row.id }}/session" data-async>
+      <input type="hidden" name="profile" value="{{ profile.name }}">
+      <button type="submit" class="choice choice-default" title="Start a review the usual way: {{ launch.hint }}"><span class="choice-name">{{ profile.label }}</span><span class="choice-how">{{ profile.model }}, {{ profile.effort }} · default</span></button>
+    </form>
+    {% endfor %}
+    {% for profile in launch.profiles if profile.name != launch.default_profile %}
+    <form method="post" action="/pr/{{ row.id }}/session" data-async>
+      <input type="hidden" name="profile" value="{{ profile.name }}">
+      <button type="submit" class="choice"><span class="choice-name">{{ profile.label }}</span><span class="choice-how">{{ profile.model }}, {{ profile.effort }}</span></button>
+    </form>
+    {% endfor %}
+    <a class="choice choice-more" href="/pr/{{ row.id }}" data-detail data-tab="details" title="Choose the profile, model and effort yourself, in this pull request's details">Another model or effort…</a>
+  </div>
+</details>
 {% endif %}
 {% if session and session.cost %}<span class="cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}
 {%- endmacro %}

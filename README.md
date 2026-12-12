@@ -51,7 +51,7 @@ either side more room; the window remembers its size and the divider's place.
 | Tab | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. A pull request you have not opened before starts here. |
-| Review | Its Claude review, in a terminal. The tab is only there once the review has a first pass to carry on from. See [Carrying a review on](#carrying-a-review-on) below. |
+| Claude | Its Claude review, in a terminal. The tab is only there once the review has a first pass to carry on from. See [Carrying a review on](#carrying-a-review-on) below. |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 **Each pull request comes back on the tab you left it on**, and each tab is kept as you
@@ -62,7 +62,7 @@ the window to the next. In the list, the row on show carries a bar on its right 
 every other row with tabs kept open carries a fainter one.
 
 - **The keys reach each tab directly.** With the list in focus, `g` shows the selected
-  row on GitHub, `c` its review, and `d` its details. Moving up and down the list with `j`
+  row on GitHub, `c` its Claude review, and `d` its details. Moving up and down the list with `j`
   and `k` does not change what is on the right; `Enter` does.
 - **Twelve pull requests keep their tabs** (`keep_open` under `[desktop]`). Open a
   thirteenth and the tabs of the one you have not looked at for longest are closed. Each
@@ -76,8 +76,9 @@ every other row with tabs kept open carries a fainter one.
   default. `uv run --extra desktop review-docket app` installs it the first time.
 - **The GitHub tabs have their own sign-in.** Sign in to GitHub in one of them once. The
   sign-in is kept under `var/desktop/`, on this machine only; delete that folder to sign out.
-- **Back, forward and reload** for a GitHub tab are above it (Alt+Left, Alt+Right, F5),
-  with its address, and **Open in browser** hands the page to your usual browser.
+- **Back, forward, reload and home** for a GitHub tab are above it (Alt+Left, Alt+Right, F5,
+  Alt+Home), with its address. **Home** takes the tab back to its pull request's own page,
+  wherever you have wandered from it. **Open in browser** hands the page to your usual browser.
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
   you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub tabs,
   the terminals and the details each share another. All are saved as you change them and
@@ -222,24 +223,56 @@ so the most a hostile comment can do is misplace its own pull request.
 ## Claude reviews
 
 Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Review**
-button. One click:
+button. It opens a short list of the ways to start a review: your default profile first,
+then your other profiles, then **Another model or effort**, which leads to the pull
+request's details, where you can choose all three yourself. Choosing one:
 
 1. checks the pull request out, in a clone of the app's own under `var/`;
 2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
-   and gives it the prompt from the default profile;
-3. runs that first pass in the background, with the model and effort the profile names.
+   and gives it the prompt from the profile;
+3. runs that first pass in the background, with the model and effort the profile names;
+4. posts the review that first pass wrote to the pull request, as a pending review.
 
 The row shows what is happening, and the pull request's details show the last few things
 Claude did. When the first pass ends, the row turns to **Review ready**, and in the desktop
-window the pull request gains a **Review** tab. Click either to carry the session on in a
+window the pull request gains a **Claude** tab. Click either to carry the session on in a
 terminal beside the list.
+
+### The pending review
+
+A pending review is GitHub's own draft: it sits on the pull request, with its comments on
+the lines they are about, and nobody but you can see it until you submit it. Open the
+pull request's GitHub tab, go to "Files changed", and it is there to read, change, add
+to, and submit or discard.
+
+- **Claude writes it; the app posts it.** The prompt asks Claude to write the review to a
+  file (`{review_file}`, which is `pr-<number>-review.json` beside the notes), as a summary
+  and a list of comments with the file and line each belongs to. The app posts that file.
+  The session is never given a way to post to GitHub itself: it reads code written by
+  strangers, and what that code talks it into should not go out under your name.
+- **It is never submitted for you.** What the app sends leaves the review pending. Only
+  you submit it, on GitHub.
+- **A comment GitHub will not place is not lost.** GitHub refuses a comment on a line the
+  diff does not show. Such a comment goes into the review's summary instead, with where it
+  was meant for.
+- **One pending review at a time.** GitHub allows you one per pull request. If you already
+  have one there, the app leaves it alone and says so; submit or discard it, then choose
+  **Post as a pending review** in the pull request's details.
+- **Changing it afterwards.** Edit the pending review on GitHub, or ask Claude in the
+  terminal to change the file, discard the pending review on GitHub, and post again from
+  the details.
+- **A profile that asks for no review posts nothing.** A prompt that never mentions
+  `{review_file}` leaves no file, and nothing is posted. `post_reviews = false` under
+  `[sessions]` stops the posting altogether and leaves the button.
+- **Afterwards the row says so.** Once GitHub has it, the next sync puts the pull request
+  in Your turn: you have a review you have not submitted.
 
 | On the row | Meaning |
 |---|---|
 | Checking out, Reviewing | The first pass is under way. It can be stopped from the pull request's details. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
-| Your move | Claude finished a turn and is waiting for you. |
+| Input needed | Claude finished a turn while you were not looking at its terminal. It clears once you have the terminal in front of you. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
 | Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the pull request's details. |
 
@@ -247,8 +280,8 @@ A dot before the label means the session is running in a terminal here now.
 
 ### Carrying a review on
 
-Click a row's session button, choose its **Review** tab, or press `c`, and Claude Code
-resumes that session in a terminal: the pull request's Review tab in the desktop window, or
+Click a row's session button, choose its **Claude** tab, or press `c`, and Claude Code
+resumes that session in a terminal: the pull request's Claude tab in the desktop window, or
 a window of its own from a browser. It is the same Claude Code you would get from `claude --resume` in a terminal
 window, started in the notes folder with the model, effort and permissions of the first
 pass. You can read what the first pass wrote, answer it, approve what it asks for, and
@@ -258,15 +291,21 @@ use slash commands and skills.
   read, change and run what is in the checkout. It does not load skills, commands or
   agents that the pull request brings in a `.claude` folder, so Claude Code has no need to
   ask whether you trust the checkout, and does not. See "Things to know" below.
+- **The row tells you what you have not seen.** A turn Claude finishes while its terminal
+  is in front of you leaves the row at "Opened": you are looking at it. One it finishes
+  while you are on another tab or another pull request turns the row to **Input needed**,
+  and that clears as soon as you have the terminal in front of you again. A session
+  carried on in the Claude desktop app cannot say what you have seen there, so it shows
+  Input needed after every turn Claude finishes.
 - **The session keeps running when you look elsewhere.** Switching to another row, or to
   another tab, hides the terminal and nothing more. Reloading it, or its tab being closed
   to make room, joins the same process again. It ends when you choose **End session**,
   when Claude Code exits, or when the app does. Ending it puts the terminal away and
-  leaves the pull request on show; the Review tab stays, to resume it.
-- **A pull request left on its Review tab comes back on it**, which resumes the session if
+  leaves the pull request on show; the Claude tab stays, to resume it.
+- **A pull request left on its Claude tab comes back on it**, which resumes the session if
   no terminal is running for it. Leave it on another tab if you do not want that.
 - **A second review of the same pull request** takes the first one's place on the row and
-  on the Review tab, unless the first has a terminal open: then the tab stays with the one
+  on the Claude tab, unless the first has a terminal open: then the tab stays with the one
   you are in. The details list every review, each with its own way into a terminal.
 - **One place at a time.** **Move to desktop app** ends the terminal and hands the session
   to the Claude desktop app, where it carries on. The pull request's details have the same
@@ -394,6 +433,10 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   prompt goes in on standard input. The process is detached, so a review keeps running if
   the web app is restarted, and is picked up again from its log.
 - **Cost**: the run's JSON stream ends with `total_cost_usd`.
+- **Post the review**: when a first pass ends, the app reads the file it wrote and posts it
+  through GitHub's GraphQL API, signed in as the GitHub command-line tool is:
+  `addPullRequestReview` with no `event`, which is what leaves a review pending, and then
+  `addPullRequestReviewThread` for each comment (`pending.py`).
 - **Carry on in a terminal**: `claude --resume <uuid> --model ... --effort ...
   --permission-mode ...`, with the same `--settings`, runs on a pseudo-terminal that the app's
   server holds (`terminal.py`). A page draws it with [xterm.js](https://xtermjs.org),
@@ -431,6 +474,7 @@ uv run pytest
 | `checkout.py` | Check a pull request out without touching your own clones |
 | `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
+| `pending.py` | Read the review a first pass drafted, and post it to GitHub as a pending review |
 | `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
