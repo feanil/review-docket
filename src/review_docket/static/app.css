@@ -18,6 +18,9 @@
   --amber: #8a5a00;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", sans-serif;
   --rail: 15.5rem;
+  /* How tall the bar across the top is. What stays put beneath it as the page scrolls starts
+     exactly here: any other figure and it would slide the difference before it stopped. */
+  --bar: 3.6rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -95,7 +98,7 @@ select {
 .bar {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  padding: 0.6rem 1.25rem;
+  min-height: var(--bar); padding: 0.4rem 1.25rem;
   background: var(--paper);
   border-bottom: 1px solid var(--rule);
 }
@@ -120,8 +123,9 @@ select {
 .shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); align-items: start; }
 
 .rail {
-  position: sticky; top: 3.1rem;
-  max-height: calc(100vh - 3.1rem); overflow-y: auto;
+  position: sticky; top: var(--bar);
+  /* A pixel short of the room there is, so that the end of the page never has to nudge it. */
+  max-height: calc(100vh - var(--bar) - 1px); overflow-y: auto;
   padding: 1rem 0.75rem 2rem 1.25rem;
   font-size: 0.95rem;
 }
@@ -356,7 +360,7 @@ button.quiet:hover { color: var(--ink); border-color: var(--rule); }
 button[disabled] { opacity: 0.55; cursor: progress; }
 
 .notice {
-  position: sticky; top: 3.1rem; z-index: 6;
+  position: sticky; top: var(--bar); z-index: 6;
   margin: 0; padding: 0.5rem 1.25rem;
   background: var(--surface); color: var(--red);
   border-bottom: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
@@ -397,7 +401,7 @@ button[disabled] { opacity: 0.55; cursor: progress; }
 .drawer-close { float: right; margin: 0 0 0.5rem 1rem; }
 
 .page { max-width: 48rem; margin: 1.5rem auto 4rem; padding: 0 1.25rem; }
-/* A pull request's history as a page of its own is the row's History tab in the desktop window.
+/* A pull request's details as a page of their own are the row's Details tab in the desktop window.
    There the list is beside it and GitHub is the next tab along, so the ways to both are put away. */
 .in-desktop .solo .bar, .in-desktop .detail-head a[data-beside] { display: none; }
 .in-desktop .solo .notice { top: 0; }
@@ -533,7 +537,7 @@ kbd {
 @media (max-width: 640px) {
   .lanes { padding: 0.5rem 0.8rem 2rem; }
   .rail { margin: 0 0.8rem 3rem; }
-  .bar { padding: 0.5rem 0.8rem; }
+  .bar { padding: 0.4rem 0.8rem; }
   .sync { gap: 0.4rem; font-size: 0.93rem; }
   .row { grid-template-columns: 1.4rem auto minmax(0, 1fr); column-gap: 0.6rem; }
   .row .what, .row .meta { grid-column: 2 / -1; grid-row: auto; }

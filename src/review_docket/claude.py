@@ -1,6 +1,7 @@
 """Everything that touches Claude Code: its command line, its output, and its transcripts.
 
-Three facts shape this module, all checked against Claude Code 2.1.335:
+These facts shape this module, all checked against Claude Code 2.1.335 (the one about a
+pull request's checkout against 2.1.346):
 
 - `claude -p --session-id <uuid>` starts a session under an ID we choose, and its
   JSON stream ends with the exact cost. That is how a review is started.
@@ -13,6 +14,10 @@ Three facts shape this module, all checked against Claude Code 2.1.335:
 - Once a session continues in the desktop app, the only record of what happens is
   its transcript, which carries token counts but no cost. Cost from then on is an
   estimate from list prices.
+- A directory given with `--add-dir` is more than files to Claude Code: it loads the
+  skills, commands and agents it finds there. A directory named in the settings is
+  files and nothing else. A pull request's checkout is given the second way; see
+  `working_in`.
 
 The transcript format and the `claude://` link are not documented, so everything
 that reads them fails soft: a session whose transcript cannot be read simply shows
@@ -94,6 +99,24 @@ def desktop_home(environ: dict[str, str] | None = None) -> Path:
 # ---------------------------------------------------------------- starting
 
 
+def working_in(directories: tuple[Path, ...]) -> list[str]:
+    """The arguments that let a session work on the files in some directories, and take nothing else from them.
+
+    `--add-dir` would hand over more than the files. Claude Code also loads the skills,
+    commands and agents it finds in a directory added that way, and they can run
+    commands. A pull request's checkout is its author's to fill, so a review would run
+    with whatever they had put there. In a terminal Claude Code asks before it does,
+    every time one starts. A first pass has nobody to ask, and loads them unasked.
+
+    Naming the directory in the settings gives the session its files to read, change
+    and run, and loads nothing from it. With nothing of the author's taken on trust,
+    Claude Code has nothing to ask about.
+    """
+    if not directories:
+        return []
+    return ["--settings", json.dumps({"permissions": {"additionalDirectories": [str(path) for path in directories]}})]
+
+
 def start_command(
     claude: str,
     *,
@@ -102,14 +125,15 @@ def start_command(
     model: str,
     effort: str,
     permission_mode: str,
-    add_dirs: tuple[Path, ...] = (),
+    work_dirs: tuple[Path, ...] = (),
     allowed_tools: tuple[str, ...] = (),
     max_budget_usd: float | None = None,
 ) -> list[str]:
     """The command that runs a first pass. The prompt goes in on standard input.
 
-    Standard input, not an argument: `--add-dir` and `--allowedTools` each take any
-    number of values, so a prompt placed after them would be read as one more.
+    Standard input, not an argument: `--allowedTools` takes any number of values, so
+    a prompt placed after it would be read as one more. `work_dirs` are the
+    directories whose files the session may work on: the pull request's checkout.
     """
     command = [
         claude, "-p",
@@ -122,10 +146,9 @@ def start_command(
     ]
     if max_budget_usd is not None:
         command += ["--max-budget-usd", f"{max_budget_usd:g}"]
+    command += working_in(work_dirs)
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]
-    if add_dirs:
-        command += ["--add-dir", *(str(path) for path in add_dirs)]
     return command
 
 
@@ -136,7 +159,7 @@ def resume_command(
     model: str,
     effort: str,
     permission_mode: str,
-    add_dirs: tuple[Path, ...] = (),
+    work_dirs: tuple[Path, ...] = (),
     allowed_tools: tuple[str, ...] = (),
 ) -> list[str]:
     """The command that carries a session on in a terminal, with the settings its first pass had.
@@ -150,10 +173,9 @@ def resume_command(
         "--effort", effort,
         "--permission-mode", permission_mode,
     ]
+    command += working_in(work_dirs)
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]
-    if add_dirs:
-        command += ["--add-dir", *(str(path) for path in add_dirs)]
     return command
 
 

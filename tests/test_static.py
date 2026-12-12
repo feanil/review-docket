@@ -27,11 +27,11 @@ def test_every_function_the_script_calls_is_defined_in_it():
 def test_the_script_has_each_part_the_pages_rely_on():
     for name in ("refreshBoard", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
                  "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
-                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showHistory", "follow"):
+                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
 
 
-BESIDE = SCRIPT.split("---- beside the list")[1].split("---- the history")[0]
+BESIDE = SCRIPT.split("---- beside the list")[1].split("---- the details")[0]
 
 
 def test_github_opens_in_a_named_window_not_a_frame():
@@ -52,15 +52,15 @@ def test_in_the_desktop_window_the_script_asks_for_a_row_and_selects_it():
 
 
 def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_last_one():
-    # GitHub, and only a link to one comment says where on GitHub; the review, by its session; the history.
+    # GitHub, and only a link to one comment says where on GitHub; the review, by its session; the details.
     assert 'showRow(id, "github", exact ? { github: address, exact: "1" } : {})' in BESIDE
     assert 'showRow(id, "review", { session })' in BESIDE
-    assert 'showRow(id, "history")' in BESIDE
+    assert 'showRow(id, "details")' in BESIDE
     # A row's title names no tab, so the window shows the one the row was last on.
-    assert 'showRow(wanted, link.dataset.tab || (solo ? "history" : ""))' in BESIDE
+    assert 'showRow(wanted, link.dataset.tab || (solo ? "details" : ""))' in BESIDE
     keys = SCRIPT.split('document.addEventListener("keydown", (event) => {')[1]
     assert 'current.querySelector("a.title")?.click()' in keys          # Enter is a click on the title
-    assert 'event.key === "h" && current' in keys and 'event.key === "g" && current?.dataset.url' in keys
+    assert 'event.key === "d" && current' in keys and 'event.key === "g" && current?.dataset.url' in keys
     # The tabs do not follow the cursor down the list: only a drawer in a browser does.
     assert "if (openId && next && !solo) drawDetail(next.dataset.id);" in keys
 
@@ -73,8 +73,8 @@ def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
     assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
 
 
-def test_a_history_on_a_page_of_its_own_keeps_itself_current():
-    """In the desktop window the history is a tab: a page with no list beside it to do its redrawing."""
+def test_details_on_a_page_of_their_own_keep_themselves_current():
+    """In the desktop window the details are a tab: a page with no list beside it to do its redrawing."""
     assert 'document.getElementById("drawer") || document.getElementById("detail")' in SCRIPT
     assert 'const solo = panel?.id === "detail"' in SCRIPT
     assert 'board ? board.querySelector(".shell") : solo ? panel.querySelector(".detail") : null' in SCRIPT

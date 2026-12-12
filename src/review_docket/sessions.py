@@ -415,7 +415,7 @@ class SessionManager:
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            add_dirs=(tree.path,),
+            work_dirs=(tree.path,),
             allowed_tools=profile.allowed_tools,
             max_budget_usd=profile.max_budget_usd,
         )
@@ -521,7 +521,7 @@ class SessionManager:
         """The command that carries a session on in a terminal, and the folder to run it in.
 
         It runs where the first pass ran, with the same model, effort and permissions,
-        and with the checkout added if it is still there.
+        and with the checkout's files to work on if the checkout is still there.
         """
         session = self._openable(session_id)
         if self._find_transcript(session.id) is None:
@@ -537,7 +537,7 @@ class SessionManager:
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            add_dirs=(checkout,) if checkout is not None and checkout.is_dir() else (),
+            work_dirs=(checkout,) if checkout is not None and checkout.is_dir() else (),
             allowed_tools=profile.allowed_tools if profile else (),
         )
         return command, cwd

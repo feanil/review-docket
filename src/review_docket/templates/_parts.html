@@ -36,7 +36,7 @@
 {% if session and session.can_open %}
 {{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list.")) }}
 {% elif session %}
-<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="history" title="{{ session.sentence }}">{{ session.label }}</a>
+<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="details" title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}
 <form method="post" action="/pr/{{ row.id }}/session" data-async>
   <button type="submit" class="claude claude-start" title="Start a Claude review: {{ launch.hint }}">Review</button>
@@ -66,7 +66,8 @@
   <div class="what">
     <p class="headline">
       <a class="title{% if row.hidden %} is-masked{% endif %}" href="/pr/{{ row.id }}" data-detail>{{ row.title }}</a>
-      {% for note in row.status.notes %}<span class="tag{% if note in ('checks failing', 'merge conflicts') %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}
+      {# What the checks are doing has a column of its own on the row, so it is not said again here. #}
+      {% for note in row.status.notes if not note.startswith("checks ") %}<span class="tag{% if note == 'merge conflicts' %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}
     </p>
     {% if row.blockers %}<p class="blockers" aria-label="Blocked on"><span class="blockers-label">Waiting on</span>{% for name in row.blockers %}<strong class="blocker">{{ name }}</strong>{% endfor %}</p>{% endif %}
     <p class="reason">{{ row.status.reason }}{% if row.status.confidence == "low" %} <span class="tag tag-unsure" title="The rules cannot tell whether the author is finished.">unsure</span>{% endif %}{% if row.status.read %} <span class="tag tag-read" title="{% if row.status.read == 'moved' %}Claude's reading of the conversation decided this lane.{% elif row.status.read == 'settled' %}Claude's reading settled a case the rules were unsure of.{% else %}From Claude's reading of the conversation. The lane is the rules' own.{% endif %}{% if not row.hidden %} The rules alone say: {{ row.status.rules_reason }}{% endif %}">Claude's reading</span>{% endif %}</p>

@@ -188,31 +188,52 @@ def test_cache_writes_without_a_breakdown_are_priced_as_the_cheaper_kind():
 # ------------------------------------------------------- command line
 
 
+FILES_OF = '{"permissions": {"additionalDirectories": ["%s"]}}'
+
+
+def test_a_checkout_is_given_as_files_and_never_as_a_folder_to_trust():
+    """`--add-dir` also loads the skills, commands and agents a folder holds, and a pull request's author fills this one.
+
+    In a terminal Claude Code asks before it does, every time. Unattended, it loads them unasked.
+    Named in the settings, the folder is files and nothing else, and there is nothing to ask.
+    """
+    assert claude.working_in(()) == []
+    given = claude.working_in((Path("/work/pr-7"), Path("/work/with space")))
+    assert given[0] == "--settings" and len(given) == 2            # one value, so anything may follow it
+    assert json.loads(given[1]) == {"permissions": {"additionalDirectories": ["/work/pr-7", "/work/with space"]}}
+    for command in (
+        claude.start_command("claude", session_id="1", name="n", model="opus", effort="high", permission_mode="auto", work_dirs=(Path("/work/pr-7"),)),
+        claude.resume_command("claude", session_id="1", model="opus", effort="high", permission_mode="auto", work_dirs=(Path("/work/pr-7"),)),
+    ):
+        assert "--add-dir" not in command
+        assert command[command.index("--settings") + 1] == FILES_OF % "/work/pr-7"
+
+
 def test_start_command_keeps_the_prompt_off_the_command_line():
     command = claude.start_command(
         "claude", session_id="1111", name="Review x#1", model="opus", effort="high", permission_mode="auto",
-        add_dirs=("/code/pr-1",), allowed_tools=("Bash(git *)", "Edit"), max_budget_usd=7.5,
+        work_dirs=("/code/pr-1",), allowed_tools=("Bash(git *)", "Edit"), max_budget_usd=7.5,
     )
     assert command[:2] == ["claude", "-p"]
     assert command[command.index("--session-id") + 1] == "1111"
     assert command[command.index("--max-budget-usd") + 1] == "7.5"
-    assert command[command.index("--allowedTools") + 1:command.index("--add-dir")] == ["Bash(git *)", "Edit"]
-    # --add-dir takes any number of values, so nothing may follow it.
-    assert command[-2:] == ["--add-dir", "/code/pr-1"]
+    assert command[command.index("--settings") + 1] == FILES_OF % "/code/pr-1"
+    # --allowedTools takes any number of values, so nothing may follow it.
+    assert command[-3:] == ["--allowedTools", "Bash(git *)", "Edit"]
     assert "--dangerously-skip-permissions" not in command
 
 
 def test_resume_command_carries_the_first_pass_settings_into_a_terminal():
     command = claude.resume_command(
         "claude", session_id="abc", model="opus", effort="high", permission_mode="auto",
-        add_dirs=(Path("/work/pr-7"),), allowed_tools=("Bash(git *)", "Read"),
+        work_dirs=(Path("/work/pr-7"),), allowed_tools=("Bash(git *)", "Read"),
     )
     assert command[:3] == ["claude", "--resume", "abc"]
     assert command[command.index("--model") + 1] == "opus" and command[command.index("--effort") + 1] == "high"
     assert command[command.index("--permission-mode") + 1] == "auto"
     assert "-p" not in command and "--session-id" not in command and "--desktop" not in command
-    # Both of these take any number of values, so they go last.
-    assert command[-5:] == ["--allowedTools", "Bash(git *)", "Read", "--add-dir", "/work/pr-7"]
+    # The checkout's files, and then the tools, which take any number of values and so go last.
+    assert command[-5:] == ["--settings", FILES_OF % "/work/pr-7", "--allowedTools", "Bash(git *)", "Read"]
     assert claude.resume_command("claude", session_id="abc", model="opus", effort="high", permission_mode="auto")[-2:] == [
         "--permission-mode", "auto",
     ]

@@ -377,7 +377,7 @@ def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
     rows = html.split("<article ")[1:]
     assert rows and all(row.split("</article>")[0].count('class="snooze"') == 1 for row in rows)
     assert all(SNOOZE in row.split("</article>")[0] for row in rows)             # none is snoozed yet
-    # The same in a pull request's history, for one that is not waiting on you.
+    # The same in a pull request's details, for one that is not waiting on you.
     assert SNOOZE in client.get("/pr/PR5").text
 
 
@@ -459,7 +459,7 @@ def test_every_link_to_github_is_marked_for_the_window_beside_the_list(tmp_path)
         assert links, path
         for link in links:
             assert 'target="_blank" rel="noopener" data-beside' in link, link
-    # The row's link and the history's heading name the pull request: its GitHub tab comes forward as it was left.
+    # The row's link and the details' heading name the pull request: its GitHub tab comes forward as it was left.
     # Links to one comment are marked "exact": the tab is sent to that comment.
     detail = client.get("/pr/PR1").text
     assert 'data-beside>Open on GitHub</a>' in detail
@@ -471,6 +471,22 @@ def test_every_link_to_github_is_marked_for_the_window_beside_the_list(tmp_path)
     css = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.css").read_text()
     assert ".in-desktop .row .out { display: none; }" in css
     assert ".in-desktop .solo .bar, .in-desktop .detail-head a[data-beside] { display: none; }" in css
+
+
+def test_a_row_does_not_say_twice_what_its_checks_are_doing(tmp_path):
+    client, _, conn = a_board(tmp_path)
+    conn.execute("UPDATE pull_requests SET ci_state = 'FAILURE', mergeable = 'CONFLICTING', is_draft = 1 WHERE id = 'PR1'")
+    conn.execute("UPDATE pull_requests SET ci_state = 'PENDING' WHERE id = 'PR2'")
+    conn.commit()
+    html = client.get("/").text
+    failing, running = row_of(html, "PR1"), row_of(html, "PR2")
+    # The checks have a column of their own on every row. That is where they are reported, and only there.
+    assert '<span class="ci ci-fail">checks fail</span>' in failing and "checks failing" not in failing
+    assert '<span class="ci ci-running">checks running</span>' in running and running.count("checks running") == 1
+    # What has no column is still a label beside the title.
+    assert '<span class="tag">draft</span>' in failing and '<span class="tag tag-bad">merge conflicts</span>' in failing
+    # A pull request's details keep the full account of where it stands.
+    assert '<span class="tag tag-bad">checks failing</span>' in client.get("/pr/PR1").text
 
 
 # ------------------------------------------------- by security advisory

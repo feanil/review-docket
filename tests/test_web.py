@@ -252,13 +252,13 @@ def test_pin_and_snooze_are_pictures_with_their_names_kept_for_those_who_cannot_
     client.post("/pr/PR2/pin", content="pinned=1", headers={"X-Requested-With": "fetch"})
     pinned = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert 'aria-label="Pin" aria-pressed="true" title="Unpin"' in pinned and '<svg class="icon icon-pin"' in pinned
-    # The same two buttons, the same way, in the pull request's history.
+    # The same two buttons, the same way, in the pull request's details.
     detail = client.get("/pr/PR2").text
     assert '<svg class="icon icon-pin"' in detail and ">Pinned<" not in detail
 
 
-def test_a_pull_requests_history_is_a_page_that_can_stand_as_a_tab(site):
-    """The desktop window shows this page as a row's History tab, so it has to keep itself current."""
+def test_a_pull_requests_details_are_a_page_that_can_stand_as_a_tab(site):
+    """The desktop window shows this page as a row's Details tab, so it has to keep itself current."""
     client, _, _ = site
     html = client.get("/pr/PR1").text
     assert '<body class="solo">' in html
@@ -277,7 +277,7 @@ def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
     client, _, _ = site
     html = client.get("/").text
     keys = html.split('<dialog id="keys"')[1].split("</dialog>")[0]
-    for key in ("j", "k", "Enter", "o", "g", "c", "h", "p", "s", "/", "Esc", "?"):
+    for key in ("j", "k", "Enter", "o", "g", "c", "d", "p", "s", "/", "Esc", "?"):
         assert f"<kbd>{key}</kbd>" in keys, key
     assert "Keyboard shortcuts" in keys and 'method="dialog"' in keys          # it closes without any script
     assert "<dialog id=\"keys\" class=\"keys\" aria-labelledby=\"keys-title\">" in html

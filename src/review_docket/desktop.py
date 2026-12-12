@@ -6,7 +6,7 @@ browser views side by side; GitHub is the whole page of the one on the right, no
 a frame inside the list, so GitHub's rule does not come into it.
 
 Every pull request you open has tabs of its own beside the list: its page on
-GitHub, its Claude review once it has one, and its history. Each tab is a pane
+GitHub, its Claude review once it has one, and its details. Each tab is a pane
 that is kept, and only one is shown at a time. Going back to a pull request shows
 the tab you left it on, exactly as you left it: where you were on GitHub, how far
 you had scrolled, a comment half written. The list is the way to switch between
@@ -14,7 +14,7 @@ pull requests, and the tabs between one pull request's views.
 
 A Review tab shows a page of this app that draws a Claude session's terminal (see
 terminal.py); the session itself runs on the app's server, so the pane can come
-and go without disturbing it. A History tab shows this app's own page about the
+and go without disturbing it. A Details tab shows this app's own page about the
 pull request.
 
 The left view only ever shows this app. A page asks for a pull request, or for
@@ -71,22 +71,24 @@ OTHER = "(other)"          # the pane for anything that is not one pull request'
 ICON = Path(__file__).parent / "static" / "icon.svg"
 # A pull request's tabs, in the order they are shown, and what each is called. A pull request
 # that has not been opened before starts on the first.
-TABS = {"github": "GitHub", "review": "Review", "history": "History"}
+TABS = {"github": "GitHub", "review": "Review", "details": "Details"}
 FIRST_TAB = next(iter(TABS))
 # The kind of page each tab holds. Each kind has a zoom of its own, and a colour while it is empty.
-SIDE_OF = {"github": "github", "review": "claude", "history": "history"}
+SIDE_OF = {"github": "github", "review": "claude", "details": "details"}
+# The Details tab was called History for its first day. What that day's window wrote down still counts.
+ONCE_CALLED = {"history": "details"}
 # What an empty view shows before its page has drawn anything, by kind and by the desktop's
 # light or dark setting. Each is the colour the page itself is about to be (this app's own
 # background; GitHub's), so that a page coming in is a change of content and not a flash.
 BLANK = {
     "list": {"light": "#eef1f5", "dark": "#1a1f26"},
     "github": {"light": "#ffffff", "dark": "#0d1117"},
-    "history": {"light": "#eef1f5", "dark": "#1a1f26"},
+    "details": {"light": "#eef1f5", "dark": "#1a1f26"},
 }
 # A terminal is dark or light by the app's setting, whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
 # What each kind of view is called when its zoom changes.
-SIDES = {"list": "The list", "github": "GitHub", "claude": "Review", "history": "History"}
+SIDES = {"list": "The list", "github": "GitHub", "claude": "Review", "details": "Details"}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0)
 
@@ -117,7 +119,7 @@ WELCOME = """<!doctype html>
   <h1>Pull requests open here</h1>
   <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens in
      this pane with tabs of its own: <strong>GitHub</strong>, <strong>Review</strong> once it has a Claude
-     review, and <strong>History</strong>.</p>
+     review, and <strong>Details</strong>.</p>
   <p>Each pull request comes back on the tab you left it on, and each tab is kept as you left it.</p>
   <p>The GitHub tabs keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
      GitHub</a> here once; it is remembered on this machine.</p>
@@ -181,7 +183,7 @@ class GitHubPage(QWebEnginePage):
 
 
 class AppPage(QWebEnginePage):
-    """A page of this app in a pane beside the list: a pull request's history, or a Claude session's terminal.
+    """A page of this app in a pane beside the list: a pull request's details, or a Claude session's terminal.
 
     It is not a browser. It stays on the page it was made for, and anything else it
     is pointed at is shown where that belongs.
@@ -223,19 +225,18 @@ class DocketWindow(QMainWindow):
         self.remember = True               # turned off for a self-check, which sets a layout of its own
         self._kept = self._read_state()
         # How far each kind of view is zoomed. The GitHub tabs share one size, the terminals another,
-        # and the histories a third: a size suits your eyes, not one page.
+        # and the details a third: a size suits your eyes, not one page.
         kept_zoom = self._kept.get("zoom")
-        kept_zoom = kept_zoom if isinstance(kept_zoom, dict) else {}
+        kept_zoom = {ONCE_CALLED.get(side, side): zoom for side, zoom in kept_zoom.items()} if isinstance(kept_zoom, dict) else {}
         self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in SIDES}
-        if "history" not in kept_zoom:
-            self.zoom["history"] = self.zoom["list"]       # both are this app's own pages: they start alike
+        if "details" not in kept_zoom:
+            self.zoom["details"] = self.zoom["list"]       # both are this app's own pages: they start alike
         # The tab each pull request was last on, least recently shown first. One left on the
         # first tab needs no remembering.
         kept_tabs = self._kept.get("tabs")
         kept_tabs = kept_tabs if isinstance(kept_tabs, dict) else {}
-        self.last_tab: dict[str, str] = {
-            row: tab for row, tab in kept_tabs.items() if isinstance(tab, str) and tab in TABS and tab != FIRST_TAB
-        }
+        kept_tabs = {row: ONCE_CALLED.get(tab, tab) for row, tab in kept_tabs.items() if isinstance(tab, str)}
+        self.last_tab: dict[str, str] = {row: tab for row, tab in kept_tabs.items() if tab in TABS and tab != FIRST_TAB}
         # The session each pull request's Review tab shows. One with no review has no such tab.
         self.review: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
@@ -297,7 +298,7 @@ class DocketWindow(QMainWindow):
         return self.panes[self.current] if self.current in self.panes else self.welcome
 
     def side(self) -> str:
-        """The kind of page on show beside the list: 'github', 'claude' for a terminal, or 'history'."""
+        """The kind of page on show beside the list: 'github', 'claude' for a terminal, or 'details'."""
         return self.view().property("side") or "github"
 
     def tab(self) -> str | None:
@@ -325,8 +326,8 @@ class DocketWindow(QMainWindow):
         place = quote(row, safe="")
         if tab == "review":
             key, home = f"claude:{self.review[row]}", f"{self.base}/session/{self.review[row]}/terminal"
-        elif tab == "history":
-            key, home = f"history:{row}", f"{self.base}/pr/{place}"
+        elif tab == "details":
+            key, home = f"details:{row}", f"{self.base}/pr/{place}"
         else:
             # The app's own way to the pull request: it sends the pane on to GitHub.
             key, home = f"github:{row}", f"{self.base}/pr/{place}/github"
@@ -457,7 +458,7 @@ class DocketWindow(QMainWindow):
         """Close one pane and forget what was open in it.
 
         If it was on show, another tab of the same pull request takes its place:
-        GitHub if that is open, and its history if not.
+        GitHub if that is open, and its details if not.
         """
         view = self.panes.pop(key, None)
         if view is None:
@@ -471,7 +472,7 @@ class DocketWindow(QMainWindow):
         if row is None:
             self._show_last()
         else:
-            self.show_row(row, FIRST_TAB if f"{FIRST_TAB}:{row}" in self.panes else "history")
+            self.show_row(row, FIRST_TAB if f"{FIRST_TAB}:{row}" in self.panes else "details")
         self._discard(view, typing_there)
 
     def close_row(self) -> None:
@@ -546,7 +547,7 @@ class DocketWindow(QMainWindow):
         if asker is not None:
             self.list.page().runJavaScript(script)
         for key, view in self.panes.items():
-            if key != asker and view.property("tab") == "history":
+            if key != asker and view.property("tab") == "details":
                 view.page().runJavaScript(script)
 
     # ------------------------------------------- while a page comes in
@@ -738,7 +739,7 @@ class DocketWindow(QMainWindow):
     def _refresh_bar(self) -> None:
         """Make the strip describe the pane on show.
 
-        Only GitHub has a use for it. A history is one page of this app. A terminal's
+        Only GitHub has a use for it. The details are one page of this app. A terminal's
         page carries its own bar, with its own ways out; there the strip's keys are
         put away with it, so that Ctrl+W, F5 and the Alt arrows reach Claude Code
         like any other key.

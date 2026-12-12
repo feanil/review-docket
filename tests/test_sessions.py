@@ -134,7 +134,11 @@ def test_start_checks_out_the_code_and_runs_claude_beside_the_notes(world):
     launched = world.launched[0]
     command = launched["command"]
     assert launched["cwd"] == world.config.sessions.notes_dir          # the trusted folder, not the checkout
-    assert command[command.index("--add-dir") + 1] == str(world.config.checkouts_dir / "acme/widgets/pr-7")
+    # The checkout's files to work on, and nothing else of it: see claude.working_in.
+    assert "--add-dir" not in command
+    assert json.loads(command[command.index("--settings") + 1]) == {
+        "permissions": {"additionalDirectories": [str(world.config.checkouts_dir / "acme/widgets/pr-7")]}
+    }
     assert command[command.index("--model") + 1] == "opus"
     assert command[command.index("--effort") + 1] == "high"
     assert command[command.index("--name") + 1] == "Review widgets#7: Fix the parser"
@@ -358,14 +362,15 @@ def test_a_terminal_carries_the_session_on_where_and_how_its_first_pass_ran(worl
         world.manager.terminal_command(session.id)
     world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
 
-    # The checkout is added only while it is still there to add.
+    # The checkout is named only while it is still there to work on.
     command, cwd = world.manager.terminal_command(session.id)
     assert cwd == world.config.sessions.notes_dir
     assert command == ["claude", "--resume", session.id, "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto"]
     checkout = world.config.checkouts_dir / "acme/widgets" / "pr-7"
     checkout.mkdir(parents=True)
     command, _ = world.manager.terminal_command(session.id)
-    assert command[-2:] == ["--add-dir", str(checkout)]
+    assert command[-2] == "--settings" and "--add-dir" not in command
+    assert json.loads(command[-1]) == {"permissions": {"additionalDirectories": [str(checkout)]}}
 
     with pytest.raises(SessionError, match="not in the list"):
         world.manager.terminal_command("no-such-session")

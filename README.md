@@ -52,7 +52,7 @@ either side more room; the window remembers its size and the divider's place.
 |---|---|
 | GitHub | The pull request's page on GitHub. A pull request you have not opened before starts here. |
 | Review | Its Claude review, in a terminal. The tab is only there once the review has a first pass to carry on from. See [Carrying a review on](#carrying-a-review-on) below. |
-| History | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
+| Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 **Each pull request comes back on the tab you left it on**, and each tab is kept as you
 left it. Open one, go to "Files changed", start a comment, then choose another row: the
@@ -62,7 +62,7 @@ the window to the next. In the list, the row on show carries a bar on its right 
 every other row with tabs kept open carries a fainter one.
 
 - **The keys reach each tab directly.** With the list in focus, `g` shows the selected
-  row on GitHub, `c` its review, and `h` its history. Moving up and down the list with `j`
+  row on GitHub, `c` its review, and `d` its details. Moving up and down the list with `j`
   and `k` does not change what is on the right; `Enter` does.
 - **Twelve pull requests keep their tabs** (`keep_open` under `[desktop]`). Open a
   thirteenth and the tabs of the one you have not looked at for longest are closed. Each
@@ -70,7 +70,7 @@ every other row with tabs kept open carries a fainter one.
   the tabs of the one on show. A review in a terminal carries on without its tab.
 - **Tabs last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there.
-- **A link to one comment** (in a pull request's history) takes its GitHub tab to the
+- **A link to one comment** (in a pull request's details) takes its GitHub tab to the
   comment. Nothing else moves a GitHub tab that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
   default. `uv run --extra desktop review-docket app` installs it the first time.
@@ -80,7 +80,7 @@ every other row with tabs kept open carries a fainter one.
   with its address, and **Open in browser** hands the page to your usual browser.
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
   you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub tabs,
-  the terminals and the histories each share another. All are saved as you change them and
+  the terminals and the details each share another. All are saved as you change them and
   are there the next time you open the window.
 - **It serves itself.** The window runs the web app on a thread of its own, or joins one
   that is already serving on the same port.
@@ -105,7 +105,7 @@ GitHub as its whole page, so that rule does not apply.
 ### In a browser
 
 `review-docket serve` is the same list as a web page. A browser has no tabs to put beside
-it, so the three views arrive differently. A row's title opens its history in a panel over
+it, so the three views arrive differently. A row's title opens its details in a panel over
 the list. Each row has a **GitHub** link, and every GitHub link loads into one separate
 window, which opens to the right of the list and is reused from one pull request to the
 next. A review's terminal gets a second window of the same kind. Hold Ctrl (Cmd on a Mac)
@@ -115,9 +115,9 @@ The search box narrows the list as you type. It only looks through the local cac
 it costs nothing and never calls GitHub.
 
 In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
-shows it on GitHub, `c` shows its Claude review (or its history, where one is started),
-`h` shows its history, `p` pins it, `s` snoozes it (or wakes a snoozed one), and `/` jumps
-to the search box. In a browser `Esc` closes the history panel. Press `?` for the full
+shows it on GitHub, `c` shows its Claude review (or its details, where one is started),
+`d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), and `/` jumps
+to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.
 
 Pin and snooze are small pictures on each row, not words: a pushpin, and a "Zz". Each is
@@ -186,7 +186,7 @@ reviewers, or something outside the review. A reading can then correct the lane:
   if the pull request is yours.
 
 A row whose lane or reason comes from a reading carries a dotted **Claude's reading** tag;
-hover over it for what the rules alone said. The pull request's history shows the reading in full,
+hover over it for what the rules alone said. The pull request's details show the reading in full,
 the comments it rests on (quoted from the cache, not from Claude), and a **Read again**
 button. "Changed by Claude's reading" in the left rail lists every such row, which is the
 quick way to audit it.
@@ -225,23 +225,23 @@ Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Revi
 button. One click:
 
 1. checks the pull request out, in a clone of the app's own under `var/`;
-2. starts a Claude Code session in your notes folder, with the checkout added to it,
+2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
    and gives it the prompt from the default profile;
 3. runs that first pass in the background, with the model and effort the profile names.
 
-The row shows what is happening, and the pull request's history shows the last few things
+The row shows what is happening, and the pull request's details show the last few things
 Claude did. When the first pass ends, the row turns to **Review ready**, and in the desktop
 window the pull request gains a **Review** tab. Click either to carry the session on in a
 terminal beside the list.
 
 | On the row | Meaning |
 |---|---|
-| Checking out, Reviewing | The first pass is under way. It can be stopped from the pull request's history. |
+| Checking out, Reviewing | The first pass is under way. It can be stopped from the pull request's details. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
 | Your move | Claude finished a turn and is waiting for you. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the pull request's history. |
+| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the pull request's details. |
 
 A dot before the label means the session is running in a terminal here now.
 
@@ -254,11 +254,10 @@ window, started in the notes folder with the model, effort and permissions of th
 pass. You can read what the first pass wrote, answer it, approve what it asks for, and
 use slash commands and skills.
 
-- **Claude Code asks about the checkout each time a terminal starts.** The question is
-  "This session hasn't worked here before", and its default answer is No. It is Claude
-  Code's own check on a folder it was not started in, and a pull request's code is exactly
-  what it is for, so this app leaves the answer to you. Choose "Yes, add it" for Claude to
-  go on reading the checkout; with "No" the session starts without it.
+- **Claude works on the checkout's files, and takes nothing else from it.** The session can
+  read, change and run what is in the checkout. It does not load skills, commands or
+  agents that the pull request brings in a `.claude` folder, so Claude Code has no need to
+  ask whether you trust the checkout, and does not. See "Things to know" below.
 - **The session keeps running when you look elsewhere.** Switching to another row, or to
   another tab, hides the terminal and nothing more. Reloading it, or its tab being closed
   to make room, joins the same process again. It ends when you choose **End session**,
@@ -268,9 +267,9 @@ use slash commands and skills.
   no terminal is running for it. Leave it on another tab if you do not want that.
 - **A second review of the same pull request** takes the first one's place on the row and
   on the Review tab, unless the first has a terminal open: then the tab stays with the one
-  you are in. The history lists every review, each with its own way into a terminal.
+  you are in. The details list every review, each with its own way into a terminal.
 - **One place at a time.** **Move to desktop app** ends the terminal and hands the session
-  to the Claude desktop app, where it carries on. The pull request's history has the same
+  to the Claude desktop app, where it carries on. The pull request's details have the same
   button, and can also open a session in the desktop app without a terminal first. Do not have a
   session open in both at once: each would write to the same transcript.
 - **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
@@ -286,7 +285,7 @@ use slash commands and skills.
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
 to use, and how the unattended first pass treats permissions. `config.example.toml`
-documents every setting. The pull request's history lets you pick a profile, and override
+documents every setting. The pull request's details let you pick a profile, and override
 its model and effort, for one review.
 
 ### Cost
@@ -306,6 +305,14 @@ that reaches that amount.
   in a folder's own `.claude/settings.json` without asking when it is started there
   unattended. Starting beside the checkout instead means a pull request cannot bring its
   own hooks or instructions. (Checked with Claude Code 2.1.335.)
+- **The checkout is given as files, not as a folder to trust.** Claude Code's `--add-dir`
+  also loads the skills, commands and agents it finds in the folder it adds, and those can
+  run commands. In a terminal it asks before it does, every time; unattended, it loads them
+  without asking. A pull request's author decides what is in its checkout, so the app
+  names the checkout under `permissions.additionalDirectories` instead, which gives the
+  session the files and nothing else. If you want a repository's own skills in a review,
+  start Claude Code in a checkout of it yourself and trust it there. (Checked with Claude
+  Code 2.1.346.)
 - **A terminal keeps the first pass's settings; the desktop app does not keep them all.**
   The model and name carry over to the desktop app, but effort and permission mode do not:
   turns you take there use its own settings.
@@ -381,13 +388,14 @@ host name, and refuses writes that come from another site.
 
 Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
 
-- **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...` starts a
+- **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...
+  --settings '{"permissions": {"additionalDirectories": ["<checkout>"]}}'` starts a
   session under an ID the app chooses, using the Claude Code login on the machine. The
   prompt goes in on standard input. The process is detached, so a review keeps running if
   the web app is restarted, and is picked up again from its log.
 - **Cost**: the run's JSON stream ends with `total_cost_usd`.
 - **Carry on in a terminal**: `claude --resume <uuid> --model ... --effort ...
-  --permission-mode ... --add-dir <checkout>` runs on a pseudo-terminal that the app's
+  --permission-mode ...`, with the same `--settings`, runs on a pseudo-terminal that the app's
   server holds (`terminal.py`). A page draws it with [xterm.js](https://xtermjs.org),
   which is shipped in `static/vendor/xterm/`, and a WebSocket carries the output one way
   and the typing the other. The socket is refused to any page that is not this app's own.
@@ -426,7 +434,7 @@ uv run pytest
 | `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
-| `desktop.py` | The desktop window: the list, with a pull request's tabs beside it (GitHub, its review's terminal, its history) |
+| `desktop.py` | The desktop window: the list, with a pull request's tabs beside it (GitHub, its review's terminal, its details) |
 | `launcher.py` | The entry in the desktop's list of applications |
 | `cli.py` | The `review-docket` command |
 
