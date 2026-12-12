@@ -1,22 +1,26 @@
-"""Review Docket as a desktop window: the list on the left, GitHub or Claude on the right.
+"""Review Docket as a desktop window: the list on the left, a pull request's tabs on the right.
 
 GitHub does not allow its pages inside another page, so a browser tab cannot show
 the list and a pull request side by side. A window of our own can. It holds
 browser views side by side; GitHub is the whole page of the one on the right, not
 a frame inside the list, so GitHub's rule does not come into it.
 
-Every pull request you open gets a GitHub pane of its own, and only one is shown
-at a time. Going back to a pull request shows its pane exactly as you left it:
-the tab you were on, how far you had scrolled, a comment half written. The list
-is the way to switch between them.
+Every pull request you open has tabs of its own beside the list: its page on
+GitHub, its Claude review once it has one, and its history. Each tab is a pane
+that is kept, and only one is shown at a time. Going back to a pull request shows
+the tab you left it on, exactly as you left it: where you were on GitHub, how far
+you had scrolled, a comment half written. The list is the way to switch between
+pull requests, and the tabs between one pull request's views.
 
-A Claude session gets a pane in the same place. It shows a page of this app that
-draws the session's terminal (see terminal.py); the session itself runs on the
-app's server, so the pane can come and go without disturbing it.
+A Review tab shows a page of this app that draws a Claude session's terminal (see
+terminal.py); the session itself runs on the app's server, so the pane can come
+and go without disturbing it. A History tab shows this app's own page about the
+pull request.
 
-The left view only ever shows this app. The page script asks for a pull request
-by trying to go to an address under /shell/, which this window answers itself
-and never lets the page reach. That needs no plumbing in the page beyond a link.
+The left view only ever shows this app. A page asks for a pull request, or for
+anything else of this window, by trying to go to an address under /shell/, which
+the window answers itself and never lets the page reach. That needs no plumbing
+in the page beyond a link.
 
 The panes are a browser of their own, with their own sign-in to GitHub. Its
 cookies are kept under the data directory, which never leaves this machine.
@@ -30,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from PySide6.QtCore import QByteArray, QEvent, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QIcon, QKeySequence, QShortcut
@@ -45,6 +49,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStyle,
+    QTabBar,
     QToolBar,
     QToolTip,
     QVBoxLayout,
@@ -53,31 +58,52 @@ from PySide6.QtWidgets import (
 
 APP_NAME = "Review Docket"
 LIST_SHARE = 0.42          # how much of the window the list takes until the divider is moved
-KEEP_OPEN = 12             # how many pull requests keep a pane, unless the configuration says otherwise
-SHOW_PATH = "/shell/show"  # the page "goes" here to ask for a pull request; see ListPage
-CLOSE_PATH = "/shell/close"  # a terminal's page "goes" here to have its pane closed; see TerminalPage
-TERMINAL_PATH = re.compile(r"/session/[0-9a-f-]{36}/terminal")      # the page that draws a session's terminal
+KEEP_OPEN = 12             # how many pull requests keep their tabs, unless the configuration says otherwise
+KEPT_TABS = 400            # how many pull requests' last tabs are remembered from one run to the next
+# What a page "goes" to when it wants something of this window; see DocketWindow.answer.
+SHELL = "/shell/"
+ROW_PATH = "/shell/row"            # show a pull request beside the list, on one of its tabs
+TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whether it has a Review tab
+CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a terminal that has been ended
+CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
+SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 ICON = Path(__file__).parent / "static" / "icon.svg"
-# What an empty view shows before its page has drawn anything, by side and by the desktop's
+# A pull request's tabs, in the order they are shown, and what each is called. A pull request
+# that has not been opened before starts on the first.
+TABS = {"github": "GitHub", "review": "Review", "history": "History"}
+FIRST_TAB = next(iter(TABS))
+# The kind of page each tab holds. Each kind has a zoom of its own, and a colour while it is empty.
+SIDE_OF = {"github": "github", "review": "claude", "history": "history"}
+# What an empty view shows before its page has drawn anything, by kind and by the desktop's
 # light or dark setting. Each is the colour the page itself is about to be (this app's own
 # background; GitHub's), so that a page coming in is a change of content and not a flash.
 BLANK = {
     "list": {"light": "#eef1f5", "dark": "#1a1f26"},
     "github": {"light": "#ffffff", "dark": "#0d1117"},
+    "history": {"light": "#eef1f5", "dark": "#1a1f26"},
 }
 # A terminal is dark or light by the app's setting, whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
 # What each kind of view is called when its zoom changes.
-SIDES = {"list": "The list", "github": "GitHub", "claude": "Claude"}
+SIDES = {"list": "The list", "github": "GitHub", "claude": "Review", "history": "History"}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0)
 
-# Tells the page script it is inside this window, so it asks for panes here and not for a pop-up.
-IN_DESKTOP = "window.reviewDocketDesktop = true;"
+# Tells a page of this app that it is inside this window, so that it asks for tabs here and not for
+# a pop-up. The page is also marked for its stylesheet the moment it has a root to mark, which is
+# before anything is drawn: what the window does not want shown never flashes up.
+IN_DESKTOP = """
+window.reviewDocketDesktop = true;
+new MutationObserver((changes, watching) => {
+  if (!document.documentElement) return;
+  document.documentElement.classList.add("in-desktop");
+  watching.disconnect();
+}).observe(document, { childList: true });
+"""
 
 WELCOME = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>GitHub</title>
+<html lang="en"><head><meta charset="utf-8"><title>Review Docket</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 2rem;
@@ -88,12 +114,13 @@ WELCOME = """<!doctype html>
   .fine { opacity: 0.7; }
 </style></head>
 <body><main>
-  <h1>GitHub opens here</h1>
-  <p>Choose <strong>GitHub</strong> on any row of the list, or press <strong>g</strong>, and that pull request
-     loads in this pane. Each pull request keeps a pane of its own: come back to one and it is as you left it.</p>
-  <p>A row's Claude session opens here as well, in a terminal: choose its button, or press <strong>c</strong>.</p>
-  <p>These panes keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to GitHub</a>
-     here once; it is remembered on this machine.</p>
+  <h1>Pull requests open here</h1>
+  <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens in
+     this pane with tabs of its own: <strong>GitHub</strong>, <strong>Review</strong> once it has a Claude
+     review, and <strong>History</strong>.</p>
+  <p>Each pull request comes back on the tab you left it on, and each tab is kept as you left it.</p>
+  <p>The GitHub tabs keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
+     GitHub</a> here once; it is remembered on this machine.</p>
   <p class="fine">Drag the divider to give either side more room.</p>
 </main></body></html>
 """
@@ -111,11 +138,6 @@ def may_show(url: str, base: str) -> bool:
     return (there.scheme == "https" and there.hostname == "github.com") or same_site(url, base)
 
 
-def is_terminal(url: str, base: str) -> bool:
-    """Say whether `url` is this app's page for a Claude session's terminal."""
-    return same_site(url, base) and TERMINAL_PATH.fullmatch(urlparse(url).path) is not None
-
-
 def in_desktop_flag() -> QWebEngineScript:
     """The script that tells one of this app's pages it is inside this window."""
     flag = QWebEngineScript()
@@ -127,7 +149,7 @@ def in_desktop_flag() -> QWebEngineScript:
 
 
 class ListPage(QWebEnginePage):
-    """The list. It stays on this app; everything else it is asked to show goes to a GitHub pane."""
+    """The list. It stays on this app; everything else it is asked to show goes beside it."""
 
     def __init__(self, profile: QWebEngineProfile, window: DocketWindow, parent=None) -> None:
         super().__init__(profile, parent)
@@ -142,32 +164,37 @@ class ListPage(QWebEnginePage):
             return True
         address = url.toString()
         if not same_site(address, self._window.base):
-            self._window.show_pane(OTHER, address, exact=True)
+            self._window.show_other(address)
             return False
-        if url.path() == SHOW_PATH:
-            # Not a page: the list asking for a pull request. Answer it here and stay where we are.
+        if url.path().startswith(SHELL):
+            # Not a page: the list asking this window for something. Answer it here and stay where we are.
             self._window.answer(address)
             return False
         return True
 
 
 class GitHubPage(QWebEnginePage):
-    """One pane beside the list. Links that ask for a new tab stay in it: there are no tabs here."""
+    """A pull request's GitHub tab. Links that ask for a new browser tab stay in it."""
 
     def createWindow(self, _kind):  # noqa: N802
         return self
 
 
-class TerminalPage(QWebEnginePage):
-    """A Claude session's terminal. The page is this app's own, and it stays where it is."""
+class AppPage(QWebEnginePage):
+    """A page of this app in a pane beside the list: a pull request's history, or a Claude session's terminal.
 
-    def __init__(self, profile: QWebEngineProfile, window: DocketWindow, key: str, parent=None) -> None:
+    It is not a browser. It stays on the page it was made for, and anything else it
+    is pointed at is shown where that belongs.
+    """
+
+    def __init__(self, profile: QWebEngineProfile, window: DocketWindow, key: str, home: str, parent=None) -> None:
         super().__init__(profile, parent)
         self._window = window
         self._key = key
+        self._home = home          # the path of the page it was made for
 
     def createWindow(self, _kind):  # noqa: N802
-        # A link Claude printed. It opens beside the list, in the pane for odds and ends.
+        # A link that asks for a new tab, such as one Claude printed. It opens in the pane for odds and ends.
         return self._window.pane(OTHER).page()
 
     def acceptNavigationRequest(self, url, _kind, is_main_frame):  # noqa: N802
@@ -176,17 +203,14 @@ class TerminalPage(QWebEnginePage):
         address = url.toString()
         window, key = self._window, self._key
         if not same_site(address, window.base):
-            window.show_pane(OTHER, address, exact=True)
+            window.show_other(address)
             return False
-        # The page asking this window for something. Each is done once this request has been
-        # answered, because one of them destroys the page that is asking.
-        if url.path() == CLOSE_PATH:
-            QTimer.singleShot(0, lambda: window.close_pane(key))
+        if url.path().startswith(SHELL):
+            # The page asking this window for something. It is done once this request has been
+            # answered, because one of the things a page can ask for destroys the page that asks.
+            QTimer.singleShot(0, lambda: window.answer(address, key))
             return False
-        if url.path() == SHOW_PATH:
-            QTimer.singleShot(0, lambda: window.answer(address))
-            return False
-        return is_terminal(address, window.base)
+        return url.path() == self._home        # itself again, as when it reloads
 
 
 class DocketWindow(QMainWindow):
@@ -198,11 +222,22 @@ class DocketWindow(QMainWindow):
         self._state_path = data_dir / "desktop" / "window.json"
         self.remember = True               # turned off for a self-check, which sets a layout of its own
         self._kept = self._read_state()
-        # How far each kind of view is zoomed. The GitHub panes share one size, and the terminals
-        # another: a size suits your eyes, not one page.
+        # How far each kind of view is zoomed. The GitHub tabs share one size, the terminals another,
+        # and the histories a third: a size suits your eyes, not one page.
         kept_zoom = self._kept.get("zoom")
         kept_zoom = kept_zoom if isinstance(kept_zoom, dict) else {}
         self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in SIDES}
+        if "history" not in kept_zoom:
+            self.zoom["history"] = self.zoom["list"]       # both are this app's own pages: they start alike
+        # The tab each pull request was last on, least recently shown first. One left on the
+        # first tab needs no remembering.
+        kept_tabs = self._kept.get("tabs")
+        kept_tabs = kept_tabs if isinstance(kept_tabs, dict) else {}
+        self.last_tab: dict[str, str] = {
+            row: tab for row, tab in kept_tabs.items() if isinstance(tab, str) and tab in TABS and tab != FIRST_TAB
+        }
+        # The session each pull request's Review tab shows. One with no review has no such tab.
+        self.review: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self.setWindowTitle(APP_NAME)
 
@@ -212,9 +247,12 @@ class DocketWindow(QMainWindow):
         self.profile.setCachePath(str(data_dir / "desktop" / "cache"))
         self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
-        # The panes, least recently shown first. The one on show is `self.current`.
+        # The panes, least recently shown first: one for each tab that has been opened, and one
+        # for odds and ends. `self.current` is the one on show, and `self.row` the pull request
+        # it belongs to, whose tabs are the ones above it.
         self.panes: dict[str, QWebEngineView] = {}
         self.current: str | None = None
+        self.row: str | None = None
         self.stack = QStackedWidget()
         self.welcome = QWebEngineView()
         self.welcome.setPage(GitHubPage(self.profile, self.welcome))
@@ -245,8 +283,12 @@ class DocketWindow(QMainWindow):
         QApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self._tint_all())
 
         self._restore()
+        self._refresh_tabs()
         self._refresh_bar()
         self.list.setUrl(QUrl(base))
+        # The keyboard starts with the list, where its keys are. Left to itself, Qt gives it to the
+        # first thing that can take it, which is the address in the strip.
+        self.list.setFocus()
 
     # ------------------------------------------------------------- panes
 
@@ -255,27 +297,79 @@ class DocketWindow(QMainWindow):
         return self.panes[self.current] if self.current in self.panes else self.welcome
 
     def side(self) -> str:
-        """What is on show beside the list: 'github', or 'claude' for a session's terminal."""
+        """The kind of page on show beside the list: 'github', 'claude' for a terminal, or 'history'."""
         return self.view().property("side") or "github"
 
-    def pane(self, key: str, side: str = "github") -> QWebEngineView:
-        """The pane kept for `key`, made if need be, and brought to the front.
+    def tab(self) -> str | None:
+        """The tab on show, of the pull request on show. None when nothing of a pull request's is."""
+        return self.view().property("tab") if self.current in self.panes else None
 
-        `side` says what a new pane is for: GitHub, or a Claude session's terminal.
+    def tabs_of(self, row: str | None) -> list[str]:
+        """The tabs a pull request has. Review is among them only once it has a review."""
+        if row is None:
+            return []
+        return [tab for tab in TABS if tab != "review" or row in self.review]
+
+    def show_row(self, row: str, tab: str | None = None, *, address: str | None = None, exact: bool = False) -> None:
+        """Show a pull request beside the list: on `tab`, or with none named on the tab it was last on.
+
+        A tab that is already open is shown as it was left; that is the point of
+        keeping it. `exact` with an `address` is for a link to one particular
+        comment on GitHub, which is gone to even so.
+        """
+        asked = tab in TABS
+        if not asked:
+            tab = self.last_tab.get(row, FIRST_TAB)
+        if tab == "review" and row not in self.review:
+            tab = FIRST_TAB                # it has no review to show, or has one no longer
+        place = quote(row, safe="")
+        if tab == "review":
+            key, home = f"claude:{self.review[row]}", f"{self.base}/session/{self.review[row]}/terminal"
+        elif tab == "history":
+            key, home = f"history:{row}", f"{self.base}/pr/{place}"
+        else:
+            # The app's own way to the pull request: it sends the pane on to GitHub.
+            key, home = f"github:{row}", f"{self.base}/pr/{place}/github"
+        fresh = key not in self.panes
+        view = self.pane(key, SIDE_OF[tab], row=row, tab=tab, home=home)
+        if tab == "github" and exact and address:
+            if view.url().toString() != address:
+                view.setUrl(QUrl(address))
+        elif fresh:
+            view.setUrl(QUrl(home))
+        if asked and tab == "review":
+            view.setFocus()        # a terminal is for typing in: asked for by name, the keys go to it at once
+
+    def show_other(self, address: str) -> None:
+        """Show a page that is no pull request's own: a link followed out of the list or a terminal."""
+        view = self.pane(OTHER)
+        if view.url().toString() != address:
+            view.setUrl(QUrl(address))
+
+    def pane(
+        self, key: str, side: str = "github", *, row: str | None = None, tab: str | None = None, home: str | None = None
+    ) -> QWebEngineView:
+        """The pane kept under `key`, made if need be, and brought to the front.
+
+        `side` says what kind of page a new pane holds; `row` and `tab` whose tab it
+        is, if it is one; `home` the address of this app's page it is made for.
         """
         view = self.panes.get(key)
         if view is None:
             view = QWebEngineView()
-            if side == "claude":
-                page = TerminalPage(self.profile, self, key, view)
+            if side == "github":
+                page = GitHubPage(self.profile, view)
+            else:
+                page = AppPage(self.profile, self, key, QUrl(home).path(), view)
                 page.scripts().insert(in_desktop_flag())
+            if side == "claude":
                 # Copying out of the terminal and pasting into it both go through the page's script.
                 page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
-            else:
-                page = GitHubPage(self.profile, view)
             # GitHub's "copy" buttons write to the clipboard from script, and so does the terminal.
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
             view.setPage(page)
+            view.setProperty("row", row)
+            view.setProperty("tab", tab)
             self._tint(view, side)
             self._keep_zoom(view, side)
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.view() else None)
@@ -284,62 +378,176 @@ class DocketWindow(QMainWindow):
             view.loadProgress.connect(lambda percent, view=view: self._loading(view, percent))
             view.loadFinished.connect(lambda _ok, view=view: self._loading(view, 100))
             self.stack.addWidget(view)
-        else:
-            del self.panes[key]
-        self.panes[key] = view              # most recently shown goes last
-        self.current = key
-        self.stack.setCurrentWidget(view)
-        self._trim()
-        self._refresh_bar()
-        self._tell_list()
+            self.panes[key] = view
+        self._front(key)
         return view
 
-    def show_pane(self, key: str, address: str, *, exact: bool = False) -> None:
-        """Show the pane for a pull request or a session, loading `address` only if the pane is new.
+    def _front(self, key: str) -> None:
+        """Bring a pane to the front, and have everything around it say so."""
+        view = self.panes.pop(key)
+        self.panes[key] = view              # most recently shown goes last
+        self.current = key
+        self.row = view.property("row")
+        self.stack.setCurrentWidget(view)
+        if self.row is not None:
+            self._remember_tab(self.row, view.property("tab"))
+        self._trim()
+        self._refresh_tabs()
+        self._refresh_bar()
+        self._tell_list()
 
-        A pane that already exists is shown as it was left; that is the point of keeping it.
-        `exact` is for a link to one particular comment, which should be gone to even so.
+    def _remember_tab(self, row: str, tab: str) -> None:
+        """Note the tab a pull request is on, so that it comes back on it: later in this run, or in the next."""
+        was = self.last_tab.pop(row, FIRST_TAB)
+        if tab != FIRST_TAB:
+            self.last_tab[row] = tab        # most recently shown goes last
+        for longest_unseen in list(self.last_tab)[: max(len(self.last_tab) - KEPT_TABS, 0)]:
+            del self.last_tab[longest_unseen]
+        if was != tab:
+            self._save_state(layout=False)
+
+    def learn(self, row: str, session: str) -> None:
+        """Take a page's word for which review a pull request has, or that it has none.
+
+        Its Review tab comes and goes with this. A review whose terminal is open here
+        is left where it is whatever is said: a newer review may have taken its
+        place on the row, but this is the one you are in the middle of.
         """
-        side = "claude" if is_terminal(address, self.base) else "github"
-        fresh = key not in self.panes
-        view = self.pane(key, side)
-        if fresh or (exact and view.url().toString() != address):
-            view.setUrl(QUrl(address))
-        if side == "claude":
-            view.setFocus()        # a terminal is for typing in: the keys go to it at once
+        session = session if SESSION_ID.fullmatch(session or "") else ""
+        shown = self.review.get(row, "")
+        if session == shown or (shown and f"claude:{shown}" in self.panes):
+            return
+        if session:
+            self.review[row] = session
+        else:
+            del self.review[row]
+        if row == self.row:
+            self._refresh_tabs()
 
-    def answer(self, address: str) -> None:
-        """Do what a page asked by "going" to /shell/show: show something beside the list."""
-        asked = parse_qs(urlparse(address).query)
-        to = asked.get("to", [""])[0]
-        if may_show(to, self.base):
-            self.show_pane(asked.get("id", [""])[0] or to, to, exact=asked.get("exact", [""])[0] == "1")
+    def answer(self, address: str, asker: str | None = None) -> None:
+        """Do what a page asked for by "going" to an address under /shell/.
 
-    def close_pane(self, key: str | None = None) -> None:
-        """Close a pane and forget what was open in it. With no key, the one on show."""
-        key = self.current if key is None else key
+        `asker` is the pane the page is in. The list is in none.
+        """
+        url = urlparse(address)
+        asked = {name: values[-1] for name, values in parse_qs(url.query, keep_blank_values=True).items()}
+        row = asked.get("id", "")[:300]
+        if url.path == CHANGED_PATH:
+            self._pass_on(asker)
+        elif url.path == CLOSE_PATH:
+            if asker is not None:
+                self.close_pane(asker)
+        elif not row:
+            return
+        elif url.path == TABS_PATH:
+            self.learn(row, asked.get("session", ""))
+        elif url.path == ROW_PATH:
+            tab = asked.get("tab") or None
+            session = asked.get("session")
+            if tab == "review" and session and SESSION_ID.fullmatch(session):
+                self.review[row] = session        # a review asked for by name is the one to show
+            elif session is not None:
+                self.learn(row, session)
+            github = asked.get("github", "")
+            self.show_row(
+                row, tab, address=github if may_show(github, self.base) else None, exact=asked.get("exact") == "1"
+            )
+
+    def close_pane(self, key: str) -> None:
+        """Close one pane and forget what was open in it.
+
+        If it was on show, another tab of the same pull request takes its place:
+        GitHub if that is open, and its history if not.
+        """
         view = self.panes.pop(key, None)
         if view is None:
             return
-        if key == self.current:
-            self.current = next(reversed(self.panes), None)      # fall back to the one shown before it
-            self.stack.setCurrentWidget(self.view())
+        row, on_show = view.property("row"), key == self.current
+        if not on_show:
+            self._discard(view)
+            self._tell_list()
+            return
+        typing_there = self._has_keyboard(view)
+        if row is None:
+            self._show_last()
+        else:
+            self.show_row(row, FIRST_TAB if f"{FIRST_TAB}:{row}" in self.panes else "history")
+        self._discard(view, typing_there)
+
+    def close_row(self) -> None:
+        """Close every tab of the pull request on show, and go back to what was shown before it.
+
+        A review in a terminal carries on without its pane, and is there to come back to.
+        """
+        if self.current is None:
+            return
+        mine = self.row or self.current
+        going = [self.panes.pop(key) for key, view in list(self.panes.items()) if (view.property("row") or key) == mine]
+        typing_there = any(self._has_keyboard(view) for view in going)
+        self._show_last()
+        for view in going:
+            self._discard(view, typing_there)
+
+    def _has_keyboard(self, view: QWebEngineView) -> bool:
+        """Say whether a view, or the page inside it, is where typing goes at the moment."""
+        focused = QApplication.focusWidget()
+        return focused is not None and (focused is view or view.isAncestorOf(focused))
+
+    def _discard(self, view: QWebEngineView, typing_there: bool = False) -> None:
+        """Take a pane that is no longer kept out of the window and destroy it.
+
+        `typing_there` says the keyboard was in it. Left to itself, Qt passes the keyboard on
+        from a view that goes away as the Tab key would, and a page handed it that way puts
+        it in its first box: the list's search, as like as not. It goes to what is now on show.
+        """
+        if typing_there:
+            self.view().setFocus()
         self.stack.removeWidget(view)
         _discard(view)
+
+    def _show_last(self) -> None:
+        """Show the pane that was shown most recently, or the welcome page when none is left."""
+        key = next(reversed(self.panes), None)
+        if key is not None:
+            self._front(key)
+            return
+        self.current = self.row = None
+        self.stack.setCurrentWidget(self.welcome)
+        self._refresh_tabs()
         self._refresh_bar()
         self._tell_list()
 
     def _trim(self) -> None:
-        """Close the panes not shown for longest, once there are more than we keep."""
-        for key in [key for key in self.panes if key != self.current][: max(len(self.panes) - self.keep_open, 0)]:
-            view = self.panes.pop(key)
-            self.stack.removeWidget(view)
-            _discard(view)
+        """Close the tabs of the pull requests not shown for longest, once more have tabs than we keep."""
+        recent: dict[str, None] = {}
+        for key, view in self.panes.items():           # least recently shown first
+            whose = view.property("row") or key
+            recent.pop(whose, None)
+            recent[whose] = None                       # a pull request is as recent as the latest of its tabs
+        mine = self.row or self.current
+        spare = [whose for whose in recent if whose != mine][: max(len(recent) - self.keep_open, 0)]
+        for key in [key for key, view in self.panes.items() if (view.property("row") or key) in spare]:
+            self._discard(self.panes.pop(key))
 
     def _tell_list(self) -> None:
-        """Let the list mark which pull requests have a pane, and which one is on show."""
-        script = f"window.reviewDocketPanes && window.reviewDocketPanes({json.dumps(self.current)}, {json.dumps(list(self.panes))})"
-        self.list.page().runJavaScript(script)
+        """Let the list mark the pull request on show, and those with tabs kept open behind it."""
+        state = {
+            "row": self.row,
+            "tab": self.tab(),
+            "rows": sorted({view.property("row") for view in self.panes.values() if view.property("row")}),
+            "terminals": sorted(key.removeprefix("claude:") for key in self.panes if key.startswith("claude:")),
+            "review": self.review.get(self.row) if self.row else None,
+        }
+        self.list.page().runJavaScript(f"window.reviewDocketPanes && window.reviewDocketPanes({json.dumps(state)})")
+
+    def _pass_on(self, asker: str | None) -> None:
+        """Let this app's other pages know that one of them changed something they may be showing."""
+        script = "window.reviewDocketChanged && window.reviewDocketChanged()"
+        if asker is not None:
+            self.list.page().runJavaScript(script)
+        for key, view in self.panes.items():
+            if key != asker and view.property("tab") == "history":
+                view.page().runJavaScript(script)
 
     # ------------------------------------------- while a page comes in
 
@@ -421,7 +629,27 @@ class DocketWindow(QMainWindow):
     # ------------------------------------------------- the strip above
 
     def _github_side(self) -> QWidget:
-        """The panes under a strip with what a browser tab would have given: back, forward, reload."""
+        """The panes, under the tabs of the pull request on show and a strip for getting about GitHub.
+
+        The strip has what a browser tab would have given: back, forward, reload.
+        """
+        # The keyboard stays where it was when a tab is chosen with the pointer: with the list, or a page.
+        tabs = self.tabbar = QTabBar()
+        tabs.setExpanding(False)
+        tabs.setDocumentMode(True)
+        tabs.setDrawBase(True)
+        tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tabs.setAccessibleName("Views of the pull request on show")
+        # Plain words with room around them, and a line under the one on show. The colours are the
+        # desktop's own, so the tabs are right in light and in dark.
+        tabs.setStyleSheet(
+            "QTabBar::tab { padding: 7px 18px 5px; margin: 0; border: 0; border-bottom: 2px solid transparent;"
+            " background: transparent; color: palette(window-text); }"
+            "QTabBar::tab:selected { border-bottom-color: palette(highlight); }"
+            "QTabBar::tab:hover:!selected { background: palette(midlight); }"
+        )
+        tabs.currentChanged.connect(self._tab_chosen)
+
         bar = self.bar = QToolBar()
         bar.setMovable(False)
         style = self.style()
@@ -455,9 +683,10 @@ class DocketWindow(QMainWindow):
 
         self.outside = action("Open in browser", "Open this page in your usual browser", self._open_outside)
         self.close_action = action(
-            "Close pane",
-            "Close this pull request's pane (Ctrl+W). What you had open in it is forgotten.",
-            lambda: self.close_pane(),
+            "Close",
+            "Close this pull request's tabs (Ctrl+W). What you had open on GitHub is forgotten. "
+            "A review in a terminal carries on.",
+            self.close_row,
             keys=Qt.Modifier.CTRL | Qt.Key.Key_W,
         )
 
@@ -476,29 +705,59 @@ class DocketWindow(QMainWindow):
         layout = QVBoxLayout(side)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.addWidget(tabs)
         layout.addWidget(bar)
         layout.addWidget(self.progress)
         layout.addWidget(self.stack, 1)
         return side
 
+    def _tab_chosen(self, index: int) -> None:
+        """A tab was chosen with the pointer: show it, and let the keys follow you over."""
+        tab = self.tabbar.tabData(index)
+        if self.row is not None and tab in TABS and tab != self.tab():
+            self.show_row(self.row, tab)
+            self.view().setFocus()
+
+    def _refresh_tabs(self) -> None:
+        """Make the tabs those of the pull request on show, with the one on show picked out."""
+        wanted = self.tabs_of(self.row)
+        bar = self.tabbar
+        bar.blockSignals(True)          # this is the window's doing, not a tab being chosen
+        try:
+            if [bar.tabData(index) for index in range(bar.count())] != wanted:
+                while bar.count():
+                    bar.removeTab(0)
+                for tab in wanted:
+                    bar.setTabData(bar.addTab(TABS[tab]), tab)
+            if self.tab() in wanted:
+                bar.setCurrentIndex(wanted.index(self.tab()))
+        finally:
+            bar.blockSignals(False)
+        bar.setVisible(bool(wanted))
+
     def _refresh_bar(self) -> None:
         """Make the strip describe the pane on show.
 
-        A terminal has no use for it: its page carries its own bar, with its own ways out.
-        The strip is put away, and its keys with it, so that Ctrl+W, F5 and the Alt arrows
-        reach Claude Code like any other key.
+        Only GitHub has a use for it. A history is one page of this app. A terminal's
+        page carries its own bar, with its own ways out; there the strip's keys are
+        put away with it, so that Ctrl+W, F5 and the Alt arrows reach Claude Code
+        like any other key.
         """
         view = self.view()
-        terminal = self.side() == "claude"
-        on_a_pane = self.current is not None and not terminal
-        self.bar.setVisible(not terminal)
-        self.back.setEnabled(on_a_pane and view.history().canGoBack())
-        self.forward.setEnabled(on_a_pane and view.history().canGoForward())
-        self.reload.setEnabled(on_a_pane)
-        self.outside.setEnabled(on_a_pane)
-        self.close_action.setEnabled(on_a_pane)
+        side = self.side()
+        browsing = self.current is not None and side == "github"
+        if side != "github" and self.address.hasFocus():
+            # Hiding what holds the keyboard has Qt pass it on as the Tab key would, and a page
+            # handed it that way puts it in its first box. Hand it to the page on show instead.
+            view.setFocus()
+        self.bar.setVisible(side == "github")
+        self.back.setEnabled(browsing and view.history().canGoBack())
+        self.forward.setEnabled(browsing and view.history().canGoForward())
+        self.reload.setEnabled(browsing)
+        self.outside.setEnabled(browsing)
+        self.close_action.setEnabled(self.current is not None and side != "claude")
         url = view.url()
-        shown = url.toString() if on_a_pane and url.scheme() in ("http", "https") else ""
+        shown = url.toString() if browsing and url.scheme() in ("http", "https") else ""
         self.address.setText(shown)
         self.address.setCursorPosition(0)        # show the start of a long address, not its tail
         self.address.setToolTip(shown)
@@ -532,14 +791,15 @@ class DocketWindow(QMainWindow):
         self.splitter.setSizes([int(self.width() * LIST_SHARE), int(self.width() * (1 - LIST_SHARE))])
 
     def _save_state(self, *, layout: bool) -> None:
-        """Write down the zoom, and with `layout` the window's size and the divider's place as well.
+        """Write down the zoom and each pull request's last tab, and with `layout` the window's size
+        and the divider's place as well.
 
-        The zoom is saved the moment it changes, so that it survives the window being killed.
-        The layout is only read off the window when it closes.
+        The zoom and the tabs are saved the moment they change, so that they survive the window
+        being killed. The layout is only read off the window when it closes.
         """
         if not self.remember:
             return
-        state = {**self._kept, "zoom": dict(self.zoom)}
+        state = {**self._kept, "zoom": dict(self.zoom), "tabs": dict(self.last_tab)}
         if layout:
             state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
             state["splitter"] = self.splitter.sizes()
@@ -561,7 +821,7 @@ class DocketWindow(QMainWindow):
             view.setPage(None)
             page.deleteLater()
         self.panes.clear()
-        self.current = None
+        self.current = self.row = None
         # Carry the deletions out now, not whenever the event loop next turns: by then the profile may be gone.
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
@@ -595,8 +855,8 @@ def run(
     """Open the window and stay until it is closed.
 
     `check` is for testing the window without a person: it loads the list, opens the
-    first public pull request beside it the way a click would, saves a picture of the
-    window to that path, prints what it found, and quits.
+    first public pull request beside it the way a click on its title would, saves a
+    picture of the window to that path, prints what it found, and quits.
     """
     app = QApplication.instance() or QApplication(["review-docket"])
     app.setApplicationName(APP_NAME)
@@ -615,15 +875,17 @@ def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:
     found: dict = {"list_loaded": False, "github_address": "", "opened_beside": False}
     click = """
         (() => {
-          const link = document.querySelector('.row a.out[data-beside][href^="https://github.com/"]');
-          if (!link) return "no public row";
-          link.click();
-          return link.href;
+          const title = document.querySelector('.row[data-url^="https://github.com/"] a.title');
+          if (!title) return "no public row";
+          title.click();
+          return title.closest(".row").dataset.url;
         })()
     """
 
     def finish() -> None:
-        found["opened_beside"] = window.current is not None
+        found["opened_beside"] = window.row is not None
+        found["tab"] = window.tab()
+        found["tabs"] = window.tabs_of(window.row)
         found["github_address"] = window.view().url().toString()
         found["github_title"] = window.view().title()
         found["sizes"] = window.splitter.sizes()

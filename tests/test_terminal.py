@@ -1,5 +1,7 @@
 """Terminals for Claude sessions, with a small shell script standing in for Claude Code."""
 
+import os
+import select
 import signal
 import time
 from pathlib import Path
@@ -78,6 +80,67 @@ def test_a_terminal_prints_takes_typing_and_follows_its_size(tmp_path):
         terminal.end()
     assert terminal.exit_code == 7 and not terminal.alive         # hung up, as a closed terminal window would
     assert page.ended
+
+
+def numbered_high(fd: int, at_least: int = 1500) -> int:
+    """The same open file under a number select() cannot watch, as a process with many files open would have it."""
+    import fcntl
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < at_least + 100:
+        if hard != resource.RLIM_INFINITY and hard < at_least + 100:
+            pytest.skip("this system does not allow a process that many open files")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (at_least + 100, hard))
+    high = fcntl.fcntl(fd, fcntl.F_DUPFD, at_least)
+    os.close(fd)
+    return high
+
+
+def test_a_terminal_works_in_a_process_with_more_files_open_than_select_can_watch(tmp_path):
+    """The desktop window is such a process: each of its browser views holds dozens of files open.
+
+    Without this the reader stopped at once and silently, and the page waited for ever.
+    """
+    process, master = spawn(["sh", "-c", ECHO], cwd=tmp_path, env={"PATH": "/usr/bin:/bin", "TERM": "dumb"}, cols=90, rows=24)
+    master = numbered_high(master)
+    assert master >= 1500
+    with pytest.raises(ValueError):
+        select.select([master], [], [], 0)                        # the limit this is about
+    terminal = Terminal("a-session", process, master, (90, 24))
+    page = Listener()
+    terminal.watch(page)
+    try:
+        assert page.has(b"24 90\nready\n")
+        terminal.write(b"hello\n")
+        assert page.has(b"got:hello\n")
+        terminal.resize(100, 30)
+        assert page.has(b"resized\n30 100\n")
+    finally:
+        terminal.end()
+    assert not terminal.alive and page.ended
+
+
+def test_waiting_to_read_says_whether_there_is_anything_whatever_the_files_number():
+    from review_docket.claude import readable
+
+    for raise_it in (False, True):
+        reading, writing = os.pipe()
+        if raise_it:
+            reading = numbered_high(reading)
+        try:
+            assert readable(reading, 0.01) is False
+            os.write(writing, b"x")
+            assert readable(reading, 1.0) is True
+            os.read(reading, 1)
+            os.close(writing)
+            writing = -1
+            assert readable(reading, 1.0) is True                 # the far end has gone: the read will find that out
+            assert os.read(reading, 1) == b""
+        finally:
+            os.close(reading)
+            if writing >= 0:
+                os.close(writing)
 
 
 def test_a_page_that_comes_late_is_sent_what_it_missed(tmp_path):

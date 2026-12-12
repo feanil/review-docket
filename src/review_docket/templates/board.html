@@ -8,7 +8,6 @@
     <svg class="search-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.75" cy="6.75" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
     <input id="q" type="search" name="q" value="{{ filters.query or '' }}" placeholder="Find by title, repository, or person" autocomplete="off">
   </form>
-  <a class="brand" href="/">Review Docket</a>
   <div class="sync" id="sync" data-last="{{ sync.last_sync or '' }}" data-running="{{ 'true' if sync.running else 'false' }}" data-generation="{{ sync.generation }}">
     <span id="sync-text" role="status">
       {%- if sync.running and sync.phase == "read" %}Claude is reading{% if sync.progress %} {{ sync.progress }}{% endif %}…
@@ -32,13 +31,14 @@
   <h2 id="keys-title">Keyboard shortcuts</h2>
   <dl>
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Move down and up the list</dd>
-    <dt><kbd>Enter</kbd> or <kbd>o</kbd></dt><dd>Open the selected pull request's details</dd>
+    <dt><kbd>Enter</kbd> or <kbd>o</kbd></dt><dd>Open the selected pull request, on the tab it was last on</dd>
     <dt><kbd>g</kbd></dt><dd>Show it on GitHub</dd>
-    <dt><kbd>c</kbd></dt><dd>Show its Claude session in a terminal, or the panel where one is started</dd>
+    <dt><kbd>c</kbd></dt><dd>Show its Claude review in a terminal, or its history, where one is started</dd>
+    <dt><kbd>h</kbd></dt><dd>Show its history</dd>
     <dt><kbd>p</kbd></dt><dd>Pin it to the top of its lane, or unpin it</dd>
     <dt><kbd>s</kbd></dt><dd>Snooze it, or wake a snoozed one</dd>
     <dt><kbd>/</kbd></dt><dd>Go to the search box</dd>
-    <dt><kbd>Esc</kbd></dt><dd>Close the details panel, or this list</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close this list</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
   </dl>
   <div data-desktop hidden>
@@ -46,9 +46,9 @@
     <dl>
       <dt><kbd>Ctrl</kbd> <kbd>+</kbd> and <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Zoom the side you last clicked in</dd>
       <dt><kbd>Ctrl</kbd> <kbd>0</kbd></dt><dd>Put that side back to its normal size</dd>
-      <dt><kbd>Alt</kbd> <kbd>←</kbd> and <kbd>Alt</kbd> <kbd>→</kbd></dt><dd>Go back and forward in the GitHub pane</dd>
-      <dt><kbd>F5</kbd></dt><dd>Reload the GitHub pane</dd>
-      <dt><kbd>Ctrl</kbd> <kbd>W</kbd></dt><dd>Close the GitHub pane on show</dd>
+      <dt><kbd>Alt</kbd> <kbd>←</kbd> and <kbd>Alt</kbd> <kbd>→</kbd></dt><dd>Go back and forward on the GitHub tab</dd>
+      <dt><kbd>F5</kbd></dt><dd>Reload the GitHub tab</dd>
+      <dt><kbd>Ctrl</kbd> <kbd>W</kbd></dt><dd>Close the tabs of the pull request on show</dd>
     </dl>
     <h3>In a Claude terminal</h3>
     <dl>

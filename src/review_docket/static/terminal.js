@@ -12,7 +12,7 @@
   const over = document.getElementById("term-over");
   const overTitle = document.getElementById("term-over-title");
   const overText = document.getElementById("term-over-text");
-  // In the desktop window this page is a pane beside the list, and asks the window for things
+  // In the desktop window this page is a pull request's Review tab, and asks the window for things
   // by "going" to an address the window answers itself. In a browser it is a tab or window.
   const inDesktop = window.reviewDocketDesktop === true;
 
@@ -208,11 +208,11 @@
     if (!response.ok) throw new Error((await response.text()).slice(0, 600) || `The app answered ${response.status}.`);
   }
 
-  // Leave this page: close the pane in the desktop window, or the tab in a browser.
+  // Leave this page: have the desktop window put the terminal away, or close the tab in a browser.
   function leave() {
     leaving = true;
     if (inDesktop) {
-      location.assign("/shell/close");      // the window answers this by closing the pane
+      location.assign("/shell/close");      // the window answers this by closing the terminal
       return;
     }
     window.close();
@@ -259,10 +259,10 @@
 
     const github = event.target.closest?.("a[data-github]");
     if (github && inDesktop && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      // Show the pull request's own GitHub pane, as the list would.
+      // Show the pull request's own GitHub tab, as the list would.
       event.preventDefault();
-      const ask = new URLSearchParams({ to: github.href, id: body.dataset.pr || "" });
-      location.assign(`/shell/show?${ask}`);
+      const ask = new URLSearchParams({ id: body.dataset.pr || "", tab: "github" });
+      location.assign(`/shell/row?${ask}`);
     }
   });
 

@@ -42,40 +42,49 @@ requests that changed since the last one; `sync --full` refetches everything.
 ### The desktop window
 
 `review-docket app` opens Review Docket as a window of its own, with the list on the left
-and GitHub on the right. Choose **GitHub** on a row (or press `g`) and that pull request
-loads on the right, and its row is selected. Drag the divider to give either side more
-room; the window remembers its size and the divider's place.
+and one pull request on the right. Choose a row's title (or press `Enter` on the row) and
+that pull request opens on the right, and its row is selected. Drag the divider to give
+either side more room; the window remembers its size and the divider's place.
 
-**Each pull request keeps a pane of its own.** Open one, go to "Files changed", start a
-comment, then choose another row: the first is not closed, only hidden. Choose it again
-and it is exactly as you left it, the half-written comment included. In the list, the row
-on show carries a bar on its right edge, and every row with a pane kept open has a dot
-before its **GitHub** button.
+**Each pull request has tabs of its own**, across the top of the right side:
 
-**A Claude session opens in the same place.** Choose a row's session button (or press `c`)
-and the session comes up on the right, in a terminal. See
-[Carrying a review on](#carrying-a-review-on) below.
+| Tab | What it shows |
+|---|---|
+| GitHub | The pull request's page on GitHub. A pull request you have not opened before starts here. |
+| Review | Its Claude review, in a terminal. The tab is only there once the review has a first pass to carry on from. See [Carrying a review on](#carrying-a-review-on) below. |
+| History | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
-- **Twelve panes are kept** (`keep_open` under `[desktop]`). Open a thirteenth and the one
-  you have not looked at for longest is closed. Each pane is a live GitHub page and takes a
-  few hundred megabytes. **Close pane** (Ctrl+W) closes the one on show.
-- **Panes last as long as the window.** Quit the app and they are gone; what you had
+**Each pull request comes back on the tab you left it on**, and each tab is kept as you
+left it. Open one, go to "Files changed", start a comment, then choose another row: the
+first is not closed, only hidden. Choose it again and it is exactly as it was, the
+half-written comment included. Which tab each was left on is remembered from one run of
+the window to the next. In the list, the row on show carries a bar on its right edge, and
+every other row with tabs kept open carries a fainter one.
+
+- **The keys reach each tab directly.** With the list in focus, `g` shows the selected
+  row on GitHub, `c` its review, and `h` its history. Moving up and down the list with `j`
+  and `k` does not change what is on the right; `Enter` does.
+- **Twelve pull requests keep their tabs** (`keep_open` under `[desktop]`). Open a
+  thirteenth and the tabs of the one you have not looked at for longest are closed. Each
+  GitHub tab is a live page and takes a few hundred megabytes. **Close** (Ctrl+W) closes
+  the tabs of the one on show. A review in a terminal carries on without its tab.
+- **Tabs last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there.
-- **A link to one comment** (in a row's detail panel) takes that pull request's pane to the
-  comment. The row's own GitHub button never moves a pane that is already open.
+- **A link to one comment** (in a pull request's history) takes its GitHub tab to the
+  comment. Nothing else moves a GitHub tab that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
   default. `uv run --extra desktop review-docket app` installs it the first time.
-- **The panes have their own sign-in.** Sign in to GitHub in a pane once. The sign-in is
-  kept under `var/desktop/`, on this machine only; delete that folder to sign out.
-- **Back, forward and reload** for the pane on show are above it (Alt+Left, Alt+Right, F5),
+- **The GitHub tabs have their own sign-in.** Sign in to GitHub in one of them once. The
+  sign-in is kept under `var/desktop/`, on this machine only; delete that folder to sign out.
+- **Back, forward and reload** for a GitHub tab are above it (Alt+Left, Alt+Right, F5),
   with its address, and **Open in browser** hands the page to your usual browser.
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
-  you last clicked in, and Ctrl+0 puts it back. The list has one zoom and the GitHub panes
-  share another; both are saved as you change them and are there the next time you open
-  the window.
+  you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub tabs,
+  the terminals and the histories each share another. All are saved as you change them and
+  are there the next time you open the window.
 - **It serves itself.** The window runs the web app on a thread of its own, or joins one
   that is already serving on the same port.
-- **No white flash.** A pane that has not drawn its page yet is the colour that page is
+- **No white flash.** A tab that has not drawn its page yet is the colour that page is
   about to be (dark when your desktop is dark), and a thin line under the strip fills as
   the page loads.
 - **One window at a time.** A second launch says the window is already open and stops,
@@ -90,23 +99,30 @@ applications with a shorter one, and the app needs `git`, `gh` and `claude`). Ru
 if you move the folder; `uv run review-docket launcher --remove` takes it out.
 
 It has to be a window of its own because GitHub does not allow its pages to be shown
-inside another page. In this window each GitHub pane is a browser view of its own, with
+inside another page. In this window each GitHub tab is a browser view of its own, with
 GitHub as its whole page, so that rule does not apply.
 
 ### In a browser
 
-`review-docket serve` is the same list as a web page. There GitHub cannot sit beside it in
-the same window, so every GitHub link loads into one separate window instead, which opens
-to the right of the list and is reused from one pull request to the next. Hold Ctrl (Cmd on
-a Mac) as you click to get a tab instead.
+`review-docket serve` is the same list as a web page. A browser has no tabs to put beside
+it, so the three views arrive differently. A row's title opens its history in a panel over
+the list. Each row has a **GitHub** link, and every GitHub link loads into one separate
+window, which opens to the right of the list and is reused from one pull request to the
+next. A review's terminal gets a second window of the same kind. Hold Ctrl (Cmd on a Mac)
+as you click to get a browser tab instead.
 
 The search box narrows the list as you type. It only looks through the local cache, so
 it costs nothing and never calls GitHub.
 
-In the web app, `j` and `k` move between pull requests, `Enter` opens the selected one,
-`g` opens it in the GitHub window, `c` opens its Claude session (or the panel where one is started),
-`p` pins it, `s` snoozes it (or wakes a snoozed one), `/` jumps to the search box, and
-`Esc` closes the detail panel. Press `?` for the full list on screen.
+In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
+shows it on GitHub, `c` shows its Claude review (or its history, where one is started),
+`h` shows its history, `p` pins it, `s` snoozes it (or wakes a snoozed one), and `/` jumps
+to the search box. In a browser `Esc` closes the history panel. Press `?` for the full
+list on screen.
+
+Pin and snooze are small pictures on each row, not words: a pushpin, and a "Zz". Each is
+a switch that is outlined when off and colored when on, and says what it does when the
+pointer rests on it.
 
 ## Lanes
 
@@ -144,9 +160,9 @@ Reading meaning is what the next section adds.
 You can pin a pull request to the top of its lane, and move one to a different lane by
 hand. A lane you choose holds until someone next acts on the pull request.
 
-**Snooze**, on every row in Your turn, is the quick form of that: it sends the row to
-Snoozed. It comes back by itself when someone next acts on the pull request or after a week
-(`snooze_days`), whichever is first, and sooner if you choose **Wake**. A row whose snooze
+**Snooze**, the "Zz" on every row in Your turn, is the quick form of that: it sends the row
+to Snoozed. It comes back by itself when someone next acts on the pull request or after a
+week (`snooze_days`), whichever is first, and sooner if you choose the "Zz" again to wake it. A row whose snooze
 ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
 folded away.
 
@@ -169,7 +185,7 @@ reviewers, or something outside the review. A reading can then correct the lane:
   if the pull request is yours.
 
 A row whose lane or reason comes from a reading carries a dotted **Claude's reading** tag;
-hover over it for what the rules alone said. The detail panel shows the reading in full,
+hover over it for what the rules alone said. The pull request's history shows the reading in full,
 the comments it rests on (quoted from the cache, not from Claude), and a **Read again**
 button. "Changed by Claude's reading" in the left rail lists every such row, which is the
 quick way to audit it.
@@ -212,26 +228,27 @@ button. One click:
    and gives it the prompt from the default profile;
 3. runs that first pass in the background, with the model and effort the profile names.
 
-The row shows what is happening, and the detail panel shows the last few things Claude
-did. When the first pass ends, the row turns to **Review ready**. Click it to carry the
-session on in a terminal beside the list.
+The row shows what is happening, and the pull request's history shows the last few things
+Claude did. When the first pass ends, the row turns to **Review ready**, and in the desktop
+window the pull request gains a **Review** tab. Click either to carry the session on in a
+terminal beside the list.
 
 | On the row | Meaning |
 |---|---|
-| Checking out, Reviewing | The first pass is under way. It can be stopped from the detail panel. |
+| Checking out, Reviewing | The first pass is under way. It can be stopped from the pull request's history. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
 | Your move | Claude finished a turn and is waiting for you. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the detail panel. |
+| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the pull request's history. |
 
 A dot before the label means the session is running in a terminal here now.
 
 ### Carrying a review on
 
-Click a row's session button, or press `c`, and Claude Code resumes that session in a
-terminal: a pane beside the list in the desktop window, or a window of its own from a
-browser. It is the same Claude Code you would get from `claude --resume` in a terminal
+Click a row's session button, choose its **Review** tab, or press `c`, and Claude Code
+resumes that session in a terminal: the pull request's Review tab in the desktop window, or
+a window of its own from a browser. It is the same Claude Code you would get from `claude --resume` in a terminal
 window, started in the notes folder with the model, effort and permissions of the first
 pass. You can read what the first pass wrote, answer it, approve what it asks for, and
 use slash commands and skills.
@@ -242,18 +259,24 @@ use slash commands and skills.
   what it is for, so this app leaves the answer to you. Choose "Yes, add it" for Claude to
   go on reading the checkout; with "No" the session starts without it.
 - **The session keeps running when you look elsewhere.** Switching to another row, or to
-  GitHub, hides the terminal and nothing more. Reloading it, or a pane being closed to
-  make room, joins the same process again. It ends when you choose **End session**, when
-  Claude Code exits, or when the app does.
+  another tab, hides the terminal and nothing more. Reloading it, or its tab being closed
+  to make room, joins the same process again. It ends when you choose **End session**,
+  when Claude Code exits, or when the app does. Ending it puts the terminal away and
+  leaves the pull request on show; the Review tab stays, to resume it.
+- **A pull request left on its Review tab comes back on it**, which resumes the session if
+  no terminal is running for it. Leave it on another tab if you do not want that.
+- **A second review of the same pull request** takes the first one's place on the row and
+  on the Review tab, unless the first has a terminal open: then the tab stays with the one
+  you are in. The history lists every review, each with its own way into a terminal.
 - **One place at a time.** **Move to desktop app** ends the terminal and hands the session
-  to the Claude desktop app, where it carries on. The detail panel has the same button,
-  and can also open a session in the desktop app without a terminal first. Do not have a
+  to the Claude desktop app, where it carries on. The pull request's history has the same
+  button, and can also open a session in the desktop app without a terminal first. Do not have a
   session open in both at once: each would write to the same transcript.
 - **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
   it, Ctrl+W and F5 included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
   selected, and Ctrl+Shift+V pastes. Click the list to use its keys again.
 - **Its zoom is its own.** Ctrl with + or − while a terminal is on show sizes the
-  terminals only, and is remembered like the other two.
+  terminals only, and is remembered like the others.
 - **Dark by default.** Claude Code colors its text for a dark or a light terminal, by its
   own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
   `[sessions]`.
@@ -262,8 +285,8 @@ use slash commands and skills.
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
 to use, and how the unattended first pass treats permissions. `config.example.toml`
-documents every setting. The detail panel lets you pick a profile, and override its model
-and effort, for one review.
+documents every setting. The pull request's history lets you pick a profile, and override
+its model and effort, for one review.
 
 ### Cost
 
@@ -390,7 +413,7 @@ uv run pytest
 | `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
-| `desktop.py` | The desktop window: the list, with GitHub or a session's terminal beside it |
+| `desktop.py` | The desktop window: the list, with a pull request's tabs beside it (GitHub, its review's terminal, its history) |
 | `launcher.py` | The entry in the desktop's list of applications |
 | `cli.py` | The `review-docket` command |
 

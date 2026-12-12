@@ -224,26 +224,60 @@ def test_a_failed_sync_is_reported_not_raised(tmp_path):
     assert "Nothing has been fetched yet" in client.get("/").text
 
 
-def test_the_top_bar_has_search_at_the_left_the_name_in_the_middle_and_sync_at_the_right(site):
+def test_the_top_bar_has_search_at_the_left_and_sync_at_the_right_and_no_name(site):
     client, _, _ = site
     html = client.get("/").text
     bar = html.split('<header class="bar">')[1].split("</header>")[0]
-    assert bar.index('class="search"') < bar.index('class="brand"') < bar.index('class="sync"')
-    assert '<a class="brand" href="/">Review Docket</a>' in bar
+    assert bar.index('class="search"') < bar.index('class="sync"')
+    # The app's name is the window's title, and the browser tab's. The page does not say it again.
+    assert "Review Docket" not in bar and 'class="brand"' not in html
+    assert "<title>Review Docket: " in html
     # The magnifying glass is drawn in the page itself: nothing is fetched for it, and it takes the text's colour.
     search = bar.split('class="search"')[1].split("</form>")[0]
     assert '<svg class="search-icon"' in search and 'aria-hidden="true"' in search and 'stroke="currentColor"' in search
     assert search.index("<svg") < search.index('<input id="q"')
-    # The page for one pull request keeps the name in the middle too.
-    detail = client.get("/pr/PR1").text.split('<header class="bar">')[1].split("</header>")[0]
-    assert detail.index("Back to all pull requests") < detail.index('class="brand"')
+
+
+def test_pin_and_snooze_are_pictures_with_their_names_kept_for_those_who_cannot_see_them(site):
+    client, _, _ = site
+    html = client.get("/").text
+    row = html.split('data-id="PR2"')[1].split("</article>")[0]
+    pin = row.split('class="pin"')[1].split("</button>")[0]
+    # No word on the button: a pushpin, drawn in the page and in the button's own colour.
+    assert '<svg class="icon icon-pin"' in pin and 'stroke="currentColor"' in pin and 'aria-hidden="true"' in pin
+    assert ">Pin<" not in row and ">Pinned<" not in row
+    # What it is and whether it is on are still said, to a screen reader and on hover.
+    assert 'aria-label="Pin" aria-pressed="false" title="Pin to the top of its lane"' in pin
+
+    client.post("/pr/PR2/pin", content="pinned=1", headers={"X-Requested-With": "fetch"})
+    pinned = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert 'aria-label="Pin" aria-pressed="true" title="Unpin"' in pinned and '<svg class="icon icon-pin"' in pinned
+    # The same two buttons, the same way, in the pull request's history.
+    detail = client.get("/pr/PR2").text
+    assert '<svg class="icon icon-pin"' in detail and ">Pinned<" not in detail
+
+
+def test_a_pull_requests_history_is_a_page_that_can_stand_as_a_tab(site):
+    """The desktop window shows this page as a row's History tab, so it has to keep itself current."""
+    client, _, _ = site
+    html = client.get("/pr/PR1").text
+    assert '<body class="solo">' in html
+    assert '<main class="page" id="detail" data-id="PR1">' in html
+    assert '<p id="notice" class="notice" role="alert" hidden></p>' in html       # somewhere to say a button failed
+    # The counters the list carries, so that this page notices by itself when a review or a sync moves on.
+    article = html.split('<article class="detail"')[1].split(">")[0]
+    assert 'data-id="PR1"' in article and 'data-sessions="' in article and 'data-generation="0"' in article
+    assert 'data-sessions="' in client.get("/pr/PR1?partial=1").text            # and each redraw brings them up to date
+    # In a browser it is an ordinary page, with a way back to the list. The window puts that bar away.
+    bar = html.split('<header class="bar">')[1].split("</header>")[0]
+    assert "Back to all pull requests" in bar and "Review Docket" not in bar
 
 
 def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
     client, _, _ = site
     html = client.get("/").text
     keys = html.split('<dialog id="keys"')[1].split("</dialog>")[0]
-    for key in ("j", "k", "Enter", "o", "g", "c", "p", "s", "/", "Esc", "?"):
+    for key in ("j", "k", "Enter", "o", "g", "c", "h", "p", "s", "/", "Esc", "?"):
         assert f"<kbd>{key}</kbd>" in keys, key
     assert "Keyboard shortcuts" in keys and 'method="dialog"' in keys          # it closes without any script
     assert "<dialog id=\"keys\" class=\"keys\" aria-labelledby=\"keys-title\">" in html

@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <script src="/static/app.js?v={{ asset_version }}" defer></script>
 </head>
-<body>
+<body{% block body_attributes %}{% endblock %}>
 {% block body %}{% endblock %}
 </body>
 </html>

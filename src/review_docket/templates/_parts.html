@@ -7,10 +7,21 @@
 <span class="court court-{{ lane }}" role="img" aria-label="{{ lane_titles[lane] }}"></span>
 {%- endmacro %}
 
+{# Small pictures for the buttons that have no words. Each takes the colour of the button it is in. #}
+{% macro icon(name) -%}
+<svg class="icon icon-{{ name }}" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if name == "pin" -%}
+<g transform="rotate(40 8 8)"><path class="icon-body" d="M6.25 2v4.5L4 10h8L9.75 6.5V2z"/><path d="M5 2h6M8 10v4.75"/></g>
+{%- elif name == "snooze" -%}
+<path d="M2.75 7h5.5l-5.5 6.5h5.5M10 2.5h3.75L10 7h3.75"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
 {% macro pin_button(pr_id, pinned) -%}
 <form method="post" action="/pr/{{ pr_id }}/pin" data-async>
   <input type="hidden" name="pinned" value="{{ '0' if pinned else '1' }}">
-  <button type="submit" class="pin" aria-pressed="{{ 'true' if pinned else 'false' }}" title="{{ 'Unpin' if pinned else 'Pin to the top of its lane' }}">{{ 'Pinned' if pinned else 'Pin' }}</button>
+  <button type="submit" class="pin" aria-label="Pin" aria-pressed="{{ 'true' if pinned else 'false' }}" title="{{ 'Unpin' if pinned else 'Pin to the top of its lane' }}">{{ icon("pin") }}</button>
 </form>
 {%- endmacro %}
 
@@ -25,7 +36,7 @@
 {% if session and session.can_open %}
 {{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list.")) }}
 {% elif session %}
-<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail title="{{ session.sentence }}">{{ session.label }}</a>
+<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="history" title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}
 <form method="post" action="/pr/{{ row.id }}/session" data-async>
   <button type="submit" class="claude claude-start" title="Start a Claude review: {{ launch.hint }}">Review</button>
@@ -39,12 +50,12 @@
 {% if lane == "your_turn" %}
 <form method="post" action="/pr/{{ pr_id }}/lane" data-async>
   <input type="hidden" name="lane" value="snoozed">
-  <button type="submit" class="snooze" title="Set this aside in Snoozed, at the foot of the page, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">Snooze</button>
+  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="false" title="Snooze: set this aside in Snoozed, at the foot of the page, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">{{ icon("snooze") }}</button>
 </form>
 {% elif lane == "snoozed" %}
 <form method="post" action="/pr/{{ pr_id }}/lane" data-async>
   <input type="hidden" name="lane" value="">
-  <button type="submit" class="snooze" title="Put this back in the lane it belongs in">Wake</button>
+  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="true" title="Wake: put this back in the lane it belongs in">{{ icon("snooze") }}</button>
 </form>
 {% endif %}
 {%- endmacro %}
@@ -75,6 +86,7 @@
   <div class="acts">
     {{ snooze_button(row.id, row.lane) }}
     {{ pin_button(row.id, row.pinned) }}
+    {# In the desktop window GitHub is one of the row's tabs, and this link is put away. A browser has no tabs to offer. #}
     {% if row.url %}<a class="out" href="{{ row.url }}" target="_blank" rel="noopener" data-beside>GitHub</a>{% endif %}
   </div>
 </article>

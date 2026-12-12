@@ -25,26 +25,64 @@ def test_every_function_the_script_calls_is_defined_in_it():
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
-    for name in ("refreshBoard", "openDrawer", "closeDrawer", "post", "checkSessions", "refreshSessionList", "checkSync",
-                 "watchSync", "applySearch", "openBeside", "markBeside", "showKeys"):
+    for name in ("refreshBoard", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
+                 "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
+                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showHistory", "follow"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
 
 
+BESIDE = SCRIPT.split("---- beside the list")[1].split("---- the history")[0]
+
+
 def test_github_opens_in_a_named_window_not_a_frame():
-    """GitHub refuses to be framed, so the script must never try. It reuses one window, found by name."""
+    """GitHub refuses to be framed, so the script must never try. In a browser it reuses one window, found by name."""
     assert "<iframe" not in SCRIPT and "createElement(\"iframe\")" not in SCRIPT
-    assert "window.open(address, name" in SCRIPT and "name = BESIDE" in SCRIPT
+    assert "window.open(address, name" in SCRIPT and "openBeside(address, BESIDE)" in SCRIPT
     # The window can only be found again by name while it knows who opened it.
-    assert '"noopener"' not in SCRIPT.split("function openBeside")[1].split("function markBeside")[0]
+    assert '"noopener"' not in SCRIPT.split("function openBeside")[1].split("function nowShowing")[0]
 
 
-def test_in_the_desktop_window_the_script_asks_for_a_pane_and_selects_the_row():
-    beside = SCRIPT.split("GitHub, beside the list")[1].split("------ drawer")[0]
-    assert "window.reviewDocketDesktop === true" in beside
-    assert "location.assign(`/shell/show?${ask}`)" in beside           # answered by the window, never loaded
-    assert "window.reviewDocketPanes = " in beside                      # how the window says what is open
-    assert "setCursor(row, false)" in beside                            # going to a review selects its row
-    assert 'link.dataset.beside === "exact"' in beside
+def test_in_the_desktop_window_the_script_asks_for_a_row_and_selects_it():
+    assert "window.reviewDocketDesktop === true" in SCRIPT
+    assert "location.assign(`/shell/${what}?${new URLSearchParams(details)}`)" in BESIDE    # answered by the window, never loaded
+    assert 'askWindow("row", { id, tab,' in BESIDE
+    assert "window.reviewDocketPanes = " in BESIDE                      # how the window says what is on show
+    assert "setCursor(row, false)" in BESIDE                            # going to a review selects its row
+    assert 'link.dataset.beside === "exact"' in BESIDE
+
+
+def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_last_one():
+    # GitHub, and only a link to one comment says where on GitHub; the review, by its session; the history.
+    assert 'showRow(id, "github", exact ? { github: address, exact: "1" } : {})' in BESIDE
+    assert 'showRow(id, "review", { session })' in BESIDE
+    assert 'showRow(id, "history")' in BESIDE
+    # A row's title names no tab, so the window shows the one the row was last on.
+    assert 'showRow(wanted, link.dataset.tab || (solo ? "history" : ""))' in BESIDE
+    keys = SCRIPT.split('document.addEventListener("keydown", (event) => {')[1]
+    assert 'current.querySelector("a.title")?.click()' in keys          # Enter is a click on the title
+    assert 'event.key === "h" && current' in keys and 'event.key === "g" && current?.dataset.url' in keys
+    # The tabs do not follow the cursor down the list: only a drawer in a browser does.
+    assert "if (openId && next && !solo) drawDetail(next.dataset.id);" in keys
+
+
+def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
+    """The Review tab is there only while there is a review, and the list is what can see that."""
+    assert 'askWindow("tabs", { id: showing.row, session })' in BESIDE
+    assert 'row?.querySelector("a[data-terminal]")?.dataset.terminal || ""' in BESIDE
+    assert "tellReview(state.review || \"\")" in BESIDE                 # checked against what the window believes
+    assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
+
+
+def test_a_history_on_a_page_of_its_own_keeps_itself_current():
+    """In the desktop window the history is a tab: a page with no list beside it to do its redrawing."""
+    assert 'document.getElementById("drawer") || document.getElementById("detail")' in SCRIPT
+    assert 'const solo = panel?.id === "detail"' in SCRIPT
+    assert 'board ? board.querySelector(".shell") : solo ? panel.querySelector(".detail") : null' in SCRIPT
+    assert "if (board || solo) {" in SCRIPT                              # it polls for sessions like the list
+    assert "if (solo) await redrawDetail();" in SCRIPT                   # and catches up when its tab is shown again
+    # Pages hear of each other's changes through the window.
+    assert 'if (inDesktop) askWindow("changed");' in SCRIPT
+    assert "window.reviewDocketChanged = async () => {" in SCRIPT
 
 
 def test_a_question_mark_opens_the_list_of_keys_but_not_while_typing():
@@ -63,11 +101,11 @@ VENDOR = STATIC / "vendor" / "xterm"
 
 
 def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
-    beside = SCRIPT.split("GitHub, beside the list")[1].split("------ drawer")[0]
-    assert 'closest?.("a[data-beside], a[data-terminal]")' in beside
-    assert "openBeside(link.href, claudeKey(link.dataset.terminal), false, TERMINAL)" in beside
-    assert 'const TERMINAL = "review-docket-claude"' in beside       # a window of its own in a browser, beside GitHub's
-    assert 'row.classList.toggle("shows-claude", onClaude)' in beside
+    assert 'closest?.("a[data-beside], a[data-terminal], a[data-detail]")' in BESIDE
+    assert "showReview(id, link.dataset.terminal, link.href)" in BESIDE
+    assert "openBeside(address, TERMINAL)" in BESIDE
+    assert 'const TERMINAL = "review-docket-claude"' in BESIDE       # a window of its own in a browser, beside GitHub's
+    assert 'row.classList.toggle("shows-claude", on && showing.tab === "review")' in BESIDE
 
 
 def test_the_terminal_emulator_is_shipped_with_its_licenses():
@@ -95,5 +133,6 @@ def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
     assert 'letter === "c"' in TERMINAL_SCRIPT and "copySelection()" in TERMINAL_SCRIPT
     assert "/terminal/close" in TERMINAL_SCRIPT and "/open`" in TERMINAL_SCRIPT
     assert 'location.assign("/shell/close")' in TERMINAL_SCRIPT           # the desktop window closes the pane
+    assert "location.assign(`/shell/row?${ask}`)" in TERMINAL_SCRIPT      # its link to the pull request's GitHub tab
     # A pane that is not on show reports no room. Fitting to that would have Claude redraw two columns wide.
     assert "document.hidden || screenBox.clientWidth < 120" in TERMINAL_SCRIPT

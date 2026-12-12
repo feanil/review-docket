@@ -1,12 +1,14 @@
 {% extends "layout.html" %}
 {% block title %}{{ detail.view.ref }} | Review Docket{% endblock %}
+{% block body_attributes %} class="solo"{% endblock %}
 {% block body %}
+{# One pull request's history, as a page of its own. The desktop window shows it as the row's
+   History tab, with this bar put away; in a browser it is where a row's title leads in a new tab. #}
 <header class="bar">
   <a href="/">Back to all pull requests</a>
-  <a class="brand" href="/">Review Docket</a>
-  <span></span>
 </header>
-<main class="page">
+<p id="notice" class="notice" role="alert" hidden></p>
+<main class="page" id="detail" data-id="{{ detail.view.id }}">
 {% include "_detail.html" %}
 </main>
 {% endblock %}

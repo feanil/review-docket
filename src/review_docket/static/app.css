@@ -90,17 +90,16 @@ select {
 
 /* ------------------------------------------------------------- top bar */
 
-/* Search at the left, the name in the middle, the sync at the right. The two outer columns are
-   the same width whatever is in them, so the name sits at the true centre of the bar. */
+/* Search at the left, the sync at the right. The app's name is the window's title, or the
+   browser tab's, and is not said again here. */
 .bar {
   position: sticky; top: 0; z-index: 5;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 1rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: 0.6rem 1.25rem;
   background: var(--paper);
   border-bottom: 1px solid var(--rule);
 }
-.brand { justify-self: center; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; }
-.search { position: relative; justify-self: start; width: 100%; max-width: 26rem; }
+.search { position: relative; flex: 1 1 auto; max-width: 26rem; }
 .search-icon {
   position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%);
   color: var(--ink-3); pointer-events: none;
@@ -113,7 +112,7 @@ select {
   border-radius: 6px;
   padding: 0.35rem 0.6rem 0.35rem 1.95rem;
 }
-.sync { justify-self: end; min-width: 0; display: flex; align-items: center; gap: 0.75rem; color: var(--ink-2); text-align: right; }
+.sync { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 0.75rem; color: var(--ink-2); text-align: right; }
 .sync[data-running="true"] button { opacity: 0.5; pointer-events: none; }
 
 /* --------------------------------------------------------------- shell */
@@ -261,21 +260,32 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .ci-pass { color: var(--green); }
 .ci-fail { color: var(--red); font-weight: 650; }
 
-.acts { display: flex; align-items: center; gap: 0.6rem; }
-.pin, .snooze { color: var(--ink-3); border-color: transparent; background: none; padding: 0.1rem 0.45rem; }
+/* The buttons keep to the right of their column, and the column to one width whether a row has
+   one of them or both, so that the pins of every row stand in a line. */
+.acts { display: flex; align-items: center; justify-content: flex-end; gap: 0.35rem; min-width: 4.3rem; }
+/* Pin and snooze are pictures, not words: a pushpin, and the Zz of something asleep. Each is a
+   switch. Off, it is an outline that keeps out of the way; on, it takes the one saturated colour. */
+.pin, .snooze {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-3); border-color: transparent; background: none; padding: 0.22rem 0.32rem;
+}
 .pin:hover, .snooze:hover { color: var(--ink); border-color: var(--rule); }
-.pin[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); font-weight: 650; }
-.out { color: var(--ink-2); }
-/* The row whose pull request is showing beside the list, on GitHub or in Claude's terminal: a bar on
-   the edge nearest it, and the name of whichever of the two it is in bold. */
+.pin[aria-pressed="true"], .snooze[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); }
+.pin[aria-pressed="true"] .icon-body { fill: currentColor; }
+.snooze[aria-pressed="true"] .icon { stroke-width: 1.9; }
+.icon { display: block; flex: none; }
+.out { color: var(--ink-2); margin-left: 0.25rem; }
+/* The row whose pull request is on show beside the list: a bar on the edge nearest it. In a browser,
+   where GitHub and Claude's terminal are windows, the name of whichever of the two it is goes bold. */
 .row.is-beside { box-shadow: inset -3px 0 0 var(--ink); }
 .row.is-beside.is-cursor { box-shadow: inset -3px 0 0 var(--ink), -0.5rem 0 0 var(--iris-wash); }
 .row.shows-github .out, .row.shows-claude .claude { color: var(--ink); font-weight: 700; }
-/* A pull request with a GitHub pane kept open in the desktop window: going back to it loses nothing. */
-.row.has-pane .out::before {
-  content: ""; display: inline-block; width: 0.42rem; height: 0.42rem; margin-right: 0.3rem;
-  border-radius: 50%; background: currentColor; vertical-align: 0.1em;
-}
+/* A pull request with tabs kept open behind the one on show, in the desktop window: a fainter bar.
+   Going back to it loses nothing. */
+.row.has-pane:not(.is-beside) { box-shadow: inset -3px 0 0 var(--rule); }
+.row.has-pane.is-cursor:not(.is-beside) { box-shadow: inset -3px 0 0 var(--ink-3), -0.5rem 0 0 var(--iris-wash); }
+/* In the desktop window GitHub is one of the row's tabs beside the list, so the row has no link to it. */
+.in-desktop .row .out { display: none; }
 
 /* ------------------------------------------------------ Claude sessions */
 
@@ -387,6 +397,11 @@ button[disabled] { opacity: 0.55; cursor: progress; }
 .drawer-close { float: right; margin: 0 0 0.5rem 1rem; }
 
 .page { max-width: 48rem; margin: 1.5rem auto 4rem; padding: 0 1.25rem; }
+/* A pull request's history as a page of its own is the row's History tab in the desktop window.
+   There the list is beside it and GitHub is the next tab along, so the ways to both are put away. */
+.in-desktop .solo .bar, .in-desktop .detail-head a[data-beside] { display: none; }
+.in-desktop .solo .notice { top: 0; }
+.in-desktop .solo .page { margin-top: 1.1rem; }
 
 .detail-head .ref { color: var(--ink-2); display: flex; gap: 1rem; flex-wrap: wrap; }
 .detail h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 720; letter-spacing: -0.015em; margin-top: 0.2rem; overflow-wrap: anywhere; }

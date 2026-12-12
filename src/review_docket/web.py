@@ -327,7 +327,12 @@ def create_app(
         if data is None:
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
         template = "_detail.html" if request.query_params.get("partial") == "1" else "detail.html"
-        return templates.TemplateResponse(request, template, {"detail": data, "lane_order": LANES})
+        # The two counters let a page of its own notice, as the list does, when it has gone stale.
+        return templates.TemplateResponse(
+            request,
+            template,
+            {"detail": data, "lane_order": LANES, "sessions_version": sessions_version()[0], "generation": manager.generation},
+        )
 
     @app.get("/pr/{pr_id}/github")
     def to_github(pr_id: str):

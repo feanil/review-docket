@@ -534,6 +534,22 @@ def hand_to_desktop(claude: str, session_id: str, cwd: Path, *, fallbacks: list[
     return Opened(False, last)
 
 
+def readable(fd: int, patience: float) -> bool:
+    """Wait up to `patience` seconds for a file to have something to read, and say whether it has.
+
+    select() cannot watch a file numbered 1024 or above, and refuses outright. In the
+    desktop window this process has that many open, because every browser view holds
+    dozens. poll() has no such limit, so it takes over there. A far end that has
+    closed counts as something to read: the read that follows is what finds it gone.
+    """
+    try:
+        return bool(select.select([fd], [], [], patience)[0])
+    except ValueError:
+        watch = select.poll()
+        watch.register(fd, select.POLLIN)
+        return bool(watch.poll(patience * 1000))
+
+
 def _run_in_terminal(command: list[str], cwd: Path, timeout: float = HANDOFF_TIMEOUT) -> tuple[int, str]:
     """Run a command that insists on a terminal, and return its exit status and what it printed."""
     master, slave = pty.openpty()
@@ -551,8 +567,7 @@ def _run_in_terminal(command: list[str], cwd: Path, timeout: float = HANDOFF_TIM
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([master], [], [], 0.2)
-            if ready:
+            if readable(master, 0.2):
                 try:
                     data = os.read(master, 4096)
                 except OSError:      # the terminal closed: the command is finishing

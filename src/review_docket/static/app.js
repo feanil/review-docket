@@ -3,11 +3,18 @@
   "use strict";
 
   const board = document.getElementById("board");
-  const drawer = document.getElementById("drawer");
+  // A pull request's history is drawn into a panel: a drawer over the list, or the whole of a page
+  // of its own. The desktop window shows that page as the row's History tab.
+  const panel = document.getElementById("drawer") || document.getElementById("detail");
+  const solo = panel?.id === "detail";
   const syncBox = document.getElementById("sync");
   const syncText = document.getElementById("sync-text");
   const notice = document.getElementById("notice");
-  let openId = null;
+  // The desktop window says so when a page is inside it. The window marks the page as well, before
+  // anything is drawn; this is for a page that was drawn before the window could.
+  const inDesktop = window.reviewDocketDesktop === true;
+  if (inDesktop) document.documentElement.classList.add("in-desktop");
+  let openId = solo ? panel.dataset.id : null;
   let lastOpener = null;
 
   const partial = (url) => {
@@ -33,7 +40,8 @@
     board.innerHTML = html;
     restoreGroups();
     markBeside();
-    if (cursor) setCursor(document.querySelector(`.row[data-id="${CSS.escape(cursor)}"]`), false);
+    tellReview();
+    if (cursor) setCursor(rowOf(cursor), false);
   }
 
   // Redrawing part of the page while a button in it is held down would swallow the click.
@@ -101,28 +109,64 @@
     });
   }
 
-  // ------------------------------------------- GitHub, beside the list
+  // ---------------------------------------------------- beside the list
 
-  // GitHub does not allow its pages inside another page, so it cannot be a pane of this one.
+  // A pull request has three things to show: its page on GitHub, its Claude review in a terminal,
+  // and its history. GitHub does not allow its pages inside another page, so the three cannot all
+  // be parts of this one.
   //
-  // In the desktop window it does not have to be: the window shows GitHub in panes of its
-  // own beside this page, one for each pull request, and each keeps its place while another
-  // is on show. This page only has to say which pull request is wanted. It does that by
-  // "going" to an address the window answers itself, so the page never actually leaves.
+  // In the desktop window they do not have to be: the window keeps them as tabs beside the list, a
+  // set for each pull request, and each tab keeps its place while another is on show. A page only
+  // has to say which row is wanted, and on which tab. It does that by "going" to an address the
+  // window answers itself, so the page never actually leaves.
   //
-  // In a browser the nearest thing is one window of its own, placed to the right of this
-  // one and reused for every pull request. It is found again by name, which only works while
-  // it still knows this page opened it; that is why it is opened without "noopener". These
-  // links lead only to github.com: the server refuses to link anywhere else.
-  //
-  // A Claude session's terminal is shown the same way: a pane in the desktop window, and in
-  // a browser a second window of its own, so that GitHub and Claude can both be up.
-  const inDesktop = window.reviewDocketDesktop === true;
+  // In a browser the history is a drawer over the list, and the nearest thing to the other two is
+  // a window each, placed to the right of this one and reused for every pull request. A window is
+  // found again by name, which only works while it still knows this page opened it; that is why it
+  // is opened without "noopener". These links lead only to github.com and to this app: the server
+  // refuses to link anywhere else.
   const BESIDE = "review-docket-github";
   const TERMINAL = "review-docket-claude";
   const besides = {};             // the windows this page has opened in a browser, by name
-  let withPanes = new Set();      // what has a pane kept open, in the desktop window
-  const claudeKey = (session) => `claude:${session}`;      // a terminal's pane, as against a pull request's
+  let showing = { row: null, tab: null };      // the row on show beside the list, and the tab it is on
+  let withPanes = new Set();      // the rows with tabs kept open, in the desktop window
+  let terminals = "";             // the sessions with a terminal open there
+  const told = {};                // the review this page last told the window each row has
+
+  try {
+    const kept = JSON.parse(sessionStorage.getItem("beside"));
+    if (kept && typeof kept === "object") showing = { row: kept.row ?? null, tab: kept.tab ?? null };
+  } catch {
+    // Nothing kept, or something kept by an older version of this page.
+  }
+
+  const rowOf = (id) => (id ? document.querySelector(`.row[data-id="${CSS.escape(id)}"]`) : null);
+  // The review a row has to show in a terminal, if it has one.
+  const reviewOf = (row) => row?.querySelector("a[data-terminal]")?.dataset.terminal || "";
+
+  // Ask the desktop window for something. It answers the address itself and never lets the page go there.
+  function askWindow(what, details = {}) {
+    location.assign(`/shell/${what}?${new URLSearchParams(details)}`);
+  }
+
+  // Show a pull request beside the list in the desktop window: on the tab named, or with none
+  // named on the tab it was last on. A page that can see the row says which review it has as it asks.
+  function showRow(id, tab = "", more = {}) {
+    const row = rowOf(id);
+    if (row) told[id] = reviewOf(row);
+    askWindow("row", { id, tab, ...(row ? { session: told[id] } : {}), ...more });
+  }
+
+  // Tell the window which review the row on show has, when that is news to it: its Review tab comes
+  // and goes with this. `known` is what the window has just said it believes.
+  function tellReview(known) {
+    const row = inDesktop ? rowOf(showing.row) : null;
+    if (!row) return;
+    const session = reviewOf(row);
+    const news = session !== (known === undefined ? told[showing.row] : known);
+    told[showing.row] = session;
+    if (news) askWindow("tabs", { id: showing.row, session });
+  }
 
   function besideShape() {
     const screenLeft = screen.availLeft ?? 0;
@@ -138,115 +182,162 @@
     return `popup=yes,left=${screenLeft + screen.availWidth - half},top=${screenTop},width=${half},height=${screen.availHeight}`;
   }
 
-  // Show a pull request on GitHub, or a session's terminal. `exact` means go to this very address
-  // (a link to one comment); without it, a pane that is already open is shown as it was left.
-  function openBeside(address, id, exact = false, name = BESIDE) {
-    if (inDesktop) {
-      const ask = new URLSearchParams({ to: address, id: id || "", exact: exact ? "1" : "" });
-      location.assign(`/shell/show?${ask}`);     // the window answers this and tells us what is open
-      return;
-    }
+  // In a browser: load an address in the window kept under `name`, opening it if need be.
+  function openBeside(address, name) {
     const fresh = !besides[name] || besides[name].closed;
     const opened = window.open(address, name, fresh ? besideShape() : "");
     if (!opened) {
       say("The browser stopped the window from opening. Allow pop-ups for this page, or hold Ctrl (Cmd on a Mac) as you click to use a tab.");
-      return;
+      return false;
     }
     besides[name] = opened;
     opened.focus();
-    if (id) sessionStorage.setItem("beside", id);
+    return true;
+  }
+
+  // In a browser, this page is the only thing that knows what it opened beside itself.
+  function nowShowing(row, tab) {
+    showing = { row, tab };
+    sessionStorage.setItem("beside", JSON.stringify(showing));
     markBeside();
   }
 
-  // The desktop window calls this whenever its panes change: which one is on show, and which exist.
-  window.reviewDocketPanes = (showing, open) => {
-    const terminals = (keys) => [...keys].filter((key) => key.startsWith("claude:")).sort().join();
-    const terminalsChanged = terminals(open) !== terminals(withPanes);
-    withPanes = new Set(open);
-    if (showing) sessionStorage.setItem("beside", showing);
-    else sessionStorage.removeItem("beside");
+  // A pull request on GitHub. `exact` means go to this very address (a link to one comment);
+  // without it, a GitHub tab that is already open is shown as it was left.
+  function showGitHub(id, address, exact = false) {
+    if (inDesktop) showRow(id, "github", exact ? { github: address, exact: "1" } : {});
+    else if (openBeside(address, BESIDE)) nowShowing(id, "github");
+  }
+
+  // A Claude review, carried on in a terminal.
+  function showReview(id, session, address) {
+    if (inDesktop) showRow(id, "review", { session });
+    else if (openBeside(address, TERMINAL)) nowShowing(id, "review");
+    setTimeout(checkSessions, 1500);      // by then the terminal has started, and the row can say so
+  }
+
+  // A pull request's history: its tab in the desktop window, the drawer in a browser.
+  function showHistory(id, opener) {
+    if (inDesktop) showRow(id, "history");
+    else drawDetail(id, opener);
+  }
+
+  // The desktop window calls this whenever what it has beside the list changes: the row and tab on
+  // show, the rows with tabs kept open, the sessions with a terminal, and the review it has for the row.
+  window.reviewDocketPanes = (state) => {
+    const moved = state.row !== showing.row;
+    const started = [...state.terminals].sort().join();
+    const terminalsChanged = started !== terminals;
+    terminals = started;
+    withPanes = new Set(state.rows);
+    showing = { row: state.row, tab: state.tab };
     markBeside();
-    // A terminal pane that has come or gone usually means a terminal has started or ended.
+    // The window can go to another row unasked, as when one row's history links to the next in its stack.
+    const row = moved ? rowOf(state.row) : null;
+    if (row && !row.classList.contains("is-cursor")) setCursor(row);
+    tellReview(state.review || "");
+    // A terminal that has come or gone usually means a session has started or ended in one.
     if (terminalsChanged) setTimeout(checkSessions, 600);
   };
 
-  // Mark the row that is showing beside the list, on GitHub or in a terminal, and those with a
-  // GitHub pane waiting.
+  // The desktop window passes on word that another of its pages changed something this one may be
+  // showing: a pin, a lane, a review started. A tab that is put away catches up when it is next shown.
+  window.reviewDocketChanged = async () => {
+    if (document.hidden) return;
+    await refreshBoard();
+    await redrawDetail();
+  };
+
+  // Mark the row that is on show beside the list, by which of its tabs is up, and the rows with
+  // tabs kept open behind it.
   function markBeside() {
-    const showing = sessionStorage.getItem("beside");
     for (const row of document.querySelectorAll(".row")) {
-      const session = row.querySelector("a[data-terminal]")?.dataset.terminal;
-      const onGitHub = row.dataset.id === showing;
-      const onClaude = Boolean(session) && claudeKey(session) === showing;
-      row.classList.toggle("is-beside", onGitHub || onClaude);
-      row.classList.toggle("shows-github", onGitHub);
-      row.classList.toggle("shows-claude", onClaude);
+      const on = row.dataset.id === showing.row;
+      row.classList.toggle("is-beside", on);
+      row.classList.toggle("shows-github", on && showing.tab === "github");
+      row.classList.toggle("shows-claude", on && showing.tab === "review");
       row.classList.toggle("has-pane", withPanes.has(row.dataset.id));
     }
   }
 
-  document.addEventListener("click", (event) => {
-    const link = event.target.closest?.("a[data-beside], a[data-terminal]");
-    // A modified click keeps its usual meaning: a new tab, a new window, a download.
-    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    const row = link.closest(".row");
-    if (row) setCursor(row, false);       // the review you went to is the one you are on
-    if (link.dataset.terminal) {
-      openBeside(link.href, claudeKey(link.dataset.terminal), false, TERMINAL);
-      setTimeout(checkSessions, 1500);    // by then the terminal has started, and the row can say so
-      return;
+  // Do what a link stands for. Returns false to leave it to the browser.
+  function follow(link, id) {
+    if ("beside" in link.dataset) {
+      showGitHub(id, link.href, link.dataset.beside === "exact");
+    } else if (link.dataset.terminal) {
+      showReview(id, link.dataset.terminal, link.href);
+    } else {
+      // A link to a pull request's history: a row's title, or one of its stack named in another's history.
+      const wanted = decodeURIComponent(new URL(link.href).pathname.split("/").pop());
+      if (inDesktop) showRow(wanted, link.dataset.tab || (solo ? "history" : ""));
+      else if (solo) return false;        // in a browser, one page of history leads to the next like any link
+      else drawDetail(wanted, link);
     }
-    openBeside(link.href, row?.dataset.id || (drawer?.contains(link) ? openId : null), link.dataset.beside === "exact");
-  });
-
-  // ------------------------------------------------------------ drawer
-
-  // `quiet` redraws a drawer that is already open without taking the focus or losing the reader's place.
-  async function openDrawer(id, opener, quiet = false) {
-    if (!drawer) return false;
-    const close = '<button type="button" class="drawer-close" data-close>Close</button>';
-    const place = id === openId ? drawer.scrollTop : 0;
-    try {
-      // The fragment is rendered by this app's own server, which escapes everything in it.
-      drawer.innerHTML = close + (await partial(`/pr/${encodeURIComponent(id)}`));
-    } catch (error) {
-      drawer.innerHTML = close;
-      const message = document.createElement("p");
-      message.textContent = `Could not load this pull request. ${error.message}`;
-      drawer.append(message);
-    }
-    drawer.hidden = false;
-    openId = id;
-    lastOpener = opener || lastOpener;
-    drawer.scrollTop = place;
-    if (!quiet) drawer.focus();
     return true;
   }
 
-  function closeDrawer() {
-    if (!drawer || drawer.hidden) return;
-    drawer.hidden = true;
-    drawer.innerHTML = "";
+  document.addEventListener("click", (event) => {
+    if (event.target.closest?.("[data-close]")) {
+      closeDetail();
+      return;
+    }
+    const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-detail]");
+    // A modified click keeps its usual meaning: a new tab, a new window, a download.
+    if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      const row = link.closest(".row");
+      if (row) setCursor(row, false);       // the review you went to is the one you are on
+      // A link in a pull request's history belongs to the pull request the history is of.
+      if (follow(link, row?.dataset.id || openId)) event.preventDefault();
+      return;
+    }
+    if (panel && !solo && !panel.hidden && !panel.contains(event.target) && !event.target.closest?.(".row")) closeDetail();
+  });
+
+  // ------------------------------------------------------- the history
+
+  // `quiet` redraws a history that is already up without taking the focus or losing the reader's place.
+  async function drawDetail(id, opener, quiet = false) {
+    if (!panel) return false;
+    const close = solo ? "" : '<button type="button" class="drawer-close" data-close>Close</button>';
+    const place = id === openId ? panel.scrollTop : 0;
+    try {
+      // The fragment is rendered by this app's own server, which escapes everything in it.
+      panel.innerHTML = close + (await partial(`/pr/${encodeURIComponent(id)}`));
+    } catch (error) {
+      panel.innerHTML = close;
+      const message = document.createElement("p");
+      message.textContent = `Could not load this pull request. ${error.message}`;
+      panel.append(message);
+    }
+    panel.hidden = false;
+    openId = id;
+    lastOpener = opener || lastOpener;
+    panel.scrollTop = place;
+    if (!quiet && !solo) panel.focus();
+    return true;
+  }
+
+  // Redraw the history that is up, quietly. Someone choosing a profile or model in it keeps their
+  // form; only the list of sessions beside it is redrawn.
+  async function redrawDetail() {
+    if (!openId) return;
+    const choosing = panel.contains(document.activeElement) && document.activeElement.matches("select, input, textarea");
+    if (choosing) {
+      await refreshSessionList(true);
+      return;
+    }
+    await released();
+    if (openId) await drawDetail(openId, null, true);
+  }
+
+  // Put the drawer away. A history that is a page of its own has nowhere to go.
+  function closeDetail() {
+    if (!panel || solo || panel.hidden) return;
+    panel.hidden = true;
+    panel.innerHTML = "";
     openId = null;
     lastOpener?.focus?.();
   }
-
-  document.addEventListener("click", (event) => {
-    if (event.target.closest("[data-close]")) {
-      closeDrawer();
-      return;
-    }
-    const link = event.target.closest("a[data-detail]");
-    if (link && drawer && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
-      event.preventDefault();
-      const id = decodeURIComponent(new URL(link.href).pathname.split("/").pop());
-      setCursor(link.closest(".row"), false);
-      openDrawer(id, link);
-      return;
-    }
-    if (drawer && !drawer.hidden && !drawer.contains(event.target) && !event.target.closest(".row")) closeDrawer();
-  });
 
   // ------------------------------------------------------------- forms
 
@@ -254,7 +345,15 @@
     const form = event.target;
     if (form.matches("[data-sync]")) {
       event.preventDefault();
-      if (await post(form)) watchSync(true, form.action.endsWith("/read") ? "Claude is reading…" : undefined);
+      if (!(await post(form))) return;
+      const reading = form.action.endsWith("/read");
+      watchSync(true, reading ? "Claude is reading…" : undefined);
+      // A page with no status line of its own says it on the button, until the history is redrawn.
+      const button = form.querySelector("button");
+      if (!syncBox && button) {
+        button.disabled = true;
+        button.textContent = reading ? "Claude is reading…" : "Syncing…";
+      }
       return;
     }
     if (!form.matches("[data-async]")) return;
@@ -269,13 +368,13 @@
     }
     if (!done) return;
     // A form marked quiet changes nothing the page shows by itself (it opens another app).
-    if (form.matches("[data-quiet]")) {
-      checkSessions();
-      return;
+    if (!form.matches("[data-quiet]")) {
+      await refreshBoard();
+      if (openId) await drawDetail(openId);
     }
-    await refreshBoard();
-    if (openId) await openDrawer(openId);
     checkSessions();
+    // The list and a row's history are separate pages in the desktop window. Each hears of the other's changes.
+    if (inDesktop) askWindow("changed");
   });
 
   // Send a form. Says why on the page if the server refuses, and returns whether it went through.
@@ -311,15 +410,16 @@
 
   // ---------------------------------------------------- Claude sessions
 
-  // The board carries a version of the session records. When the server's differs,
-  // a review started, finished, or changed hands, and the board is redrawn.
+  // The board carries a version of the session records, and so does a history on a page of its
+  // own. When the server's differs, a review started, finished, or changed hands, and what is
+  // on the page is redrawn.
   let sessionsMoving = false;
   let sessionsChecked = 0;
   const drawn = new WeakMap();      // what each session list last showed, to skip redraws that change nothing
 
   async function checkSessions() {
-    const shell = board?.querySelector(".shell");
-    if (!shell) return;
+    const versioned = board ? board.querySelector(".shell") : solo ? panel.querySelector(".detail") : null;
+    if (!versioned) return;
     sessionsChecked = Date.now();
     let state;
     try {
@@ -328,24 +428,15 @@
       return;
     }
     sessionsMoving = state.moving;
-    if (state.version !== shell.dataset.sessions) {
-      await refreshBoard();
-      if (!openId) return;
-      // Someone choosing a profile or model in the drawer keeps their form; only the list beside it is redrawn.
-      const choosing = drawer.contains(document.activeElement) && document.activeElement.matches("select, input, textarea");
-      if (choosing) {
-        await refreshSessionList(true);
-      } else {
-        await released();
-        if (openId) await openDrawer(openId, null, true);
-      }
-    }
+    if (state.version === versioned.dataset.sessions) return;
+    await refreshBoard();
+    await redrawDetail();
   }
 
-  // The drawer's list of sessions is redrawn alone, so that a form being filled in beside it is left be.
+  // The history's list of sessions is redrawn alone, so that a form being filled in beside it is left be.
   async function refreshSessionList(force) {
-    const list = drawer?.querySelector("#session-list");
-    if (!list || drawer.hidden) return;
+    const list = panel?.querySelector("#session-list");
+    if (!list || panel.hidden) return;
     if (!force && !list.querySelector('[data-live="true"]')) return;
     let html;
     try {
@@ -360,7 +451,7 @@
     }
   }
 
-  if (board) {
+  if (board || solo) {
     let listDrawn = 0;
     setInterval(() => {
       if (document.hidden) return;
@@ -371,7 +462,12 @@
       }
       if (now - sessionsChecked >= (sessionsMoving ? 3000 : 15000)) checkSessions();
     }, 1000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) checkSessions(); });
+    document.addEventListener("visibilitychange", async () => {
+      if (document.hidden) return;
+      // A History tab that was put away may have missed a pin, a snooze, or a move made from the list.
+      if (solo) await redrawDetail();
+      checkSessions();
+    });
     checkSessions();
   }
 
@@ -380,11 +476,13 @@
   // The server counts finished background jobs (a sync, or Claude reading conversations).
   // When the count moves, something on the board may have changed, so it is redrawn.
   let watching = null;
-  let generation = syncBox ? syncBox.dataset.generation : null;
+  // The count this page was drawn at: on the list's status line, or on a history that is a page of its own.
+  const counted = syncBox || (solo ? panel.querySelector(".detail") : null);
+  let generation = counted ? counted.dataset.generation : null;
   const phasesSeen = new Set();      // what has run since the status line last settled
 
   async function checkSync() {
-    if (!syncBox) return;
+    if (generation === null) return;
     let state;
     try {
       state = await (await fetch("/sync/status")).json();
@@ -392,6 +490,21 @@
       return;
     }
     const moved = String(state.generation) !== generation;
+    if (syncBox) describeSync(state, moved);
+    if (!state.running && watching) {
+      clearInterval(watching);
+      watching = null;
+    }
+    if (moved) {
+      generation = String(state.generation);
+      if (syncBox) syncBox.dataset.last = state.last_sync || "";
+      await refreshBoard();
+      await redrawDetail();
+    }
+  }
+
+  // Say on the list's status line what the background work is doing, or has just done.
+  function describeSync(state, moved) {
     syncBox.dataset.running = String(state.running);
     if (state.running) phasesSeen.add(state.phase);
     if (state.running && state.phase === "read") {
@@ -407,20 +520,10 @@
       syncText.textContent = synced && phasesSeen.has("read") ? "Synced and read just now" : synced ? "Synced just now" : "Read just now";
       phasesSeen.clear();
     }
-    if (!state.running && watching) {
-      clearInterval(watching);
-      watching = null;
-    }
-    if (moved) {
-      generation = String(state.generation);
-      syncBox.dataset.last = state.last_sync || "";
-      await refreshBoard();
-      if (openId) await openDrawer(openId, null, true);
-    }
   }
 
   function watchSync(now, words = "Syncing with GitHub…") {
-    if (now) {
+    if (now && syncBox) {
       syncBox.dataset.running = "true";
       syncText.textContent = words;
       phasesSeen.add(words.startsWith("Claude") ? "read" : "sync");
@@ -428,8 +531,8 @@
     if (!watching) watching = setInterval(checkSync, 2000);
   }
 
-  if (syncBox) {
-    if (syncBox.dataset.running === "true") watchSync(false);
+  if (generation !== null) {
+    if (syncBox?.dataset.running === "true") watchSync(false);
     setInterval(() => { if (!watching && !document.hidden) checkSync(); }, 30000);
   }
 
@@ -469,7 +572,7 @@
   document.addEventListener("keydown", (event) => {
     if (keys?.open) return;       // while the list of keys is up, the keys in it do nothing
     if (event.key === "Escape") {
-      closeDrawer();
+      closeDetail();
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -486,22 +589,26 @@
       event.preventDefault();
       const next = all[Math.min(Math.max(index + (event.key === "j" ? 1 : -1), 0), all.length - 1)];
       setCursor(next);
-      if (openId && next) openDrawer(next.dataset.id);
+      // A drawer that is open follows the cursor. Tabs beside the list do not: each is a page to
+      // load and to keep, so a row is only shown there when it is asked for.
+      if (openId && next && !solo) drawDetail(next.dataset.id);
     } else if ((event.key === "Enter" || event.key === "o") && current) {
       event.preventDefault();
-      openDrawer(current.dataset.id, current.querySelector("a[data-detail]"));
+      current.querySelector("a.title")?.click();      // as a click on its title: the tab it was last on
     } else if (event.key === "g" && current?.dataset.url) {
-      openBeside(new URL(current.dataset.url, location.href).href, current.dataset.id);
+      showGitHub(current.dataset.id, new URL(current.dataset.url, location.href).href);
+    } else if (event.key === "h" && current) {
+      showHistory(current.dataset.id, current.querySelector("a.title"));
     } else if (event.key === "p" && current) {
       current.querySelector("form[data-async] button.pin")?.click();
     } else if (event.key === "s" && current) {
       // Snooze a row in Your turn, or wake a snoozed one. Rows elsewhere have no such button.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
-      // Show the row's Claude session in its terminal. With none yet, show the panel where one is started.
+      // Show the row's Claude review in its terminal. With none to show, its history, where one is started.
       const control = current.querySelector(".claude:not(.claude-start)");
       if (control) control.click();
-      else openDrawer(current.dataset.id, current.querySelector("a[data-detail]"));
+      else showHistory(current.dataset.id, current.querySelector("a.title"));
     } else if (event.key === "/") {
       event.preventDefault();
       document.getElementById("q")?.focus();

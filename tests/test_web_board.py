@@ -3,6 +3,7 @@
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +20,9 @@ from review_docket.web import SyncManager, create_app
 from .fakes import FakeGitHub, pr_node
 from .test_ai import FakeAnalyst, a_cache, comment, review
 
+# The snooze button says what it is and whether it is on in words that are not shown: the button is a picture.
+SNOOZE = 'aria-label="Snooze" aria-pressed="false"'
+WAKE = 'aria-label="Snooze" aria-pressed="true" title="Wake'
 CORE = "openedx/openedx-core"
 ADVISORY = "openedx/openedx-core-ghsa-1234-abcd"
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -325,9 +329,9 @@ def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
     client, config, _, _ = a_turn_of_mine(tmp_path)
     html = client.get("/").text
     assert "/pr/PR1" in lane(html, "your_turn", "ready")
-    assert ">Snooze</button>" in row_of(html, "PR1")
+    assert SNOOZE in row_of(html, "PR1") and '<svg class="icon icon-snooze"' in row_of(html, "PR1")
     assert "for a week or until someone next acts on it" in row_of(html, "PR1")     # the button says how long
-    assert ">Snooze</button>" not in row_of(html, "PR2")            # only what is in Your turn can be snoozed
+    assert 'class="snooze"' not in row_of(html, "PR2")              # only what is in Your turn can be snoozed
     assert html.index('id="lane-not_started"') < html.index('id="lane-snoozed"')      # Snoozed comes last
 
     assert client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH).status_code == 204
@@ -336,14 +340,14 @@ def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
     snoozed = lane(html, "snoozed")
     assert "/pr/PR1" in snoozed
     assert "Snoozed a moment ago. It comes back in 7 days, or sooner if someone acts on it. Before that: @alice pushed 2 commits" in snoozed
-    assert ">Wake</button>" in row_of(html, "PR1") and ">Snooze</button>" not in row_of(html, "PR1")
+    assert WAKE in row_of(html, "PR1") and SNOOZE not in row_of(html, "PR1")     # the same picture, now switched on
     assert 'Snoozed <span class="count">1</span>' in html
     # It is remembered with your other choices, in the store that is shared between machines.
     kept = (config.state_dir / "prs/openedx/openedx-core/1.json").read_text()
     assert '"lane": "snoozed"' in kept
 
     detail = client.get("/pr/PR1").text
-    assert "snoozed by you" in detail and ">Wake</button>" in detail
+    assert "snoozed by you" in detail and WAKE in detail
     assert "Let the rules decide" not in detail                       # Wake is that button, by another name
 
 
@@ -384,7 +388,7 @@ def test_a_snooze_ends_by_itself_and_the_row_says_so(tmp_path):
     html = client.get("/").text
     assert "/pr/PR1" in lane(html, "your_turn", "ready") and "/pr/PR1" not in lane(html, "snoozed")
     assert '<span class="tag">snooze ended</span>' in row_of(html, "PR1")
-    assert ">Snooze</button>" in row_of(html, "PR1")                 # and it can be snoozed again
+    assert SNOOZE in row_of(html, "PR1")                             # and it can be snoozed again
     assert "A snooze also ends by itself after 2 days." in client.get("/pr/PR1").text
 
 
@@ -425,11 +429,15 @@ def test_every_link_to_github_is_marked_for_the_window_beside_the_list(tmp_path)
         assert links, path
         for link in links:
             assert 'target="_blank" rel="noopener" data-beside' in link, link
-    # The row's button and the panel's heading name the pull request: its pane comes forward as it was left.
-    # Links to one comment are marked "exact": the pane is sent to that comment.
+    # The row's link and the history's heading name the pull request: its GitHub tab comes forward as it was left.
+    # Links to one comment are marked "exact": the tab is sent to that comment.
     detail = client.get("/pr/PR1").text
     assert 'data-beside>Open on GitHub</a>' in detail
     assert detail.count('data-beside="exact"') == detail.count("data-beside") - 1 >= 1
     assert 'data-beside="exact"' not in client.get("/").text
-    # Without the script, each still opens safely in a tab of its own.
+    # Without the script, each still opens safely in a tab of its own. The row keeps its link for a browser,
+    # which has no tabs beside the list to put GitHub in; the desktop window's stylesheet puts the link away.
     assert 'href="https://github.com/openedx/openedx-core/pull/1" target="_blank" rel="noopener" data-beside>GitHub</a>' in client.get("/").text
+    css = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.css").read_text()
+    assert ".in-desktop .row .out { display: none; }" in css
+    assert ".in-desktop .solo .bar, .in-desktop .detail-head a[data-beside] { display: none; }" in css

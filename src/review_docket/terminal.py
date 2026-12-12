@@ -21,7 +21,6 @@ from __future__ import annotations
 import fcntl
 import os
 import pty
-import select
 import shutil
 import signal
 import struct
@@ -113,8 +112,7 @@ class Terminal:
         master = self._master
         while True:
             try:
-                ready, _, _ = select.select([master], [], [], 0.25)
-                data = os.read(master, READ_SIZE) if ready else None
+                data = os.read(master, READ_SIZE) if claude.readable(master, 0.25) else None
             except OSError:          # the far end has closed, which Linux reports as an error
                 data = b""
             if data:
