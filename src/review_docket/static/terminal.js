@@ -2,6 +2,9 @@
 //
 // Claude Code itself runs on the server, on a terminal of its own that outlives this page.
 // Reloading the page, or coming back to it, joins the same process and is sent what it printed.
+//
+// While a review's first pass is still running, there is no terminal yet: Claude Code works on its
+// own. The page shows what it does as it does it, and becomes the terminal once the pass is over.
 (() => {
   "use strict";
 
@@ -55,14 +58,21 @@
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(screenBox);
+  // The terminal is put on the page the first time it is shown. One put there while the first
+  // pass has the page, out of sight, would take its measurements from nothing.
+  let opened = false;
+  function openTerminal() {
+    if (opened) return;
+    opened = true;
+    term.open(screenBox);
+  }
 
   // ---------------------------------------------------------------- size
 
   // Fit the terminal to the room it has. A pane that is not on show can report no room at
   // all; fitting to that would have Claude redraw everything two columns wide.
   function fitToRoom() {
-    if (document.hidden || screenBox.clientWidth < 120 || screenBox.clientHeight < 60) return;
+    if (!opened || document.hidden || screenBox.clientWidth < 120 || screenBox.clientHeight < 60) return;
     fit.fit();
   }
 
@@ -74,6 +84,7 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) fitToRoom();
     tellView();
+    watch();      // a page that was put away during the first pass catches up, and may find it over
   });
 
   // ---------------------------------------------------------- the socket
@@ -90,8 +101,11 @@
   }
 
   function connect() {
+    leaveFirstPass();
+    openTerminal();
     settled = false;
     over.hidden = true;
+    for (const button of over.querySelectorAll("[data-again], [data-move]")) button.hidden = false;
     body.classList.remove("is-over");
     say("Starting…");
     const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -167,6 +181,147 @@
     over.hidden = false;
     body.classList.add("is-over");
     over.querySelector("button")?.focus();
+  }
+
+  // ------------------------------------------------------- the first pass
+
+  const pass = document.getElementById("pass");
+  const passLog = document.getElementById("pass-log");
+  const passPrompt = document.getElementById("pass-prompt");
+  const passMasked = document.getElementById("pass-masked");
+  const passHint = document.getElementById("pass-hint");
+  const stopButton = document.querySelector(".term-bar [data-stop]");
+  let watching = body.classList.contains("first-pass");
+  let passAt = 0;            // the byte of the pass's stream that the next look goes on from
+  let looking = false;       // a look is under way
+  let nextLook = null;
+
+  // Look at what the first pass has done since the last look, and look again soon if it is still
+  // going. A page that is not on show does not look: it catches up when it is next shown.
+  async function watch() {
+    clearTimeout(nextLook);
+    if (!watching || looking || document.hidden) return;
+    looking = true;
+    let heard;
+    try {
+      const response = await fetch(`/session/${encodeURIComponent(session)}/first-pass?at=${passAt}`, {
+        headers: { "X-Requested-With": "fetch" },
+      });
+      if (response.status === 404) {
+        watching = false;
+        finishPass("This review is not in the list any more", "", false);
+        return;
+      }
+      if (!response.ok) throw new Error(`The app answered ${response.status}.`);
+      heard = await response.json();
+    } catch {
+      say("Lost touch with the app. Trying again…");
+      nextLook = setTimeout(watch, 5000);
+      return;
+    } finally {
+      looking = false;
+    }
+    if (!watching) return;
+    drawPass(heard);
+    if (heard.more) nextLook = setTimeout(watch, 0);           // there is more to read already
+    else if (heard.active) nextLook = setTimeout(watch, 1500);
+    else passOver(heard);
+  }
+
+  function drawPass(heard) {
+    say(heard.status || "");
+    stateLine.classList.toggle("is-busy", heard.active);
+    passAt = heard.at;
+    passMasked.hidden = !heard.hidden;
+    if (heard.prompt && passPrompt.hidden) {
+      passPrompt.querySelector("pre").textContent = heard.prompt;
+      passPrompt.hidden = false;
+    }
+    if (!heard.entries.length) return;
+    // Keep the newest in view, unless you have scrolled up to read something.
+    const atFoot = pass.scrollHeight - pass.scrollTop - pass.clientHeight < 48;
+    for (const entry of heard.entries) drawEntry(entry);
+    if (atFoot) pass.scrollTop = pass.scrollHeight;
+  }
+
+  // One thing the pass did, as Claude Code would show it. All of it is text, never markup.
+  function drawEntry(entry) {
+    const item = document.createElement("li");
+    if (entry.kind === "said") {
+      item.className = "pass-said";
+      item.textContent = entry.text;
+    } else if (entry.kind === "tool") {
+      item.className = "pass-tool";
+      item.dataset.tool = entry.id;
+      const name = document.createElement("strong");
+      name.textContent = entry.name;
+      const detail = document.createElement("span");
+      detail.className = "pass-detail";
+      detail.textContent = entry.detail ? `  ${entry.detail}` : "";
+      item.append(name, detail);
+    } else if (entry.kind === "result") {
+      item.className = entry.error ? "pass-result is-error" : "pass-result";
+      const more = entry.more ? `\n… ${entry.more} more line${entry.more === 1 ? "" : "s"}` : "";
+      item.textContent = entry.lines.join("\n") + more;
+      // Under the tool it answers, which is not always the last thing shown: Claude can use several at once.
+      const tool = entry.id && passLog.querySelector(`.pass-tool[data-tool="${CSS.escape(entry.id)}"]`);
+      if (tool) {
+        tool.after(item);
+        return;
+      }
+    } else {
+      return;
+    }
+    passLog.append(item);
+  }
+
+  // The pass is over. One that finished carries on at once in the terminal; one that was stopped or
+  // failed says so, and offers to carry it on.
+  function passOver(heard) {
+    stopButton.hidden = true;
+    passHint.hidden = true;
+    if (heard.state === "finished") {
+      connect();
+      return;
+    }
+    const title = heard.state === "stopped" ? "You stopped the first pass"
+      : heard.openable ? "The first pass did not finish" : "The review did not start";
+    const kept = heard.openable ? "What it did is kept. Carry the session on here, or in the Claude desktop app." : "";
+    finishPass(title, [heard.error, kept].filter(Boolean).join(" "), heard.openable);
+  }
+
+  function finishPass(title, text, openable) {
+    watching = false;
+    stateLine.classList.remove("is-busy");
+    stopButton.hidden = true;
+    passHint.hidden = true;
+    finish(title, text || "There is nothing of it to carry on.");
+    for (const button of over.querySelectorAll("[data-again], [data-move]")) button.hidden = !openable;
+    over.querySelector("button:not([hidden])")?.focus();
+  }
+
+  // Give the page to the terminal: the session is about to be carried on in one.
+  function leaveFirstPass() {
+    watching = false;
+    clearTimeout(nextLook);
+    stateLine.classList.remove("is-busy");
+    if (!body.classList.contains("first-pass")) return;
+    body.classList.remove("first-pass");
+    stopButton.hidden = true;
+    for (const button of document.querySelectorAll(".term-bar [data-move], .term-bar [data-end]")) button.hidden = false;
+  }
+
+  async function stopPass() {
+    stopButton.disabled = true;
+    say("Stopping…");
+    try {
+      await post(`/session/${encodeURIComponent(session)}/stop`);
+    } catch (error) {
+      stopButton.disabled = false;
+      say(error.message);
+      return;
+    }
+    watch();
   }
 
   // ---------------------------------------------------------------- keys
@@ -261,7 +416,8 @@
 
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("button");
-    if (button?.matches("[data-end]")) endHere();
+    if (button?.matches("[data-stop]")) stopPass();
+    else if (button?.matches("[data-end]")) endHere();
     else if (button?.matches("[data-move]")) moveToDesktop();
     else if (button?.matches("[data-again]")) connect();
     else if (button?.matches("[data-leave]")) leave();
@@ -277,5 +433,6 @@
   });
 
   window.addEventListener("focus", () => { if (live) term.focus(); });
-  connect();
+  if (watching) watch();
+  else connect();
 })();

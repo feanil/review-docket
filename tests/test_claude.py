@@ -132,6 +132,71 @@ def test_follower_reads_only_what_is_new_and_waits_for_whole_lines(tmp_path):
     assert [item.text for item in reading.activity] == ["One.", "Two."]
 
 
+# ------------------------------------------------ showing a first pass
+
+
+def result(tool_id, output, *, error=False, **extra):
+    return user([{"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": error}], **extra)
+
+
+def test_a_first_pass_is_shown_as_claude_code_shows_it():
+    checkout = "/data/checkouts/acme/widgets/pr-7"
+    lines = [
+        '{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}',
+        assistant("m1", [{"type": "thinking", "thinking": "Hmm."}, text("I'll look at the diff.")]),
+        assistant("m2", [{**tool("Bash", command="git diff\n  --stat"), "id": "t1"},
+                         {**tool("Read", file_path=f"{checkout}/src/cache.py"), "id": "t2"}]),
+        result("t1", "a.py | 2 +-\nb.py | 4 ++--\nc.py | 1 +\nd.py | 9 +++++++++\n\n"),
+        user([{"type": "tool_result", "tool_use_id": "t2", "content": "1\timport os\n2\t"}],
+             tool_use_result={"type": "text", "file": {"numLines": 120}}),
+        result("t3", "", error=True),
+        result("t4", [{"type": "text", "text": "fetched"}, {"type": "image"}]),
+        assistant("m3", [text("Helper's own step.")], parent_tool_use_id="t9"),
+        user([text("The skill's own words.")], isSynthetic=True),
+        '{"type": "result", "subtype": "success", "result": "Done."}',
+        "not json",
+    ]
+    told = [entry for line in lines for entry in claude.shown(line, checkout)]
+    assert told == [
+        {"kind": "said", "text": "I'll look at the diff."},
+        {"kind": "tool", "id": "t1", "name": "Bash", "detail": "git diff --stat"},
+        {"kind": "tool", "id": "t2", "name": "Read", "detail": "src/cache.py"},
+        {"kind": "result", "id": "t1", "error": False, "lines": ["a.py | 2 +-", "b.py | 4 ++--", "c.py | 1 +"], "more": 1},
+        {"kind": "result", "id": "t2", "error": False, "lines": ["Read 120 lines"], "more": 0},
+        {"kind": "result", "id": "t3", "error": True, "lines": ["(No output)"], "more": 0},
+        {"kind": "result", "id": "t4", "error": False, "lines": ["fetched", "[image]"], "more": 0},
+    ]
+
+
+def test_what_is_shown_of_a_first_pass_is_kept_to_a_readable_size():
+    long_line = "x" * 1000
+    (said,) = claude.shown(assistant("m", [text("y" * 100_000)]))
+    assert len(said["text"]) == claude.SAID_LENGTH and said["text"].endswith("…")
+    (used,) = claude.shown(assistant("m", [tool("Bash", command=long_line)]))
+    assert len(used["detail"]) == claude.DETAIL_WIDTH
+    (output,) = claude.shown(result("t", long_line))
+    assert len(output["lines"][0]) == claude.OUTPUT_WIDTH
+    # A tool with no way of its own to be shown says what it was given.
+    (other,) = claude.shown(assistant("m", [tool("TodoWrite", todos=[])]))
+    assert other["detail"] == '{"todos": []}'
+
+
+def test_a_first_pass_is_read_a_whole_line_at_a_time_from_where_the_last_look_ended(tmp_path):
+    path = tmp_path / "run.jsonl"
+    assert claude.read_lines(path, 0) == ([], 0, False)                  # not there yet
+    path.write_bytes(b"one\ntwo\nthr")
+    lines, at, more = claude.read_lines(path, 0)
+    assert (lines, at, more) == ([b"one", b"two"], 8, False)            # the line still being written waits
+    assert claude.read_lines(path, at) == ([], 8, False)
+    with path.open("ab") as handle:
+        handle.write(b"ee\nfour\n")
+    assert claude.read_lines(path, at) == ([b"three", b"four"], 19, False)
+    # A little at a time, saying each time whether more is waiting. A line longer than that is still read whole.
+    assert claude.read_lines(path, 0, most=5) == ([b"one"], 4, True)
+    assert claude.read_lines(path, 8, most=3) == ([b"three"], 14, True)
+    assert claude.read_lines(path, 14, most=5) == ([b"four"], 19, False)
+
+
 # ---------------------------------------------------------------- cost
 
 

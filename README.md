@@ -51,7 +51,7 @@ either side more room; the window remembers its size and the divider's place.
 | Tab | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. A pull request you have not opened before starts here. |
-| Claude | Its Claude review, in a terminal. The tab is only there once the review has a first pass to carry on from. See [Carrying a review on](#carrying-a-review-on) below. |
+| Claude | Its Claude review. The tab is there from the moment a review starts: it shows the first pass as Claude works, then carries the session on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 **Each pull request comes back on the tab you left it on**, and each tab is kept as you
@@ -235,10 +235,26 @@ request's details, where you can choose all three yourself. Choosing one:
 3. runs that first pass in the background, with the model and effort the profile names;
 4. posts the review that first pass wrote to the pull request, as a pending review.
 
-The row shows what is happening, and the pull request's details show the last few things
-Claude did. When the first pass ends, the row turns to **Review ready**, and in the desktop
-window the pull request gains a **Claude** tab. Click either to carry the session on in a
-terminal beside the list.
+The row shows what is happening, and in the desktop window the pull request gains a
+**Claude** tab at once. Click the row's session button, or choose the tab, to watch the
+first pass as Claude works. When it ends, the row turns to **Review ready**, and the same
+button or tab carries the session on in a terminal beside the list.
+
+### Watching the first pass
+
+While the first pass runs, the Claude tab (a window of its own, from a browser) shows what
+Claude is doing, set out as Claude Code sets out its own screen: what Claude says, each
+tool it uses, and the first few lines of what each gave back. What Claude was asked is at
+the top, folded away. The newest stays in view unless you scroll up to read something.
+
+- **You can watch it, not answer it.** The first pass runs on its own, which is how it can
+  report its exact cost and keep to `max_budget_usd`. **Stop** ends it; what it did is kept.
+- **It becomes the terminal when it finishes.** If the tab is on show then, Claude Code
+  resumes the session in a terminal in its place, with the whole conversation, ready for
+  your reply. If you are looking elsewhere, that happens when you next come back to it. A
+  pass that was stopped or failed says so, and offers to carry the session on anyway.
+- **It is masked like the rest.** While sensitive pull requests are masked, the tab says
+  that a sensitive one is being reviewed and shows nothing of what Claude reads or says.
 
 ### The pending review
 
@@ -271,7 +287,7 @@ to, and submit or discard.
 
 | On the row | Meaning |
 |---|---|
-| Checking out, Reviewing | The first pass is under way. It can be stopped from the pull request's details. |
+| Checking out, Reviewing | The first pass is under way. Click it to watch. It can be stopped there or from the pull request's details. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
 | Input needed | Claude finished a turn while you were not looking at its terminal. It clears once you have the terminal in front of you. |

@@ -6,15 +6,16 @@ browser views side by side; GitHub is the whole page of the one on the right, no
 a frame inside the list, so GitHub's rule does not come into it.
 
 Every pull request you open has tabs of its own beside the list: its page on
-GitHub, its Claude review once it has one, and its details. Each tab is a pane
+GitHub, its Claude review once one has started, and its details. Each tab is a pane
 that is kept, and only one is shown at a time. Going back to a pull request shows
 the tab you left it on, exactly as you left it: where you were on GitHub, how far
 you had scrolled, a comment half written. The list is the way to switch between
 pull requests, and the tabs between one pull request's views.
 
 A Claude tab shows a page of this app that draws a Claude session's terminal (see
-terminal.py); the session itself runs on the app's server, so the pane can come
-and go without disturbing it. A Details tab shows this app's own page about the
+terminal.py), or, while the review's first pass is still running, what that pass
+is doing. The session itself runs on the app's server, so the pane can come and
+go without disturbing it. A Details tab shows this app's own page about the
 pull request.
 
 The left view only ever shows this app. A page asks for a pull request, or for
@@ -120,8 +121,8 @@ WELCOME = """<!doctype html>
 <body><main>
   <h1>Pull requests open here</h1>
   <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens in
-     this pane with tabs of its own: <strong>GitHub</strong>, <strong>Claude</strong> once it has a Claude
-     review, and <strong>Details</strong>.</p>
+     this pane with tabs of its own: <strong>GitHub</strong>, <strong>Claude</strong> once a Claude review
+     has started, and <strong>Details</strong>.</p>
   <p>Each pull request comes back on the tab you left it on, and each tab is kept as you left it.</p>
   <p>The GitHub tabs keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
      GitHub</a> here once; it is remembered on this machine.</p>

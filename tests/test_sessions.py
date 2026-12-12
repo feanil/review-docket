@@ -229,6 +229,7 @@ def test_a_failed_checkout_is_reported_on_the_session(world):
     assert "repository not found" in recorded.error
     assert world.launched == []
     assert world.view(session.id).can_open is False
+    assert world.view(session.id).can_show is False       # it never began, so there is nothing to show of it
 
 
 def test_a_missing_claude_command_is_explained(world):
@@ -258,6 +259,7 @@ def test_a_running_review_shows_what_claude_is_doing_and_an_estimate(world):
     assert view.activity[-1][1] == "$ git diff"
     assert view.cost == "about $6.00"                 # 1M input at $4, 100K output at $20
     assert view.can_stop and not view.can_open and view.live
+    assert view.can_show                                  # its Claude tab is there already, to watch it in
 
 
 def test_a_finished_review_records_the_exact_cost(world):
@@ -270,7 +272,7 @@ def test_a_finished_review_records_the_exact_cost(world):
     assert (view.kind, view.label, view.cost) == ("ready", "Review ready", "$3.21")
     assert "as Claude Code reported it" in view.cost_detail
     assert view.summary == "Draft is ready."
-    assert view.can_open and view.can_remove and view.needs_you and not view.live
+    assert view.can_open and view.can_show and view.can_remove and view.needs_you and not view.live
 
 
 @pytest.mark.parametrize("result, expected", [

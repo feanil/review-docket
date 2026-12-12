@@ -5,6 +5,7 @@ session rules, the terminal it runs on, and the socket that carries it.
 """
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from starlette.websockets import WebSocketDisconnect
 from review_docket.terminal import TerminalManager
 from review_docket.web import create_app, SyncManager
 
-from .test_web_sessions import FETCH, only_session, site as plain_site  # noqa: F401 - a fixture, used by name
+from .test_sessions import said
+from .test_web_sessions import ADVISORY, FETCH, only_session, site as plain_site  # noqa: F401 - a fixture, used by name
 
 ORIGIN = {"origin": "http://testserver"}
 SCRIPT = 'trap "exit 7" HUP; echo "ready at $(stty size)"; while :; do read -r line && echo "got:$line"; done'
@@ -317,3 +319,131 @@ def test_the_app_ends_its_terminals_when_it_stops(site):
             read_until(ws, b"ready at")
             process = terminals.get(session.id).process
     assert process.poll() is not None and terminals.live() == frozenset()
+
+
+# ------------------------------------------------- the first pass, as it runs
+
+
+def first_pass(client, session_id, at=0):
+    answer = client.get(f"/session/{session_id}/first-pass?at={at}")
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def test_a_review_has_its_claude_tab_from_the_moment_it_starts(plain_site):
+    client, world = plain_site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    # The row's control leads to the review's own page. That is what gives it a Claude tab in the window.
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert f'data-terminal="{session.id}"' in row and "Reviewing" in row and "as Claude works" in row
+    running = client.get("/pr/PR2/sessions").text
+    assert f'data-terminal="{session.id}"' in running and ">Watch<" in running and "Open in terminal" not in running
+
+    world.finish(session.id)
+    finished = client.get("/pr/PR2/sessions").text
+    assert ">Watch<" not in finished and "Open in terminal" in finished
+
+
+def test_a_review_that_never_began_has_no_claude_tab(plain_site):
+    client, world = plain_site
+    world.checkout_error = "`git fetch` failed"
+    client.post("/pr/PR2/session", headers=FETCH)
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert "data-terminal" not in row and "Failed" in row
+
+
+def test_the_page_of_a_running_review_shows_its_first_pass_and_a_way_to_stop_it(plain_site):
+    client, world = plain_site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    html = client.get(f"/session/{session.id}/terminal").text
+    assert 'class="term term-dark first-pass"' in html and 'id="pass-log"' in html
+    assert re.search(r"<button [^>]*data-stop [^>]*>Stop</button>", html)               # on show
+    assert re.search(r"<button [^>]*data-end [^>]* hidden>", html)                      # nothing to end yet
+    assert re.search(r"<button [^>]*data-move [^>]* hidden>Move", html)
+
+    world.finish(session.id)
+    html = client.get(f"/session/{session.id}/terminal").text
+    assert "first-pass" not in html.split("<body")[1].split(">")[0]
+    assert re.search(r"<button [^>]*data-stop [^>]* hidden>", html)
+    assert re.search(r"<button [^>]*data-end [^>]*>End session</button>", html)
+
+
+def test_the_first_pass_is_shown_as_it_goes_and_says_when_it_is_over(plain_site):
+    client, world = plain_site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    world.write(session.id, said(input_tokens=10))
+    first = first_pass(client, session.id)
+    assert first["active"] and first["state"] == "running" and first["status"].startswith("Reviewing")
+    assert first["entries"] == [{"kind": "tool", "id": "", "name": "Bash", "detail": "git diff"}]
+    assert first["prompt"] == world.launched[0]["prompt"] and not first["more"] and not first["hidden"]
+
+    # Each look goes on from where the last one ended. The prompt comes only with the first.
+    again = first_pass(client, session.id, first["at"])
+    assert again["entries"] == [] and again["at"] == first["at"] and "prompt" not in again
+    world.write(session.id, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "", "content": "a.py | 2 +-"}]}})
+    later = first_pass(client, session.id, first["at"])
+    assert later["entries"] == [{"kind": "result", "id": "", "error": False, "lines": ["a.py | 2 +-"], "more": 0}]
+
+    world.finish(session.id)
+    over = first_pass(client, session.id, later["at"])
+    assert not over["active"] and over["state"] == "finished" and over["openable"] and over["entries"] == []
+    assert over["status"] == "Review ready · $1.50"
+    # A place to go on from that makes no sense is the start.
+    assert len(client.get(f"/session/{session.id}/first-pass?at=-4").json()["entries"]) == 2
+    assert len(client.get(f"/session/{session.id}/first-pass?at=soon").json()["entries"]) == 2
+
+
+def test_a_first_pass_that_was_stopped_or_never_began_says_so(plain_site):
+    client, world = plain_site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    client.post(f"/session/{session.id}/stop", headers=FETCH)
+    assert first_pass(client, session.id)["status"] == "Stopping"
+    world.runs[session.id].code = -15
+    world.manager.tick()
+    stopped = first_pass(client, session.id)
+    assert (stopped["active"], stopped["state"], stopped["openable"]) == (False, "stopped", True)
+
+    client.post(f"/session/{session.id}/remove", headers=FETCH)
+    world.checkout_error = "`git fetch` failed: no such repository"
+    client.post("/pr/PR2/session", headers=FETCH)
+    failed = first_pass(client, only_session(world).id)
+    assert (failed["state"], failed["openable"]) == ("failed", False) and "no such repository" in failed["error"]
+
+
+def test_a_sensitive_first_pass_shows_nothing_while_masked(plain_site):
+    client, world = plain_site
+    world.checkout_error = f"`git fetch` failed: could not read {ADVISORY}"
+    client.post("/pr/PR4/session", headers=FETCH)
+    failed = only_session(world)
+    world.checkout_error = None
+    client.post(f"/session/{failed.id}/remove", headers=FETCH)
+    client.post("/pr/PR4/session", headers=FETCH)
+    secret = only_session(world)
+    world.write(secret.id, {"type": "assistant", "message": {"id": "m", "model": "claude-opus-5-5", "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "name": "Read", "input": {"file_path": f"/code/{ADVISORY}/parser.py"}}]}})
+
+    masked = first_pass(client, secret.id)
+    assert masked["hidden"] and masked["entries"] == [] and masked["at"] == 0 and "prompt" not in masked
+    assert "ghsa" not in json.dumps(masked)
+
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    shown = first_pass(client, secret.id)
+    assert not shown["hidden"] and shown["entries"][0]["detail"] == f"/code/{ADVISORY}/parser.py" and "prompt" in shown
+
+
+def test_a_failure_that_names_a_sensitive_pull_request_is_masked_too(plain_site):
+    client, world = plain_site
+    world.checkout_error = f"`git fetch` failed: could not read {ADVISORY}"
+    client.post("/pr/PR4/session", headers=FETCH)
+    failed = first_pass(client, only_session(world).id)
+    assert failed["error"] == "The reason is hidden while masked." and "ghsa" not in json.dumps(failed)
+
+
+def test_there_is_no_first_pass_for_what_is_not_a_session(plain_site):
+    client, _ = plain_site
+    assert client.get("/session/0a1b2c3d-1111-2222-3333-444455556666/first-pass").status_code == 404
+    assert client.get("/session/not-a-session/first-pass").status_code == 404

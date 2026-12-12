@@ -880,7 +880,8 @@ class SessionView:
     started: str | None       # how long ago, e.g. '4m'
     cost: str | None          # '$1.84', or 'about $2.10'
     cost_detail: str | None
-    can_open: bool
+    can_open: bool            # whether it can be carried on: its first pass is over
+    can_show: bool            # whether it has a Claude tab: its first pass as it runs, then its terminal
     can_stop: bool
     can_remove: bool
     can_post: bool            # whether it wrote a review that can go to GitHub as a pending review
@@ -919,6 +920,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         cost=cost,
         cost_detail=cost_detail,
         can_open=has_run and not session.is_active,
+        can_show=session.is_active or has_run,
         can_stop=session.is_active and session.stop_requested_at is None,
         can_remove=not session.is_active,
         can_post=draft_of(session) is not None,

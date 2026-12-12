@@ -136,3 +136,18 @@ def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
     assert "location.assign(`/shell/row?${ask}`)" in TERMINAL_SCRIPT      # its link to the pull request's GitHub tab
     # A pane that is not on show reports no room. Fitting to that would have Claude redraw two columns wide.
     assert "document.hidden || screenBox.clientWidth < 120" in TERMINAL_SCRIPT
+
+
+def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
+    """While a review's first pass runs there is no terminal to join: the page shows the pass instead."""
+    assert "/first-pass?at=${passAt}" in TERMINAL_SCRIPT
+    assert "if (watching) watch();\n  else connect();" in TERMINAL_SCRIPT
+    # A page that is not on show does not look, and catches up when it is shown again.
+    assert "if (!watching || looking || document.hidden) return;" in TERMINAL_SCRIPT
+    # A pass that finished becomes the terminal; the terminal is only put on the page once it is shown.
+    assert 'if (heard.state === "finished") {\n      connect();' in TERMINAL_SCRIPT
+    assert "function connect() {\n    leaveFirstPass();\n    openTerminal();" in TERMINAL_SCRIPT
+    assert TERMINAL_SCRIPT.count("term.open(screenBox)") == 1
+    # What Claude says and does is put on the page as text.
+    draw = TERMINAL_SCRIPT.split("function drawEntry(entry) {")[1].split("\n  }\n")[0]
+    assert "textContent" in draw and "innerHTML" not in draw

@@ -26,11 +26,11 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import db
+from . import claude, db
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, find_token
-from .sessions import PullRequest, SessionError, SessionManager
+from .sessions import PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANES
 from .sync import Syncer
@@ -480,6 +480,7 @@ def create_app(
             "terminal.html",
             {
                 "session": session,
+                "first_pass": session.is_active,
                 "ref": "Sensitive pull request" if masked else f"{session.repo}#{session.number}",
                 "title": "" if masked or row is None else row["title"] or "",
                 "tracked": row is not None,
@@ -489,6 +490,42 @@ def create_app(
         )
         response.headers["Content-Security-Policy"] = TERMINAL_CSP
         return response
+
+    @app.get("/session/{session_id}/first-pass")
+    def first_pass(request: Request, session_id: str):
+        """What a review's first pass has done, for its Claude tab to show while it runs.
+
+        `at` is the byte of the pass's stream to go on from: what the last answer said.
+        The answer also says where the pass stands, and once it is over, how it ended.
+        """
+        session = sessions.store.get(session_id) if SESSION_ID.fullmatch(session_id) else None
+        if session is None:
+            return PlainTextResponse("That session is not in the list any more.", status_code=404)
+        try:
+            at = max(int(request.query_params.get("at", "0")), 0)
+        except ValueError:
+            at = 0
+        view = describe(session, clock() if clock else datetime.now(timezone.utc))
+        # What Claude reads and writes names the pull request, so it is masked like the rest.
+        masked = session.is_sensitive and not wants_sensitive(request)
+        lines, following, more = [], at, False
+        if not masked:
+            lines, following, more = claude.read_lines(config.session_logs_dir / f"{session.id}.jsonl", at)
+        answer = {
+            "active": session.is_active,
+            "state": session.state,
+            "status": " · ".join(filter(None, (view.label, view.cost))),
+            "openable": view.can_open,
+            "error": ("The reason is hidden while masked." if masked else session.error) if session.error else None,
+            "hidden": masked,
+            "entries": [told for line in lines for told in claude.shown(line, session.checkout)],
+            "at": following,
+            "more": more,
+        }
+        prompt = config.session_logs_dir / f"{session.id}.prompt.txt"
+        if at == 0 and not masked and prompt.is_file():
+            answer["prompt"] = prompt.read_text(encoding="utf-8", errors="replace")
+        return JSONResponse(answer)
 
     @app.post("/session/{session_id}/terminal/close")
     def close_terminal(request: Request, session_id: str):

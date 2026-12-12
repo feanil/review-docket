@@ -439,6 +439,143 @@ def helper_transcripts(transcript: Path) -> list[Path]:
         return []
 
 
+# ------------------------------------------------- showing a first pass as it runs
+
+READ_AT_ONCE = 2_000_000     # bytes of a first pass's stream taken in one look at it
+SAID_LENGTH = 40_000         # characters of one thing Claude says, shown whole up to this
+OUTPUT_LINES = 3             # lines of what a tool gave back shown under it, as Claude Code shows them
+OUTPUT_WIDTH = 300
+DETAIL_WIDTH = 500
+
+
+def read_lines(path: Path, start: int, most: int = READ_AT_ONCE) -> tuple[list[bytes], int, bool]:
+    """The complete lines a growing file has from byte `start`, about `most` bytes of them.
+
+    Returns the lines, the byte the next read starts at, and whether more was left
+    unread. A line still being written is left for the next read.
+    """
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            handle.seek(start)
+            data = handle.read(most)
+            end = data.rfind(b"\n")
+            while end < 0 and start + len(data) < size:      # one line longer than `most`
+                more = handle.read(most)
+                if not more:
+                    break
+                data += more
+                end = data.rfind(b"\n")
+    except OSError:
+        return [], start, False
+    if end < 0:
+        return [], start, False
+    following = start + end + 1
+    return [line for line in data[: end + 1].split(b"\n") if line], following, len(data) >= most and following < size
+
+
+def shown(line: bytes | str, checkout: str | None = None) -> list[dict]:
+    """What one line of a first pass's stream shows on the page that watches it.
+
+    Claude's words, each tool it uses, and the start of what each tool gave back.
+    Its thinking, its helpers' own steps and the stream's housekeeping are left
+    out, as Claude Code leaves them off its own screen. Paths inside the pull
+    request's `checkout` are shown from the checkout down.
+    """
+    if isinstance(line, str):
+        line = line.encode()
+    if b'"assistant"' not in line and b'"user"' not in line:
+        return []
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return []
+    if not isinstance(entry, dict) or entry.get("type") not in ("assistant", "user"):
+        return []
+    if any(entry.get(key) for key in ("parent_tool_use_id", "isSidechain", "isMeta", "isSynthetic")):
+        return []
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return []
+    results = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"]
+    told = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if entry["type"] == "assistant" and block.get("type") == "text":
+            text = str(block.get("text") or "").strip()
+            if text:
+                told.append({"kind": "said", "text": _cut(text, SAID_LENGTH)})
+        elif entry["type"] == "assistant" and block.get("type") == "tool_use":
+            told.append({
+                "kind": "tool",
+                "id": str(block.get("id") or ""),
+                "name": str(block.get("name") or "A tool"),
+                "detail": _tool_detail(block, checkout),
+            })
+        elif entry["type"] == "user" and block.get("type") == "tool_result":
+            # What the tool reported about itself says more than its output for a file read whole.
+            reported = entry.get("tool_use_result") if len(results) == 1 else None
+            told.append({
+                "kind": "result",
+                "id": str(block.get("tool_use_id") or ""),
+                "error": bool(block.get("is_error")),
+                **_output(block.get("content"), reported),
+            })
+    return told
+
+
+def _tool_detail(block: dict, checkout: str | None) -> str:
+    """What a tool was used on, on one line: the command, the file, the pattern."""
+    given = block.get("input") if isinstance(block.get("input"), dict) else {}
+    name = block.get("name")
+    inside = checkout.rstrip("/") + "/" if checkout else None
+
+    def place(path) -> str:
+        path = str(path or "")
+        return path[len(inside):] if inside and path.startswith(inside) else path
+
+    if name == "Bash":
+        detail = given.get("command")
+    elif name in ("Read", "Edit", "Write", "NotebookEdit"):
+        detail = place(given.get("file_path") or given.get("notebook_path"))
+    elif name in ("Grep", "Glob"):
+        detail = str(given.get("pattern") or "") + (f"  in {place(given['path'])}" if given.get("path") else "")
+    elif name in ("Agent", "Task"):
+        detail = given.get("description")
+    elif name == "Skill":
+        detail = given.get("skill")
+    elif name == "WebFetch":
+        detail = given.get("url")
+    elif name == "WebSearch":
+        detail = given.get("query")
+    else:
+        detail = json.dumps(given, ensure_ascii=False) if given else ""
+    return _cut(" ".join(str(detail or "").split()), DETAIL_WIDTH)
+
+
+def _output(content, reported) -> dict:
+    """The first few lines of what a tool gave back, and how many more there were."""
+    if isinstance(reported, dict) and isinstance(reported.get("file"), dict) and reported["file"].get("numLines") is not None:
+        count = reported["file"]["numLines"]
+        return {"lines": [f"Read {count} line{'' if count == 1 else 's'}"], "more": 0}
+    if isinstance(content, list):
+        content = "\n".join(
+            str(part.get("text") or "") if part.get("type") == "text" else f"[{part.get('type') or 'something'}]"
+            for part in content
+            if isinstance(part, dict)
+        )
+    lines = str(content or "").rstrip().splitlines()
+    if not lines:
+        return {"lines": ["(No output)"], "more": 0}
+    return {"lines": [_cut(line.rstrip(), OUTPUT_WIDTH) for line in lines[:OUTPUT_LINES]], "more": max(len(lines) - OUTPUT_LINES, 0)}
+
+
+def _cut(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
 # -------------------------------------------------------------------- cost
 
 

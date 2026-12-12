@@ -33,8 +33,8 @@
 {# The row's way into Claude: start a review, watch one, or open the session. #}
 {% macro session_control(row, launch) -%}
 {% set session = row.session %}
-{% if session and session.can_open %}
-{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list.")) }}
+{% if session and session.can_show %}
+{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list." if session.can_open else " Shows it beside the list as Claude works.")) }}
 {% elif session %}
 <a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="details" title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}
