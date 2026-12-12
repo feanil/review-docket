@@ -140,9 +140,6 @@ select {
 .more > summary { cursor: pointer; color: var(--ink-3); padding: 0.14rem 0; }
 .more > summary:hover { color: var(--ink); }
 .facet-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.legend { color: var(--ink-3); font-size: 0.93rem; }
-ul.legend { margin-top: 0.4rem; display: grid; gap: 0.15rem; }
-ul.legend li { display: flex; align-items: center; gap: 0.5rem; }
 .sensitive { margin-top: 1.5rem; padding-top: 0.9rem; border-top: 1px solid var(--rule); color: var(--ink-2); display: grid; gap: 0.4rem; justify-items: start; }
 
 .lanes { padding: 1rem 1.5rem 4rem 1rem; min-width: 0; }

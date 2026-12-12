@@ -25,12 +25,6 @@
     {{ facet_list("Labels", "label", board.facets.label, filters.label, link) }}
     {{ facet_list("People", "author", board.facets.author, filters.author, link) }}
 
-    <h2>Reading the marker</h2>
-    <p class="legend">The left cell is you and the right cell is them. A filled cell has the next move.</p>
-    <ul class="plain legend">
-      {% for lane in board.lanes %}<li>{{ court(lane.key) }} {{ lane.title }}</li>{% endfor %}
-    </ul>
-
     <p class="keys-hint"><button type="button" class="quiet" data-keys title="Or press ?">Keyboard shortcuts</button></p>
 
     <form method="post" action="/sensitive" class="sensitive" data-async>
