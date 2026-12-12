@@ -553,8 +553,11 @@ def create_app(
         try:
             terminal, fresh = await run_in_threadpool(terminals.open, session_id, first.get("cols"), first.get("rows"))
         except SessionError as error:
-            await websocket.send_json({"type": "error", "message": str(error)})
-            await websocket.close()
+            try:
+                await websocket.send_json({"type": "error", "message": str(error)})
+                await websocket.close()
+            except (WebSocketDisconnect, RuntimeError):
+                pass                               # the page went away before it could be told
             return
 
         loop = asyncio.get_running_loop()
@@ -617,8 +620,8 @@ def create_app(
             terminals.view(session_id, viewer, False)
             try:
                 await websocket.close()
-            except RuntimeError:
-                pass
+            except (WebSocketDisconnect, RuntimeError):
+                pass                               # closed already, or the page has gone and cannot be told
 
     @app.post("/sensitive")
     async def sensitive(request: Request):

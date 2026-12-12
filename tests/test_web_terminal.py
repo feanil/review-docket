@@ -230,6 +230,47 @@ def test_a_page_that_comes_back_joins_the_same_terminal(site):
         assert b"got:two\n" in read_until(second, b"got:two\n")
 
 
+class GoneOnceLeft:
+    """The app, served as uvicorn serves it: once a page has left, sending to it fails with an OSError.
+
+    The test client takes whatever is sent after the page has left without complaint,
+    so without this a test cannot see what becomes of a socket whose page went away.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        gone = False
+
+        async def heard():
+            nonlocal gone
+            message = await receive()
+            gone = gone or message["type"] == "websocket.disconnect"
+            return message
+
+        async def say(message):
+            if gone:
+                raise ConnectionResetError("the page has left")
+            await send(message)
+
+        await self.app(scope, heard, say)
+
+
+def test_a_page_that_leaves_ends_its_socket_without_an_error(site):
+    """Closing the socket of a page that had already gone raised, and the server logged every one."""
+    from fastapi.testclient import TestClient
+
+    client, _, terminals, session = site
+    served = TestClient(GoneOnceLeft(client.app))
+    with socket(served, session.id) as ws:
+        ws.send_json({"type": "start", "cols": 100, "rows": 30})
+        ws.receive_json()
+        read_until(ws, b"ready at")
+    # Leaving raised nothing on the server's side, and the terminal carries on without the page.
+    assert terminals.get(session.id) is not None
+
+
 def test_only_this_apps_own_pages_may_open_the_socket(site):
     client, _, terminals, session = site
     for headers in ({"origin": "https://evil.example"}, {"origin": "http://testserver.evil.example"}, {"origin": "null"}):
