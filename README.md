@@ -66,9 +66,10 @@ close button on a title bar is the same as that panel's switch. A panel cannot b
 of the window into one of its own.
 
 A pull request with no review has its Claude switch greyed out. The last panel on show stays
-on, and has no close button, so there is always something beside the list. **List**, at the
-left of the switches, puts the list away to give the panels its room, and brings it back;
-that one is for the whole window, and is remembered.
+on, and has no close button, so there is always something beside the list. The button at the
+far left of the switches, a window with its side pane, hides the list to give the panels its
+room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps. That one is
+for the whole window, and is remembered.
 
 **Each pull request comes back as you left it**: with the panels it had on, arranged and sized
 as you left them, with the panel you were last in at the front. A panel you turn on comes back

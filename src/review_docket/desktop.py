@@ -141,7 +141,7 @@ WELCOME = """<!doctype html>
      each panel is kept as you left it.</p>
   <p>The GitHub panels keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
      GitHub</a> here once; it is remembered on this machine.</p>
-  <p class="fine">Drag a divider to give a side more room. <strong>List</strong> puts the list away, and brings it back.</p>
+  <p class="fine">Drag a divider to give a side more room. The button at the far left, or <strong>F9</strong>, hides the list and brings it back.</p>
 </main></body></html>
 """
 
@@ -716,7 +716,14 @@ class DocketWindow(QMainWindow):
         if on and self._list_sizes:
             self.splitter.setSizes(self._list_sizes)
         self.list_toggle.setChecked(on)
+        self._describe_list_toggle()
         self._save_state(layout=False)
+
+    def _describe_list_toggle(self) -> None:
+        """Have the list's button say what it will do: hide the list, or show it."""
+        tip = "Hide the list (F9)" if not self.list.isHidden() else "Show the list (F9)"
+        self.list_toggle.setToolTip(tip)
+        self.list_toggle.setStatusTip(tip)
 
     def learn(self, row: str, session: str) -> None:
         """Take a page's word for which review a pull request has, or that it has none.
@@ -894,8 +901,18 @@ class DocketWindow(QMainWindow):
             "QToolButton:hover:!checked { background: palette(midlight); }"
             f"QToolButton:disabled {{ color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.45); }}"
         )
-        for button in (self.list_toggle, *self.toggles.values()):
+        for button in self.toggles.values():
             button.setStyleSheet(style)
+        # The list's button is a picture in a rounded square, filled in while the list is on show.
+        around = QApplication.palette().color(QPalette.ColorRole.Window)
+        dark = around.lightness() < 128
+        on, over = (around.lighter(170), around.lighter(135)) if dark else (around.darker(115), around.darker(106))
+        self.list_toggle.setStyleSheet(
+            "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
+            f"QToolButton:checked {{ background: {on.name()}; }}"
+            f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
+        )
+        self.list_toggle.setIcon(_sidebar(QApplication.palette().color(QPalette.ColorRole.WindowText)))
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one in the GitHub panel."""
@@ -987,9 +1004,19 @@ class DocketWindow(QMainWindow):
             row.addWidget(made)
             return made
 
-        self.list_toggle = switch("List", "Show or hide the list")
+        # The list's own button: a picture of a window with its side pane, the way a sidebar is shown and
+        # hidden elsewhere on the desktop, with F9, GNOME's key for it. It is a picture, not a word like the
+        # panels' switches, because it is not one of them: it is for the whole window, not one pull request.
+        self.list_toggle = QToolButton()
+        self.list_toggle.setCheckable(True)
         self.list_toggle.setChecked(True)
+        self.list_toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list_toggle.setAutoRaise(True)
+        self.list_toggle.setIconSize(QSize(18, 18))
+        self.list_toggle.setAccessibleName("List")
         self.list_toggle.toggled.connect(self.toggle_list)
+        row.addWidget(self.list_toggle)
+        self.list_key = QShortcut(QKeySequence(Qt.Key.Key_F9), self, self.list_toggle.click)
         rule = QFrame()
         rule.setFrameShape(QFrame.Shape.VLine)
         rule.setFrameShadow(QFrame.Shadow.Sunken)
@@ -1135,6 +1162,7 @@ class DocketWindow(QMainWindow):
                 finally:
                     self._arranging = False
         self.list_toggle.setChecked(not self.list.isHidden())
+        self._describe_list_toggle()
 
     def _refresh_bar(self) -> None:
         """Make the strip describe the GitHub panel's pane. With the panel turned off, it has none to describe."""
@@ -1295,6 +1323,27 @@ def _house(colour: QColor) -> QIcon:
         [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
     ):
         painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
+    painter.end()
+    return QIcon(picture)
+
+
+def _sidebar(colour: QColor) -> QIcon:
+    """A window with a pane down its left side, the usual picture for showing and hiding a sidebar.
+    Drawn here, in the colour of the words around it, because themes name it in different ways."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    shade = QColor(colour)
+    shade.setAlpha(110)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(shade)
+    painter.drawRoundedRect(QRect(8, 12, 16, 40), 3, 3)                 # the side pane, filled in
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawRoundedRect(QRect(6, 10, 52, 44), 7, 7)                 # the window
+    painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
     painter.end()
     return QIcon(picture)
 

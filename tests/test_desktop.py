@@ -981,6 +981,27 @@ def test_the_list_can_be_put_away_and_brought_back_and_the_window_remembers_whic
 
 
 @needs_qt
+def test_the_lists_button_is_a_sidebar_toggle_that_says_what_it_will_do_and_f9_works_it(qt, tmp_path):
+    window = a_shown_window(qt, tmp_path)
+    try:
+        button = window.list_toggle
+        assert button.text() == "" and not button.icon().pixmap(18, 18).isNull()        # a picture, not a word
+        assert button.isCheckable() and button.isChecked() and button.accessibleName() == "List"
+        assert button not in window.toggles.values()                                    # not one of the panels' switches
+        assert button.toolTip() == "Hide the list (F9)"
+        assert window.list_key.key().toString() == "F9"
+        window.list_key.activated.emit()                                               # the key, pressed
+        qt.processEvents()
+        assert window.list.isHidden() and not button.isChecked() and button.toolTip() == "Show the list (F9)"
+        window.list_key.activated.emit()
+        qt.processEvents()
+        assert not window.list.isHidden() and button.isChecked() and button.toolTip() == "Hide the list (F9)"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_path):
     """In a terminal every key is Claude Code's. The details have nothing to go back to; Ctrl+W still closes."""
     window = a_window(tmp_path)
