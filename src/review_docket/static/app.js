@@ -634,11 +634,15 @@
       // Snooze the row, or wake it if it is snoozed: the one button every row has for both.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
-      // Show the row's Claude review in its terminal. With none to show, the ways to start one.
+      // Show the row's Claude review in its terminal. With none to show, the ways to start one: in the
+      // desktop window, its Claude panel, which offers to connect a session you have as well.
       const control = current.querySelector(".claude:not(.claude-start)");
       const menu = current.querySelector(".review-menu");
       if (control) {
         control.click();
+      } else if (inDesktop) {
+        event.preventDefault();
+        showRow(current.dataset.id, "claude");
       } else if (menu) {
         event.preventDefault();
         closeReviewMenus(menu);
@@ -652,6 +656,119 @@
       document.getElementById("q")?.focus();
     }
   });
+
+  // --------------------------------------- a Claude panel with no review
+
+  // A pull request's Claude panel, while it has no review to show, offers to start one or to connect
+  // one of your Claude Code sessions. Either way it then has the window show that session in its
+  // place. In a browser, the session's terminal takes this page's place.
+  const claudeStart = document.getElementById("claude-start");
+  if (claudeStart) {
+    const prId = claudeStart.dataset.id;
+    const list = document.getElementById("local-sessions");
+    const empty = document.getElementById("local-empty");
+    let listed = null;
+
+    const showSession = (session) => {
+      if (inDesktop) askWindow("row", { id: prId, tab: "claude", session });
+      else location.assign(`/session/${encodeURIComponent(session)}/terminal`);
+    };
+
+    // Send a form's worth, and return the session the server answers with. Says why on the page if it refuses.
+    async function send(action, body) {
+      let response;
+      try {
+        response = await fetch(action, {
+          method: "POST",
+          headers: { "X-Requested-With": "fetch", Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+          body,
+        });
+      } catch {
+        say("Could not reach the app. Is it still running?");
+        return null;
+      }
+      if (!response.ok) {
+        say((await response.text()).slice(0, 600) || `The server answered ${response.status}.`);
+        return null;
+      }
+      say("");
+      return (await response.json()).session || null;
+    }
+
+    document.addEventListener("submit", async (event) => {
+      const form = event.target;
+      if (!form.matches("[data-start]")) return;
+      event.preventDefault();
+      const button = form.querySelector("button[type=submit]");
+      if (button) button.disabled = true;           // getting the code ready takes a moment; one click is enough
+      const session = await send(form.action, new URLSearchParams(new FormData(form)));
+      if (button) button.disabled = false;
+      if (session) showSession(session);
+    });
+
+    list.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-connect]");
+      if (!button) return;
+      button.disabled = true;
+      const session = await send(`/pr/${encodeURIComponent(prId)}/connect`, new URLSearchParams({ session: button.dataset.connect }));
+      button.disabled = false;
+      if (session) showSession(session);
+    });
+
+    // One session of yours, as a line of the list. Everything in it is set as text.
+    function localItem(found) {
+      const item = document.createElement("li");
+      item.className = "local-session";
+      item.classList.toggle("on-branch", found.on_branch);
+      const what = document.createElement("div");
+      const title = document.createElement("p");
+      title.className = "local-title";
+      title.textContent = found.hidden ? "Hidden while sensitive pull requests are masked" : found.title || "Nothing asked in it yet";
+      const where = document.createElement("p");
+      where.className = "fine";
+      where.textContent = [found.folder, found.branch && `on ${found.branch}`, `last worked in ${found.active} ago`].filter(Boolean).join(" · ");
+      what.append(title, where);
+      const notes = [
+        found.here && "Already one of this pull request's sessions.",
+        found.on_branch && "On this pull request's branch.",
+        found.elsewhere && `Already one of ${found.elsewhere}'s sessions.`,
+      ].filter(Boolean);
+      if (notes.length) {
+        const note = document.createElement("p");
+        note.className = "fine local-note";
+        note.textContent = notes.join(" ");
+        what.append(note);
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.connect = found.id;
+      button.textContent = found.here ? "Show" : "Connect";
+      button.title = found.here ? "Carry it on in this panel." : "Make it one of this pull request's sessions, and carry it on in this panel.";
+      item.append(what, button);
+      return item;
+    }
+
+    // Keep the list as it is on this machine: a session you start or work in elsewhere comes to the top.
+    async function refreshLocal() {
+      if (document.hidden) return;
+      let answer;
+      try {
+        answer = await (await fetch(`/claude/sessions?${new URLSearchParams({ pr: prId })}`)).json();
+      } catch {
+        return;      // the next look will try again
+      }
+      const text = JSON.stringify(answer.sessions);
+      if (text === listed) return;
+      listed = text;
+      const focused = document.activeElement?.closest?.("[data-connect]")?.dataset.connect;
+      list.replaceChildren(...answer.sessions.map(localItem));
+      empty.hidden = answer.sessions.length > 0;
+      if (focused) list.querySelector(`[data-connect="${CSS.escape(focused)}"]`)?.focus();
+    }
+    refreshLocal();
+    setInterval(refreshLocal, 4000);
+    document.addEventListener("visibilitychange", refreshLocal);
+  }
 
   restoreGroups();
   markBeside();

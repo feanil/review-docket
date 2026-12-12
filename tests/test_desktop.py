@@ -254,13 +254,13 @@ def details(pr: str) -> str:
 
 
 def switched_on(window) -> list[str]:
-    """The panels whose switches are on."""
-    return [panel for panel, button in window.toggles.items() if button.isChecked()]
+    """The panels whose switches in the Panels menu are on."""
+    return [panel for panel, switch in window.toggles.items() if switch.isChecked()]
 
 
 def switchable(window) -> list[str]:
-    """The panels whose switches can be used: one a pull request cannot have, and the last one on, cannot."""
-    return [panel for panel, button in window.toggles.items() if button.isEnabled()]
+    """The panels whose switches can be used: not the last one on, nor any with no pull request on show."""
+    return [panel for panel, switch in window.toggles.items() if switch.isEnabled()]
 
 
 def on_show(window) -> list[str]:
@@ -288,6 +288,17 @@ def asking(page, qt=None):
         return went
 
     return ask
+
+
+def wait_for(condition, most_ms: int = 5000) -> bool:
+    """Let Qt run until `condition` holds, for up to `most_ms`. Says whether it came to hold."""
+    from PySide6.QtTest import QTest
+
+    for _ in range(most_ms // 20):
+        if condition():
+            return True
+        QTest.qWait(20)
+    return condition()
 
 
 def has_keyboard(window, widget) -> bool:
@@ -371,8 +382,8 @@ def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp
         assert (window.row, window.tab(), window.current) == ("PR1", "github", "github:PR1")
         assert isinstance(first.page(), GitHubPage) and first.page().requestedUrl().toString() == github("PR1")
         assert first.page().profile() is window.list.page().profile()               # one sign-in for all of them
-        # GitHub alone. No Claude switch to use: this pull request has no review. Nor can the last panel go.
-        assert on_show(window) == switched_on(window) == ["github"] and switchable(window) == ["details"]
+        # GitHub alone. The last panel cannot go; the others can come, Claude with no review included.
+        assert on_show(window) == switched_on(window) == ["github"] and switchable(window) == ["claude", "details"]
         assert window.reload.isEnabled() and window.close_action.isEnabled()
 
         # Its details are this app's own page about it, in a pane of its own. Nothing was loaded for it until now.
@@ -383,7 +394,7 @@ def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp
         assert isinstance(page, AppPage) and page.requestedUrl().toString() == details("PR1")
         assert [script.name() for script in page.scripts().toList()] == ["review-docket-desktop"]
         # A tab beside GitHub's, in front of it, not in its place: GitHub's is the very pane that was there, with its strip.
-        assert on_show(window) == switched_on(window) == ["github", "details"] and switchable(window) == ["github", "details"]
+        assert on_show(window) == switched_on(window) == ["github", "details"] and switchable(window) == ["github", "claude", "details"]
         assert together(window, "github", "details")
         assert window.github_view() is first and window.reload.isEnabled()
         assert list(window.panes) == ["github:PR1", "details:PR1"]                  # most recently in front last
@@ -413,12 +424,12 @@ def test_a_panel_turned_off_keeps_its_page_and_the_last_one_stays(qt, tmp_path):
 
         # Turned off from the front, the next one on show comes forward. The last one on stays on.
         window.toggle("github", False)
-        assert on_show(window) == ["details"] and switchable(window) == ["github"]
+        assert on_show(window) == ["details"] and switchable(window) == ["github", "claude"]
         window.toggle("details", False)
         assert on_show(window) == switched_on(window) == ["details"]
-        # A switch for a panel it cannot have does nothing.
+        # Claude can be turned on with no review: see the tests of its panel below.
         window.toggle("claude", True)
-        assert on_show(window) == ["details"]
+        assert on_show(window) == ["claude", "details"] and window.tab() == "claude"
     finally:
         window.release()
 
@@ -1536,31 +1547,58 @@ CLAUDE = f"claude:{SESSION}"
 
 
 @needs_qt
-def test_the_claude_switch_works_once_a_pull_request_has_a_review(qt, tmp_path):
+def test_a_claude_panel_with_no_review_offers_to_start_one_and_gives_way_to_the_review(qt, tmp_path):
+    from review_docket.desktop import START, AppPage
+
     window = a_window(tmp_path)
     try:
         window.show_row("PR1")
-        assert "claude" not in switchable(window)
-        # Asked for a review it does not have, it shows what it does have.
+        assert "claude" in switchable(window)
+        # Asked for with no review, it shows this app's page that offers to start one or connect a session.
         window.show_row("PR1", "claude")
-        assert on_show(window) == ["github"] and window.layout_of("PR1").panels == ("github",)
+        offer = window.view()
+        assert on_show(window) == ["github", "claude"] and window.tab() == "claude" and window.current == f"{START}PR1"
+        assert isinstance(offer.page(), AppPage) and offer.page().requestedUrl().toString() == f"{BASE}/pr/PR1/claude"
+        assert window.side() == "details" and window.stacks["claude"].currentWidget() is offer    # an app page, in Claude's place
+        assert window.layout_of("PR1").panels == ("github", "claude")
 
-        # The list sees the row gain a review, and says so. The switch works; what is on show stays put.
+        # The list sees the row gain a review, and says so. The terminal takes the offer's place.
         window.learn("PR1", SESSION)
-        assert "claude" in switchable(window) and on_show(window) == ["github"] and list(window.panes) == ["github:PR1"]
+        assert window.current == CLAUDE and f"{START}PR1" not in window.panes and window.view() is not offer
+        assert window.view().page().requestedUrl().toString() == f"{BASE}/session/{SESSION}/terminal"
         window.learn("PR1", SESSION)                 # said again: nothing changes
         window.learn("PR2", "not-a-session")         # nonsense is no review
         assert "PR2" not in window.review
-
-        # The review is taken off the list before its panel was ever turned on: the switch is greyed out again.
-        window.learn("PR1", "")
-        assert "claude" not in switchable(window) and "PR1" not in window.review
         # Another pull request's reviews are its own.
-        window.learn("PR2", SESSION)
-        assert "claude" not in switchable(window)
-        window.show_row("PR2")
-        assert "claude" in switchable(window)
+        window.show_row("PR2", "claude")
+        assert window.current == f"{START}PR2"
     finally:
+        window.release()
+
+
+@needs_qt
+def test_a_review_started_or_a_session_connected_in_the_claude_panel_is_shown_there(qt, tmp_path):
+    from review_docket.desktop import START
+
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")
+        offer = window.view()
+        offer.setFocus()
+        qt.processEvents()
+        told = []
+        window.list.page().runJavaScript = lambda script, *rest: told.append(script)
+        # The page started a review, or connected a session, and asks for it to be shown in its place.
+        assert not asking(offer.page(), qt)("row", id="PR1", tab="claude", session=SESSION)
+        assert window.current == CLAUDE and window.review["PR1"] == SESSION and f"{START}PR1" not in window.panes
+        assert has_keyboard(window, window.view())                          # the keyboard went with it
+        assert any("reviewDocketChanged" in script for script in told)       # and the list hears of it
+        assert on_show(window) == ["github", "claude", "details"]
+    finally:
+        window.close()
         window.release()
 
 
@@ -1635,7 +1673,9 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 
 
 @needs_qt
-def test_a_pull_request_left_with_a_review_it_no_longer_has_comes_back_on_github(qt, tmp_path):
+def test_a_pull_request_left_with_a_review_it_no_longer_has_comes_back_offering_to_start_one(qt, tmp_path):
+    from review_docket.desktop import START
+
     first = a_window(tmp_path)
     first.learn("PR1", SESSION)
     first.show_row("PR1", "claude")
@@ -1648,14 +1688,87 @@ def test_a_pull_request_left_with_a_review_it_no_longer_has_comes_back_on_github
         # The list says which review the row has as it asks for the row. This time, none.
         ask = asking(again.list.page())
         ask("row", id="PR1", tab="", session="")
-        assert (again.row, again.tab()) == ("PR1", "github") and on_show(again) == ["github"]
-        assert "claude" not in switchable(again)
+        assert (again.row, again.tab(), again.current) == ("PR1", "claude", f"{START}PR1") and on_show(again) == ["claude"]
         again.close_row()
         # And had the review still been there, the row would have come back with it.
         ask("row", id="PR1", tab="", session=SESSION)
-        assert (again.row, again.tab()) == ("PR1", "claude") and on_show(again) == ["claude"]
+        assert (again.row, again.tab(), again.current) == ("PR1", "claude", CLAUDE) and on_show(again) == ["claude"]
     finally:
         again.release()
+
+
+@needs_qt
+def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, tmp_path, listening):
+    from review_docket.desktop import START, DocketWindow
+
+    standing = {
+        "tracked": True, "lane": "your_turn", "lane_title": "Your turn",
+        "reason": "You started a review 4 days ago and have not submitted it.",
+        "times": "4d | 3d", "said": "Waiting on you for 4 days, last updated 3 days ago", "review": "",
+    }
+    port = listening(standing)
+    window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    try:
+        window.resize(1600, 900)
+        window.show()
+        assert window.lane.text() == window.times.text() == "" and window.court.pixmap().isNull()      # nothing on show
+        window.show_row("PR1", "claude")
+        assert wait_for(lambda: window.lane.text() == "Your turn")
+        assert window.reason.text() == standing["reason"] and window.times.text() == "4d | 3d"
+        assert window.times.toolTip() == standing["said"] and not window.court.pixmap().isNull()
+        assert window.current == f"{START}PR1"                    # the server knows no review either
+
+        # Squeezed, the reason is cut short and whole for the pointer; the times keep their place.
+        window.splitter.setSizes([1300, 300])
+        qt.processEvents()
+        shown = super(type(window.reason), window.reason).text()
+        assert shown.endswith("…") and window.reason.toolTip() == standing["reason"] and window.times.text() == "4d | 3d"
+
+        # Going to another pull request clears the strip until the server answers for it, and nothing at all
+        # with nothing on show. Damaged or missing words say nothing rather than something wrong.
+        window.close_row()
+        assert window.lane.text() == "" and window.reason.text() == "" and window.status is None
+        window._show_status({"lane": 7, "lane_title": None, "reason": ["x"]})
+        assert window.lane.text() == window.reason.text() == window.times.text() == "" and window.court.pixmap().isNull()
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_with_the_list_put_away(qt, tmp_path, listening):
+    from review_docket.desktop import DocketWindow
+
+    port = listening({"tracked": True, "lane": "their_turn", "lane_title": "Their turn", "reason": "Waiting on the author.",
+                      "times": "2h", "said": "Waiting on someone else for 2 hours", "review": SESSION})
+    window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    try:
+        window.toggle_list(False)
+        window.show_row("PR1", "claude")
+        assert wait_for(lambda: window.current == CLAUDE)
+        assert window.lane.text() == "Their turn" and window.review["PR1"] == SESSION
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_the_panels_menu_turns_panels_on_and_off_and_the_list_button_stays_beside_it(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        # No row of switches: a menu, and the list's own button.
+        assert window.panels_button.menu() is window.panels_menu
+        assert [action.text() for action in window.panels_menu.actions()] == ["GitHub", "Claude", "Details"]
+        assert list(window.toggles.values()) == window.panels_menu.actions()
+        assert not window.panels_button.isEnabled()                          # nothing on show to switch
+        assert window.list_toggle.parentWidget() is window.panels_button.parentWidget()
+        window.show_row("PR1")
+        assert window.panels_button.isEnabled()
+        window.toggles["details"].trigger()                                  # chosen from the menu
+        assert on_show(window) == switched_on(window) == ["github", "details"] and window.tab() == "details"
+        window.toggles["github"].trigger()
+        assert on_show(window) == ["details"] and not window.toggles["details"].isEnabled()
+    finally:
+        window.release()
 
 
 @needs_qt

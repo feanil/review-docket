@@ -61,6 +61,32 @@
 {% if session and session.cost %}<span class="cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}
 {%- endmacro %}
 
+{# The form that starts a review of a pull request with any profile, model and effort. `mark` is how the
+   page's script knows it: data-async in the details, which redraw; data-start in the Claude panel, which
+   goes on to show the review it started. #}
+{% macro start_form(pr_id, launch, again=False, mark="data-async") -%}
+<form method="post" action="/pr/{{ pr_id }}/session" {{ mark }} class="start">
+  <label>Profile
+    <select name="profile">
+      {% for profile in launch.profiles %}<option value="{{ profile.name }}"{% if profile.name == launch.default_profile %} selected{% endif %}>{{ profile.label }} ({{ profile.model }}, {{ profile.effort }})</option>{% endfor %}
+    </select>
+  </label>
+  <label>Model
+    <select name="model">
+      <option value="">As the profile says</option>
+      {% for model in launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Effort
+    <select name="effort">
+      <option value="">As the profile says</option>
+      {% for effort in launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="primary">{{ "Start another review" if again else "Start review" }}</button>
+</form>
+{%- endmacro %}
+
 {# Set a row aside, whatever lane it is in, or bring a snoozed one back. Both use the same lane-moving form. #}
 {% macro snooze_button(pr_id, lane) -%}
 {% if lane == "snoozed" %}

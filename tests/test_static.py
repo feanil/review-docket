@@ -27,7 +27,8 @@ def test_every_function_the_script_calls_is_defined_in_it():
 def test_the_script_has_each_part_the_pages_rely_on():
     for name in ("refreshBoard", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
                  "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
-                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow"):
+                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow",
+                 "send", "localItem", "refreshLocal"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
 
 
@@ -151,3 +152,11 @@ def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
     # What Claude says and does is put on the page as text.
     draw = TERMINAL_SCRIPT.split("function drawEntry(entry) {")[1].split("\n  }\n")[0]
     assert "textContent" in draw and "innerHTML" not in draw
+
+
+def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_in_its_place():
+    """What a session's transcript says is set as text, never as markup: it is whatever you typed to Claude."""
+    part = SCRIPT.split("---- a Claude panel with no review")[1]
+    assert "innerHTML" not in part and "textContent" in part
+    assert 'askWindow("row", { id: prId, tab: "claude", session })' in part
+    assert "setInterval(refreshLocal, 4000)" in part

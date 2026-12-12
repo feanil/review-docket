@@ -37,6 +37,8 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from .config import Price
@@ -472,6 +474,115 @@ def read_transcript(path: Path) -> Transcript:
     except OSError:
         pass
     return Transcript(cwd, began_at, follower.reading)
+
+
+# ------------------------------------------------------------ your sessions on this machine
+
+SESSION_FILE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+HEAD_BYTES = 256_000      # how much of the start of a transcript is read for what began it
+TAIL_BYTES = 64_000       # and of its end, for where it is now
+TITLE_WIDTH = 160
+# What Claude Code writes as though you said it: a slash command, its output, or a note about them.
+NOT_ASKED = ("<command-", "<local-command", "Caveat:", "<system-reminder>")
+
+
+@dataclass(frozen=True)
+class LocalSession:
+    """One of your Claude Code sessions on this machine, as its transcript describes it."""
+
+    id: str
+    cwd: str | None          # the folder it works in, as of its last entry
+    branch: str | None       # the git branch there, as of its last entry
+    title: str | None        # the name you gave it, else Claude's summary of it, else the first thing you asked
+    last_at: str             # when its transcript was last written: when it was last worked in
+
+
+def recent_sessions(home: Path | None = None, most: int = 30) -> list[LocalSession]:
+    """Your Claude Code sessions on this machine, the most recently worked in first.
+
+    Each is read once for as long as its transcript is unchanged. A helper's (subagent's)
+    transcript is not a session of its own, and lies a folder deeper, out of the way.
+    """
+    projects = (home or claude_home()) / "projects"
+    found: list[tuple[int, int, Path]] = []
+    try:
+        paths = list(projects.glob("*/*.jsonl"))
+    except OSError:
+        return []
+    for path in paths:
+        if not SESSION_FILE.fullmatch(path.stem):
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue            # gone since it was listed
+        found.append((stat.st_mtime_ns, stat.st_size, path))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [_local_session(str(path), mtime, size) for mtime, size, path in found[:most]]
+
+
+@lru_cache(maxsize=512)
+def _local_session(path: str, mtime_ns: int, size: int) -> LocalSession:
+    """What a transcript says of its session. The time and size it had are part of the key, so a change is read afresh."""
+    head, tail = _ends(Path(path), size)
+    cwd = branch = asked = summary = named = None
+    for entry in _entries(head):
+        cwd = _text_field(entry, "cwd") or cwd              # later entries say where it is now
+        branch = _text_field(entry, "gitBranch") or branch
+        kind = entry.get("type")
+        if kind == "summary":
+            summary = summary or _text_field(entry, "summary")
+        elif kind == "custom-title":
+            named = _text_field(entry, "customTitle") or named
+        elif kind == "user" and asked is None and not entry.get("isMeta"):
+            asked = _asked(entry.get("message"))
+    for entry in _entries(tail):              # a long one's end, where the start does not reach
+        cwd = _text_field(entry, "cwd") or cwd
+        branch = _text_field(entry, "gitBranch") or branch
+        if entry.get("type") == "custom-title":
+            named = _text_field(entry, "customTitle") or named
+    title = named or summary or asked
+    when = datetime.fromtimestamp(mtime_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return LocalSession(Path(path).stem, cwd, branch, _cut(" ".join(title.split()), TITLE_WIDTH) if title else None, when)
+
+
+def _ends(path: Path, size: int) -> tuple[bytes, bytes]:
+    """The start of a file, and its end if that is somewhere else."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(HEAD_BYTES)
+            if size <= HEAD_BYTES:
+                return head, b""
+            handle.seek(max(size - TAIL_BYTES, HEAD_BYTES))
+            tail = handle.read(TAIL_BYTES)
+    except OSError:
+        return b"", b""
+    return head, tail.split(b"\n", 1)[-1]       # the first line of the tail is likely cut short
+
+
+def _entries(chunk: bytes):
+    for line in chunk.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue            # cut short at either end of what was read
+        if isinstance(entry, dict):
+            yield entry
+
+
+def _text_field(entry: dict, name: str) -> str | None:
+    value = entry.get(name)
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _asked(message) -> str | None:
+    """What you said in a message, if it was you saying something and not a command's echo."""
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = next((block.get("text") for block in content if isinstance(block, dict) and block.get("type") == "text"), None)
+    if not isinstance(content, str) or not content.strip() or content.lstrip().startswith(NOT_ASKED):
+        return None
+    return content
 
 
 # ------------------------------------------------------------ sessions named on GitHub

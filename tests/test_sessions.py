@@ -61,6 +61,7 @@ class World:
         self.focused = []
         self.hand_over_result = Opened(True)
         self.transcripts = {}
+        self.local = []              # the sessions of yours on this machine that Claude Code lists, newest first
         self.posted = []
         self.post_outcome = Outcome(True, "Posted to GitHub as a pending review.")
         self.manager = SessionManager(
@@ -71,6 +72,7 @@ class World:
             focus=self.focus,
             desktop_knows=lambda session_id: session_id in self.known_to_desktop,
             find_transcript=lambda session_id: self.transcripts.get(session_id),
+            recent_sessions=lambda most=30: self.local[:most],
             is_running=lambda pid, session_id: False,
             kill=lambda pid, signum: self.signals.append((pid, signum)),
             spawn=lambda work, *args: work(*args),
@@ -924,3 +926,55 @@ def test_a_review_you_have_not_submitted_can_name_its_session_too(world, tmp_pat
     assert world.manager.find_named(conn) == [REVIEWED]
     assert [(s.id, s.found_in) for s in world.manager.store.by_pr()["PR15"]] == [(REVIEWED, "review")]
     assert world.manager.terminal_command(REVIEWED)[0][:3] == ["claude", "--resume", REVIEWED]
+
+
+# ------------------------------------------------- sessions you connect
+
+
+def test_a_session_of_yours_on_this_machine_can_be_connected_to_a_pull_request(world, tmp_path):
+    a_transcript(world, tmp_path, MINE)
+    session = world.manager.connect(PR, MINE)
+    assert (session.id, session.pr_id, session.repo, session.number, session.found_in) == (MINE, "PR1", "acme/widgets", 7, "connected")
+    assert [found.id for found in world.manager.store.for_pr("PR1")] == [MINE]
+    view = world.view(MINE)
+    assert (view.kind, view.label) == ("open", "Your session")
+    assert view.sentence == "You connected it here. Claude last worked in it 2d ago."
+    assert view.can_open and view.can_show
+    command, cwd = world.manager.terminal_command(MINE)
+    assert command[:3] == ["claude", "--resume", MINE] and cwd == Path(session.cwd)
+
+    # Connected again, nothing changes. Connected to another pull request as well, it is that one's too.
+    world.manager.connect(PR, MINE)
+    world.manager.connect(SECRET, MINE)
+    assert [found.id for found in world.manager.store.for_pr("PR1")] == [MINE]
+    assert [(found.id, found.found_in) for found in world.manager.store.for_pr("PR9")] == [(MINE, "connected")]
+
+
+def test_a_session_taken_off_the_list_comes_back_when_you_connect_it(world, tmp_path):
+    a_transcript(world, tmp_path, MINE)
+    world.manager.connect(PR, MINE)
+    world.manager.remove(MINE)
+    assert world.get(MINE) is None and MINE in world.manager.store.forgotten()
+    world.manager.connect(PR, MINE)
+    assert world.get(MINE) is not None and MINE not in world.manager.store.forgotten()
+
+
+def test_only_a_session_on_this_machine_can_be_connected(world):
+    with pytest.raises(SessionError, match="not on this machine"):
+        world.manager.connect(PR, ELSEWHERE)
+    with pytest.raises(SessionError, match="not a Claude Code session"):
+        world.manager.connect(PR, "../../etc/passwd")
+    assert world.manager.store.all() == []
+    # A session that was not here, but is now, can be connected: being missing once is not remembered.
+    world.transcripts[ELSEWHERE] = a_transcript_file = world.config.data_dir / "elsewhere.jsonl"
+    a_transcript_file.parent.mkdir(parents=True, exist_ok=True)
+    a_transcript_file.write_text(json.dumps({"type": "user", "cwd": "/tmp", "timestamp": "2029-12-31T09:00:00Z"}) + "\n")
+    assert world.manager.connect(PR, ELSEWHERE).found_in == "connected"
+
+
+def test_the_sessions_you_could_connect_are_claude_codes_own_list(world):
+    from review_docket.claude import LocalSession
+
+    world.local = [LocalSession(MINE, "/work", "main", "Fix it", "2030-01-01T11:00:00Z")]
+    assert world.manager.local_sessions() == world.local
+    assert world.manager.local_sessions(most=0) == []

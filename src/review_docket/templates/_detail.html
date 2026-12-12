@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, pin_button, snooze_button %}
+{% from "_parts.html" import court, pin_button, snooze_button, start_form %}
 {% set view = detail.view %}
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}">
@@ -78,26 +78,7 @@
     {% if not detail.launch.enabled %}
     <p class="fine">To start reviews from here, set <code>notes_dir</code> under <code>[sessions]</code> in config.toml.</p>
     {% else %}
-    <form method="post" action="/pr/{{ view.id }}/session" data-async class="start">
-      <label>Profile
-        <select name="profile">
-          {% for profile in detail.launch.profiles %}<option value="{{ profile.name }}"{% if profile.name == detail.launch.default_profile %} selected{% endif %}>{{ profile.label }} ({{ profile.model }}, {{ profile.effort }})</option>{% endfor %}
-        </select>
-      </label>
-      <label>Model
-        <select name="model">
-          <option value="">As the profile says</option>
-          {% for model in detail.launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
-        </select>
-      </label>
-      <label>Effort
-        <select name="effort">
-          <option value="">As the profile says</option>
-          {% for effort in detail.launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
-        </select>
-      </label>
-      <button type="submit" class="primary">{{ "Start another review" if detail.sessions else "Start review" }}</button>
-    </form>
+    {{ start_form(view.id, detail.launch, again=detail.sessions | length > 0) }}
     <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. Watch it beside the list as Claude works; when it finishes, the same place carries the session on in a terminal. It can be moved to the Claude desktop app from there.</p>
     {% endif %}
   </section>

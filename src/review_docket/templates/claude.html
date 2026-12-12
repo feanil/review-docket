@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% from "_parts.html" import start_form %}
+{% set view = detail.view %}
+{% block title %}Claude | {{ view.ref }} | Review Docket{% endblock %}
+{% block body_attributes %} class="solo"{% endblock %}
+{% block body %}
+{# A pull request's Claude panel in the desktop window, while it has no review to show: start one, or
+   connect a Claude Code session you already have. Once it has one, the panel shows that instead. #}
+<p id="notice" class="notice" role="alert" hidden></p>
+<main class="page claude-start" id="claude-start" data-id="{{ view.id }}">
+  <header class="detail-head">
+    <p class="ref">{{ view.ref }}</p>
+    <h1>{{ view.title }}</h1>
+  </header>
+  <p>No Claude session for this pull request yet.</p>
+
+  <section aria-labelledby="start-heading">
+    <h2 id="start-heading">Start a review</h2>
+    {% if detail.launch.enabled %}
+    {{ start_form(view.id, detail.launch, mark="data-start") }}
+    <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. This panel shows it as Claude works, then carries the session on in a terminal.</p>
+    {% else %}
+    <p class="fine">To start reviews from here, set <code>notes_dir</code> under <code>[sessions]</code> in config.toml.</p>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="connect-heading">
+    <h2 id="connect-heading">Or connect a session you already have</h2>
+    <p class="fine">Your Claude Code sessions on this machine, the most recently worked in first. The list keeps itself up to date. Connect one and this panel carries it on in a terminal, and the pull request counts it as a review in hand.</p>
+    <p id="local-empty" class="fine" hidden>No Claude Code sessions on this machine yet.</p>
+    <ol id="local-sessions" class="plain local-sessions" aria-label="Your Claude Code sessions"></ol>
+  </section>
+</main>
+{% endblock %}

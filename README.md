@@ -48,12 +48,12 @@ that pull request opens on the right, and its row is selected. Drag the divider 
 either side more room; the window remembers its size and the divider's place.
 
 **Each pull request has panels of its own** on the right, as tabs of one place to begin
-with. A row of switches above them turns each on or off:
+with. The **Panels** menu at the right end of the strip above them turns each on or off:
 
 | Panel | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. A pull request you have not opened before shows this alone. |
-| Claude | Its Claude review. The switch works from the moment a review starts: the panel shows the first pass as Claude works, then carries the session on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 A panel you turn on joins the others as a tab and comes to the front. To read the code and
@@ -74,11 +74,16 @@ No panel can be dragged out of the window into one of its own. Let go of one out
 window and it stays where it was. On Wayland the drag stops at the window's edge instead: the
 docking library would otherwise turn a drag that leaves the window into a window of its own.
 
-A pull request with no review has its Claude switch greyed out. The last panel on stays on,
-and has no close button, so there is always something beside the list. The button at the
-far left of the switches, a window with its side pane, hides the list to give the panels its
-room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps. That one is
-for the whole window, and is remembered.
+The last panel on stays on, and has no close button, so there is always something beside the
+list. The button at the far left of the strip, a window with its side pane, hides the list to
+give the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own
+apps. That one is for the whole window, and is remembered.
+
+**The strip says where the pull request stands**, as its row in the list does, so you can
+still see it with the list put away: the lane marker and the lane's name, why it is there,
+and how long it has waited and since anyone acted (`4d | 3d`; rest the pointer on it for
+the words). It asks the app again every 30 seconds, and whenever a page in the window
+changes something, such as a lane moved in the details.
 
 **Each pull request comes back as you left it**: with the panels it had on, arranged and sized
 as you left them, with the panel you were last in at the front. A panel you turn on comes back
@@ -93,7 +98,8 @@ list, the row on show carries a bar on its right edge, and every other row with 
 open carries a fainter one.
 
 - **The keys turn panels on.** With the list in focus, `g` shows the selected row with its
-  GitHub panel on, `c` with its Claude review on (and the keyboard in the terminal), and `d`
+  GitHub panel on, `c` with its Claude panel on (and the keyboard in it: its terminal, or the
+  offer to start or connect a session), and `d`
   with its details on. Moving up and down the list with `j` and `k` does not change what is
   on the right; `Enter` does, with the panels the row had.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
@@ -164,7 +170,8 @@ The search box narrows the list as you type. It only looks through the local cac
 it costs nothing and never calls GitHub.
 
 In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
-shows it on GitHub, `c` shows its Claude review (or its details, where one is started),
+shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
+Claude panel in the desktop window, the Review button's list in a browser),
 `d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), and `/` jumps
 to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.
@@ -235,9 +242,10 @@ folded away.
 
 A pull request with a Claude session in hand counts as begun: it moves from Not started
 (or Stalled) to Your turn, and stays there for as long as the session has been touched
-within `stalled_after_days`. A session in hand is a review started here, or a session of
+within `stalled_after_days`. A session in hand is a review started here, a session of
 yours that GitHub names: in one of your reviews, or in the description of a pull request
-you opened (see "Sessions found on GitHub" below).
+you opened (see "Sessions found on GitHub" below), or a session you connected to it
+yourself (see "Connecting a session you have").
 
 ## Claude's readings
 
@@ -301,7 +309,7 @@ request's details, where you can choose all three yourself. Choosing one:
 4. posts the review that first pass wrote to the pull request, as a pending review.
 
 The row shows what is happening, and in the desktop window the pull request's **Claude**
-switch works at once. Click the row's session button, or turn the panel on, to watch the
+panel shows it at once. Click the row's session button, or turn the panel on, to watch the
 first pass as Claude works. When it ends, the row turns to **Review ready**, and the same
 panel carries the session on in a terminal beside the list.
 
@@ -384,7 +392,7 @@ use slash commands and skills.
   turning the panel off, hides the terminal and nothing more. Reloading it, or its pane
   being closed to make room, joins the same process again. It ends when you choose **End
   session**, when Claude Code exits, or when the app does. Ending it puts the terminal away,
-  turns the panel off, and leaves the pull request on show; the switch stays, to resume it.
+  turns the panel off, and leaves the pull request on show; turn it on again to resume it.
 - **A pull request left with its Claude panel on comes back with it on**, which resumes the
   session if no terminal is running for it. Turn the panel off if you do not want that.
 - **A second review of the same pull request** takes the first one's place on the row and
@@ -434,6 +442,32 @@ request, or one for a session on another machine, finds nothing.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
 - **Removing it from the list** keeps it off, though the pull request still names it.
+
+### Connecting a session you have
+
+In the desktop window, a pull request with no review to show still has a **Claude** panel.
+It offers two things: the same form as the details, to start a review, and a list of your
+Claude Code sessions on this machine, the most recently worked in first, to connect one.
+The list keeps itself current while you look at it: a session you start or work in
+elsewhere comes to the top within a few seconds. Each shows its name (the one you gave it
+with `/rename`, else Claude's summary of it, else the first thing you asked), the folder
+and git branch it works in, and when it was last worked in. One on the pull request's own
+branch is marked, and so is one that is already another pull request's.
+
+**Connect** makes the session one of this pull request's, marked **Your session** ("You
+connected it here"), just as if its description named it: it counts as a review in hand,
+and the panel carries it on in a terminal where it ran before, with the model it used.
+
+- **It is read from Claude Code's own files**, the transcripts under `~/.claude/projects`
+  (or `$CLAUDE_CONFIG_DIR/projects`), on this machine only. A helper's (subagent's)
+  transcript is not listed, and nor are the app's own readings, which keep no transcript.
+- **Sensitive ones are masked.** While sensitive pull requests are masked, a session on one,
+  or one whose folder, branch or name mentions a security advisory (`ghsa`), shows only when
+  it was last worked in.
+- **A session you removed** from a pull request's list comes back if you connect it: you
+  asked for it by name.
+- **Do not carry one session on in two places.** A session still open in another terminal
+  or in the Claude desktop app should be ended there before you connect and resume it here.
 
 ### Profiles
 

@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     seen_at           TEXT,                  -- when its terminal was last in front of you
     posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
     post_note         TEXT,                  -- how that went, or why it was not done
-    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it
+    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, or 'connected' by you
 );
 CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
 -- Every pull request that names a session, where it does. One session can write a whole stack.
@@ -104,8 +104,9 @@ CREATE TABLE IF NOT EXISTS forgotten_sessions (
 ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
 # How often, in ticks of the watcher, to look on GitHub for sessions of yours. A tick is a second.
 NAMED_EVERY = 30
-# Where GitHub named a session, as the page says it.
+# Where GitHub named a session, as the page says it. A session you connected yourself was named by you.
 FOUND_IN_WORDS = {"description": "this pull request's description", "review": "a review of yours"}
+CONNECTED = "connected"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -265,6 +266,11 @@ class SessionStore:
                 conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
         return bool(added)
 
+    def unforget(self, session_id: str) -> None:
+        """Let a session you took off the list come back, because you asked for it by name."""
+        with self._db() as conn:
+            conn.execute("DELETE FROM forgotten_sessions WHERE id = ?", (session_id,))
+
     def forgotten(self) -> set[str]:
         with self._db() as conn:
             return {row[0] for row in conn.execute("SELECT id FROM forgotten_sessions")}
@@ -393,6 +399,7 @@ class SessionManager:
         focus=claude.focus_in_desktop,
         desktop_knows=claude.desktop_knows,
         find_transcript=claude.find_transcript,
+        recent_sessions=claude.recent_sessions,
         is_running=claude.process_runs_session,
         kill=os.killpg,
         spawn=None,
@@ -409,6 +416,7 @@ class SessionManager:
         self._focus = focus
         self._desktop_knows = desktop_knows
         self._find_transcript = find_transcript
+        self._recent_sessions = recent_sessions
         self._is_running = is_running
         self._kill = kill
         self._spawn = spawn or _in_background
@@ -735,6 +743,30 @@ class SessionManager:
                 added.append(place.session_id)
             self.store.link(place.session_id, place.pr_id, place.found_in)
         return added
+
+    # ------------------------------------------------ sessions you connect
+
+    def local_sessions(self, most: int = 30) -> list[claude.LocalSession]:
+        """Your Claude Code sessions on this machine, the most recently worked in first: those you could connect."""
+        return self._recent_sessions(most=most)
+
+    def connect(self, pr: PullRequest, session_id: str) -> Session:
+        """Make a session of yours on this machine one of a pull request's, as though it named it.
+
+        It is added to the list as GitHub's sessions are, from what its transcript says, and
+        carries on in a terminal the same way. One you took off the list comes back: you asked
+        for it by name. One already on the list is linked to this pull request too.
+        """
+        if not claude.SESSION_FILE.fullmatch(session_id):
+            raise SessionError("That is not a Claude Code session.")
+        self.store.unforget(session_id)
+        if self.store.get(session_id) is None:
+            self._elsewhere.discard(session_id)
+            place = _Named(session_id, pr.id, pr.repo, pr.number, pr.is_sensitive, CONNECTED)
+            if not self._add_found(place):
+                raise SessionError("That session is not on this machine any more.")
+        self.store.link(session_id, pr.id, CONNECTED)
+        return self.store.get(session_id)
 
     def _add_found(self, place: _Named) -> bool:
         """Add a session that GitHub names, from what its transcript says. Says whether it is on this machine."""
@@ -1135,6 +1167,8 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         if session.is_seen:
             return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
+    if session.found_in == CONNECTED:
+        return "open", "Your session", f"You connected it here. Claude last worked in it {age(session.finished_at, now)} ago."
     if session.found_in:
         where = FOUND_IN_WORDS.get(session.found_in, "GitHub")
         return "open", "Your session", f"Named in {where}. Claude last worked in it {age(session.finished_at, now)} ago."

@@ -616,3 +616,17 @@ kbd {
   }
   @keyframes pulse { 50% { opacity: 0.25; } }
 }
+
+/* ------------------------------------------- a Claude panel with no review */
+
+.claude-start section { margin-top: 1.5rem; }
+.local-sessions { margin-top: 0.75rem; }
+.local-session {
+  display: flex; align-items: center; gap: 1rem;
+  padding: 0.6rem 0; border-top: 1px solid var(--rule);
+}
+.local-session > div { flex: 1; min-width: 0; }
+.local-session p { margin: 0; }
+.local-title { font-weight: 600; overflow-wrap: anywhere; }
+.local-note { color: var(--iris); }
+.local-session.on-branch { box-shadow: inset 3px 0 0 var(--iris); padding-left: 0.75rem; }

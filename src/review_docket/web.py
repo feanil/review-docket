@@ -32,10 +32,10 @@ from .config import Config
 from .github import GitHubClient, find_token
 from .sessions import PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
-from .status import LANES
+from .status import LANE_TITLES, LANES
 from .sync import Syncer
 from .terminal import TerminalManager
-from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_url, snooze_span
+from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_url, short_age, snooze_span
 
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
@@ -411,9 +411,7 @@ def create_app(
         store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=at)
         return _done(request)
 
-    @app.post("/pr/{pr_id}/session")
-    async def start_session(request: Request, pr_id: str):
-        form = await _form(request)
+    def tracked_pull(pr_id: str) -> PullRequest | None:
         conn = open_db()
         try:
             row = conn.execute(
@@ -424,19 +422,110 @@ def create_app(
         finally:
             conn.close()
         if row is None:
-            return PlainTextResponse("That pull request is not tracked.", status_code=404)
-        pull = PullRequest(
+            return None
+        return PullRequest(
             id=row["id"], repo=row["repo"], number=row["number"], title=row["title"] or "", url=row["url"] or "",
             author=row["author"] or "", base_ref=row["base_ref"] or "", head_ref=row["head_ref"] or "",
             is_sensitive=bool(row["is_sensitive"]),
         )
+
+    @app.post("/pr/{pr_id}/session")
+    async def start_session(request: Request, pr_id: str):
+        form = await _form(request)
+        pull = tracked_pull(pr_id)
+        if pull is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
         try:
-            sessions.start(
+            started = sessions.start(
                 pull, profile=form.get("profile") or None, model=form.get("model") or None, effort=form.get("effort") or None
             )
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)
-        return _done(request)
+        # A page that goes on to show the review asks which one it was.
+        return JSONResponse({"session": started.id}) if _wants_json(request) else _done(request)
+
+    @app.get("/pr/{pr_id}/status")
+    def pr_status(request: Request, pr_id: str):
+        """Where a pull request stands, for the strip over its panels in the desktop window.
+
+        Its lane and why, and how long it has waited and since anyone acted, as its row says
+        them; none of it is masked on a row. And the review its Claude panel shows, if it has
+        one: the window learns it here even while the list, which also says, is put away.
+        """
+        data = load_detail(request, pr_id)
+        if data is None:
+            return JSONResponse({"tracked": False}, status_code=404)
+        view = data.view
+        short, said = view.times
+        review = view.session.id if view.session is not None and view.session.can_show else ""
+        return JSONResponse({
+            "tracked": True, "lane": view.lane, "lane_title": LANE_TITLES[view.lane], "reason": view.status.reason,
+            "times": short, "said": said, "review": review,
+        })
+
+    @app.get("/pr/{pr_id}/claude", response_class=HTMLResponse)
+    def claude_panel(request: Request, pr_id: str):
+        """The Claude panel of a pull request with no review to show: start one, or connect a session you have."""
+        data = load_detail(request, pr_id)
+        if data is None:
+            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
+        return templates.TemplateResponse(request, "claude.html", {"detail": data})
+
+    @app.get("/claude/sessions")
+    def local_sessions(request: Request):
+        """Your Claude Code sessions on this machine, newest first, for a Claude panel to offer to connect.
+
+        `pr` is the pull request asking: those already its own say so, and those on its branch
+        are marked. One on a sensitive pull request, or working where a security advisory's
+        name is, keeps its title, folder and branch to itself while sensitive pull requests are
+        masked.
+        """
+        pr_id = request.query_params.get("pr", "")
+        show_sensitive = wants_sensitive(request)
+        pull = tracked_pull(pr_id) if pr_id else None
+        records = {session.id: session for session in sessions.store.all()}
+        theirs: dict[str, set[str]] = {}
+        for listed_for, listed in sessions.store.by_pr().items():
+            for session in listed:
+                theirs.setdefault(session.id, set()).add(listed_for)
+        now = clock() if clock else datetime.now(timezone.utc)
+        found = []
+        for local in sessions.local_sessions():
+            record = records.get(local.id)
+            said = " ".join(part for part in (local.cwd, local.branch, local.title) if part).lower()
+            hidden = not show_sensitive and ((record is not None and record.is_sensitive) or "ghsa" in said)
+            here = pull is not None and pull.id in theirs.get(local.id, ())
+            elsewhere = None
+            if record is not None and not here:
+                elsewhere = "a sensitive pull request" if record.is_sensitive and not show_sensitive else f"{record.repo}#{record.number}"
+            found.append({
+                "id": local.id,
+                "title": None if hidden else local.title,
+                "folder": None if hidden else _folder(local.cwd),
+                "branch": None if hidden else local.branch,
+                "hidden": hidden,
+                "active": short_age(local.last_at, now),
+                "on_branch": bool(pull and pull.head_ref and local.branch == pull.head_ref and not hidden),
+                "here": here,
+                "elsewhere": elsewhere,
+            })
+        return JSONResponse({"sessions": found})
+
+    @app.post("/pr/{pr_id}/connect")
+    async def connect_session(request: Request, pr_id: str):
+        """Make a session of yours on this machine one of this pull request's, to carry on in its Claude panel."""
+        form = await _form(request)
+        session_id = (form.get("session") or "").strip().lower()
+        if not SESSION_ID.fullmatch(session_id):
+            return PlainTextResponse("That is not a Claude Code session.", status_code=400)
+        pull = tracked_pull(pr_id)
+        if pull is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        try:
+            await run_in_threadpool(sessions.connect, pull, session_id)      # it reads the session's transcript
+        except SessionError as error:
+            return PlainTextResponse(str(error), status_code=409)
+        return JSONResponse({"session": session_id}) if _wants_json(request) else _done(request)
 
     def session_action(request: Request, session_id: str, act) -> Response:
         if not SESSION_ID.fullmatch(session_id):
@@ -724,6 +813,18 @@ def _is_same_origin(websocket: WebSocket) -> bool:
     """Say whether a socket is being opened by a page of this app. Browsers always say where they are from."""
     origin = websocket.headers.get("origin")
     return origin is not None and urlparse(origin).netloc == websocket.headers.get("host", "")
+
+
+def _wants_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
+
+
+def _folder(cwd: str | None) -> str | None:
+    """A folder as you would write it: under your home folder, from ~."""
+    if not cwd:
+        return None
+    home = str(Path.home())
+    return "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
 
 
 def _done(request: Request) -> Response:

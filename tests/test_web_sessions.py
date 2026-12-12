@@ -297,3 +297,82 @@ def test_why_a_sensitive_review_was_not_posted_is_hidden_while_masked(site):
     assert "secret_parser.py is not in the diff" in client.get("/pr/PR4/sessions").text
     # The draft of a sensitive pull request is kept with the notes that never leave this machine.
     assert world.config.data_dir in (world.config.notes_dir_for(sensitive=True) / "x").parents
+
+
+# ------------------------------------------ the desktop window's strip and Claude panel
+
+def test_a_pull_requests_standing_is_there_for_the_strip_over_its_panels(site):
+    client, world = site
+    standing = client.get("/pr/PR2/status").json()
+    # As its row says it: asked to review, you have not started, and nobody knows since when.
+    assert standing["tracked"] and (standing["lane"], standing["lane_title"]) == ("not_started", "Not started")
+    assert standing["reason"] == "Your review was requested; you have not started."
+    assert standing["times"].startswith("? | ") and standing["said"].startswith("Waiting for an unknown time, last updated")
+    assert standing["review"] == ""
+    # A review that has started is the one its Claude panel shows.
+    client.post("/pr/PR2/session", data={"profile": "quick"}, headers=FETCH)
+    assert client.get("/pr/PR2/status").json()["review"] == only_session(world).id
+    assert client.get("/pr/NOPE/status").status_code == 404
+
+
+def test_a_claude_panel_with_no_review_offers_to_start_one_or_connect_a_session(site):
+    client, _ = site
+    page = client.get("/pr/PR2/claude").text
+    assert 'id="claude-start" data-id="PR2"' in page and "No Claude session for this pull request yet." in page
+    assert '<form method="post" action="/pr/PR2/session" data-start class="start">' in page
+    assert '<option value="review" selected>Full review (opus, high)</option>' in page
+    assert "Or connect a session you already have" in page and 'id="local-sessions"' in page
+    # A masked pull request's panel names nothing of it.
+    masked = client.get("/pr/PR4/claude").text
+    assert "Secret fix" not in masked and "ghsa" not in masked.lower()
+    assert client.get("/pr/NOPE/claude").status_code == 404
+
+
+def test_a_review_started_from_a_page_that_asks_says_which_it_was(site):
+    client, world = site
+    answer = client.post("/pr/PR2/session", data={"profile": "quick"}, headers={**FETCH, "Accept": "application/json"})
+    assert answer.json() == {"session": only_session(world).id}
+
+
+def test_your_sessions_on_this_machine_are_offered_to_connect_with_sensitive_ones_masked(site, tmp_path):
+    from review_docket.claude import LocalSession
+
+    from .test_sessions import MINE, THEIRS, a_transcript
+
+    client, world = site
+    home = str(Path.home())
+    world.local = [
+        LocalSession(MINE, f"{home}/work/core", "feature-2", "Look at the cache", "2030-01-01T12:00:00Z"),
+        LocalSession(THEIRS, "/srv/openedx-core-ghsa-1234-abcd", "fix", "Fix the secret thing", "2029-12-31T12:05:00Z"),
+    ]
+    offered = client.get("/claude/sessions", params={"pr": "PR2"}).json()["sessions"]
+    mine, secret = offered
+    assert mine == {
+        "id": MINE, "title": "Look at the cache", "folder": "~/work/core", "branch": "feature-2", "hidden": False,
+        "active": "5m", "on_branch": True, "here": False, "elsewhere": None,
+    }
+    assert (secret["title"], secret["folder"], secret["branch"], secret["hidden"], secret["active"]) == (None, None, None, True, "1d")
+    client.cookies.set("show_sensitive", "1")
+    assert client.get("/claude/sessions", params={"pr": "PR2"}).json()["sessions"][1]["title"] == "Fix the secret thing"
+    client.cookies.clear()
+
+    # Connected, it is this pull request's: a review in hand, shown in its Claude panel.
+    a_transcript(world, tmp_path, MINE)
+    answer = client.post("/pr/PR2/connect", data={"session": MINE}, headers={**FETCH, "Accept": "application/json"})
+    assert answer.json() == {"session": MINE}
+    assert [session.id for session in world.manager.store.for_pr("PR2")] == [MINE]
+    assert client.get("/pr/PR2/status").json()["review"] == MINE
+    offered = client.get("/claude/sessions", params={"pr": "PR2"}).json()["sessions"]
+    assert offered[0]["here"] and offered[0]["elsewhere"] is None
+    # Asked from another pull request's panel, it is already that one's.
+    assert client.get("/claude/sessions", params={"pr": "PR4"}).json()["sessions"][0]["elsewhere"] == f"{CORE}#2"
+
+
+def test_only_a_session_on_this_machine_can_be_connected_to_a_tracked_pull_request(site):
+    from .test_sessions import ELSEWHERE
+
+    client, _ = site
+    assert client.post("/pr/PR2/connect", data={"session": "nonsense"}, headers=FETCH).status_code == 400
+    refused = client.post("/pr/PR2/connect", data={"session": ELSEWHERE}, headers=FETCH)
+    assert refused.status_code == 409 and "not on this machine" in refused.text
+    assert client.post("/pr/NOPE/connect", data={"session": ELSEWHERE}, headers=FETCH).status_code == 404

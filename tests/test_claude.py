@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -425,3 +426,71 @@ def test_a_transcript_says_where_and_when_its_session_began_and_what_it_used(tmp
     # Its helpers' tokens count toward what it cost.
     assert set(reading.usage) == {"claude-opus-5-5", "claude-haiku-5-5"}
     assert claude.read_transcript(tmp_path / "gone.jsonl").cwd is None
+
+
+# ------------------------------------------------- your sessions on this machine
+
+FIRST = "aaaaaaaa-1111-4111-8111-111111111111"
+SECOND = "bbbbbbbb-2222-4222-8222-222222222222"
+THIRD = "cccccccc-3333-4333-8333-333333333333"
+
+
+def a_session_file(home: Path, folder: str, name: str, entries: list, *, written: int) -> Path:
+    path = home / "projects" / folder / f"{name}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    os.utime(path, (written, written))
+    return path
+
+
+def test_your_sessions_on_this_machine_are_listed_newest_first_with_what_each_is(tmp_path):
+    a_session_file(tmp_path, "-work", FIRST, [
+        {"type": "user", "isMeta": True, "cwd": "/work", "gitBranch": "main", "message": {"content": "Caveat: the messages below..."}},
+        {"type": "user", "cwd": "/work", "gitBranch": "main", "message": {"content": "<command-name>/model</command-name>"}},
+        {"type": "user", "cwd": "/work", "gitBranch": "main", "message": {"content": [{"type": "text", "text": "Fix   the\nparser, please"}]}},
+        {"type": "assistant", "cwd": "/work/parser", "gitBranch": "fix-parser", "message": {"content": []}},
+        "not an entry", {"type": "user", "cwd": 7},
+    ], written=1_000)
+    a_session_file(tmp_path, "-other", SECOND, [
+        {"type": "summary", "summary": "Rewriting the parser"},
+        {"type": "user", "cwd": "/other", "message": {"content": "hello"}},
+    ], written=3_000)
+    a_session_file(tmp_path, "-other", THIRD, [
+        {"type": "user", "cwd": "/other", "message": {"content": "x" * 400}},
+        {"type": "custom-title", "customTitle": "My name for it"},
+    ], written=2_000)
+    # Not sessions: a helper's transcript, a folder deeper, and a file named for nothing of Claude's.
+    a_session_file(tmp_path, f"-other/{SECOND}/subagents", "agent-1", [{"type": "user", "message": {"content": "help"}}], written=9_000)
+    a_session_file(tmp_path, "-other", "notes", [{"type": "user", "message": {"content": "mine"}}], written=9_000)
+    (tmp_path / "projects" / "-empty").mkdir()
+
+    found = claude.recent_sessions(tmp_path)
+    assert [session.id for session in found] == [SECOND, THIRD, FIRST]
+    second, third, first = found
+    assert (second.title, second.cwd, second.branch, second.last_at) == ("Rewriting the parser", "/other", None, "1970-01-01T00:50:00Z")
+    assert third.title == "My name for it"                      # the name you gave it, over what you first asked
+    # What you first asked, not a command's echo or a note about one; and where it works now, not where it began.
+    assert (first.title, first.cwd, first.branch) == ("Fix the parser, please", "/work/parser", "fix-parser")
+    assert claude.recent_sessions(tmp_path, most=1) == [second]
+    assert claude.recent_sessions(tmp_path / "nowhere") == []
+
+
+def test_a_long_title_is_cut_short_and_a_changed_transcript_is_read_again(tmp_path):
+    path = a_session_file(tmp_path, "-w", FIRST, [{"type": "user", "cwd": "/w", "message": {"content": "word " * 100}}], written=1_000)
+    (first,) = claude.recent_sessions(tmp_path)
+    assert len(first.title) == claude.TITLE_WIDTH and first.title.endswith("…")
+    a_session_file(tmp_path, "-w", FIRST, [{"type": "user", "cwd": "/w", "message": {"content": "Something else"}},
+                                           {"type": "user", "cwd": "/w2", "gitBranch": "b"}], written=2_000)
+    assert claude.recent_sessions(tmp_path)[0].title == "Something else" and claude.recent_sessions(tmp_path)[0].cwd == "/w2"
+    assert path.exists()
+
+
+def test_a_long_transcript_is_read_at_its_start_and_its_end(tmp_path):
+    middle = [{"type": "assistant", "cwd": "/start", "message": {"content": [{"type": "text", "text": "y" * 2_000}]}}] * 400
+    a_session_file(tmp_path, "-w", FIRST, [
+        {"type": "user", "cwd": "/start", "gitBranch": "one", "message": {"content": "Begin here"}},
+        *middle,
+        {"type": "user", "cwd": "/end", "gitBranch": "two", "message": {"content": "Later"}},
+    ], written=1_000)
+    (session,) = claude.recent_sessions(tmp_path)
+    assert (session.title, session.cwd, session.branch) == ("Begin here", "/end", "two")
