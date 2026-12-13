@@ -113,11 +113,42 @@ ROW_PATH = "/shell/row"            # show a pull request beside the list, with o
 TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whether it has a Claude panel
 CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a terminal that has been ended
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
+BAR_PATH = "/shell/bar"            # the list's top bar is this tall, in these colours: the strip over the panels matches it
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of the panels, as base64
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 START = "claude-start:"    # a pull request's Claude pane while it has no review: start one, or connect a session
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
+STRIP_LEAST = 24           # the strip is never shorter than this, however far the list is zoomed out
+# Put in the list's page by this window: it tells the window how tall the page's top bar is, in the page's own
+# pixels, and the colours of the page, its words and the line under the bar, for the strip over the panels to
+# match. It says so once the page has loaded, and again only when one of those changes: when the bar wraps onto
+# another line as the list narrows, or the page goes from light to dark.
+BAR_WATCH = """(() => {
+  const bar = document.querySelector("header.bar");
+  if (!bar) return;
+  let told = "";
+  const tell = () => {
+    const page = getComputedStyle(document.body);
+    const now = JSON.stringify({
+      height: bar.getBoundingClientRect().height,
+      background: page.backgroundColor,
+      ink: page.color,
+      rule: getComputedStyle(bar).borderBottomColor,
+    });
+    if (now === told) return;
+    told = now;
+    location.assign("/shell/bar?" + new URLSearchParams({ said: now }));
+  };
+  // Not before the page has loaded: a word to the window is a navigation, and would cut short what is still loading.
+  const watch = () => {
+    new ResizeObserver(tell).observe(bar);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => requestAnimationFrame(tell));
+  };
+  if (document.readyState === "complete") watch();
+  else addEventListener("load", watch, { once: true });
+})();"""
+CSS_RGB = re.compile(r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)")
 # A pull request's panels, in the order of their tabs to begin with, and what each is called. A pull
 # request that has not been opened before shows the first alone. Every pull request can have all three:
 # one with no Claude review to show has a Claude panel that offers to start one, or to connect a session.
@@ -208,6 +239,16 @@ def in_desktop_flag() -> QWebEngineScript:
     flag.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
     flag.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
     return flag
+
+
+def bar_watch() -> QWebEngineScript:
+    """The script that has the list's page say how tall its top bar is, and its colours. See BAR_WATCH."""
+    watch = QWebEngineScript()
+    watch.setName("review-docket-bar")
+    watch.setSourceCode(BAR_WATCH)
+    watch.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+    watch.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    return watch
 
 
 class ListPage(QWebEnginePage):
@@ -405,6 +446,9 @@ class DocketWindow(QMainWindow):
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
+        # The list's top bar, as its page last said it is: its height in the page's own pixels, and its colours.
+        # The strip over the panels matches it, at the list's zoom. None until the page has said.
+        self._list_bar: dict | None = None
         self._list_sizes: list[int] | None = None       # the divider's place before the list was put away
         self.setWindowTitle(APP_NAME)
 
@@ -432,6 +476,7 @@ class DocketWindow(QMainWindow):
         self.list = QWebEngineView()
         list_page = ListPage(self.profile, self, self.list)
         list_page.scripts().insert(in_desktop_flag())
+        list_page.scripts().insert(bar_watch())
         self.list.setPage(list_page)
         self._tint(self.list, "list")
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
@@ -915,7 +960,10 @@ class DocketWindow(QMainWindow):
         url = urlparse(address)
         asked = {name: values[-1] for name, values in parse_qs(url.query, keep_blank_values=True).items()}
         row = asked.get("id", "")[:300]
-        if url.path == CHANGED_PATH:
+        if url.path == BAR_PATH:
+            if asker is None:
+                self._list_bar_said(asked.get("said"))      # only the list's own bar counts
+        elif url.path == CHANGED_PATH:
             self._pass_on(asker)
         elif url.path == CLOSE_PATH:
             if asker is not None:
@@ -1056,17 +1104,23 @@ class DocketWindow(QMainWindow):
         for view in (self.list, self.welcome, *self.panes.values()):
             self._tint(view, view.property("side"))
         self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
-        self._style_strip()
+        self._style_strip()                         # the list's page says its own new colours when it changes
         # ADS loads its style sheet anew when the desktop goes from light to dark, and perhaps only once
         # this has run: lay this window's additions over it after that.
         QTimer.singleShot(0, self._style_docks)
 
     def _style_strip(self) -> None:
-        """The buttons in the strip are pictures in rounded squares, the list's filled in while the list is on
-        show. The times are a step quieter than the words before them, as on the row."""
-        around = QApplication.palette().color(QPalette.ColorRole.Window)
-        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        """The strip is the colour of the list's page, with its words' colour and the line under it that its
+        top bar has, so the two read as one band across the window, whatever the desktop's own colours. Its
+        buttons are pictures in rounded squares, the list's filled in while the list is on show. The times
+        are a step quieter than the words before them, as on the row."""
+        bar = self._list_bar
+        around = bar["background"] if bar else QApplication.palette().color(QPalette.ColorRole.Window)
+        words = bar["ink"] if bar and bar["ink"] else QApplication.palette().color(QPalette.ColorRole.WindowText)
         dark = around.lightness() < 128
+        self.strip.setStyleSheet(
+            f"#strip {{ background: {bar['background'].name()}; border-bottom: 1px solid {bar['rule'].name()}; }}" if bar else ""
+        )
         on, over = (around.lighter(170), around.lighter(135)) if dark else (around.darker(115), around.darker(106))
         self.list_toggle.setStyleSheet(
             "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
@@ -1081,7 +1135,42 @@ class DocketWindow(QMainWindow):
             "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 3px; }"
         )
         self.panels_button.setIcon(_panes(words))
+        self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
+
+    def _list_bar_said(self, said) -> None:
+        """Take the list's page's word for its top bar: its height in its own pixels, and its colours.
+
+        The page says so when it is shown, and again whenever its bar changes: when it wraps onto
+        another line as the list narrows, and when the page goes from light to dark. Anything it
+        could not say leaves the strip as it was.
+        """
+        try:
+            bar = json.loads(said) if isinstance(said, str) and said else None
+        except ValueError:
+            return
+        if not isinstance(bar, dict):
+            return
+        height, background, rule = bar.get("height"), _css_colour(bar.get("background")), _css_colour(bar.get("rule"))
+        if isinstance(height, bool) or not isinstance(height, (int, float)) or not 0 < height < 1000 or background is None:
+            return
+        self._list_bar = {"height": height, "background": background, "rule": rule or background, "ink": _css_colour(bar.get("ink"))}
+        self._fit_strip()
+
+    def _fit_strip(self) -> None:
+        """Make the strip as tall on the screen as the list's top bar is, and its colours the list's.
+
+        The page measures its bar in its own pixels, which the list's zoom makes bigger or smaller on
+        the screen. The strip's buttons are sized to the height it is given, so they fit it however small.
+        """
+        if self._list_bar is None:
+            return
+        height = max(round(self._list_bar["height"] * self.zoom["list"]), STRIP_LEAST)
+        self.strip.setFixedHeight(height)
+        picture = max(12, min(round(height * 0.36), 26))
+        for button in (self.list_toggle, self.panels_button):
+            button.setIconSize(QSize(picture, picture))
+        self._style_strip()
 
     def _ask_status(self) -> None:
         """Ask the server where the pull request on show stands. The answer comes to _status_came."""
@@ -1198,6 +1287,8 @@ class DocketWindow(QMainWindow):
         if changed:
             self._save_state(layout=False)
             QToolTip.showText(QCursor.pos(), f"{SIDES[side]}: {round(factor * 100)}%", self, QRect(), 1500)
+        if side == "list":
+            self._fit_strip()                       # the list's bar is bigger or smaller on the screen now: so is the strip
 
     # ------------------------------------------------ beside the list
 
@@ -1208,7 +1299,9 @@ class DocketWindow(QMainWindow):
         long, as its row in the list says them, and at the far end a menu that turns its panels on
         and off.
         """
-        strip = QWidget()
+        strip = self.strip = QWidget()
+        strip.setObjectName("strip")
+        strip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         row = QHBoxLayout(strip)
         row.setContentsMargins(4, 0, 4, 0)
         row.setSpacing(0)
@@ -1570,6 +1663,9 @@ class DocketWindow(QMainWindow):
         self.current = self.row = None
         # Carry the deletions out now, not whenever the event loop next turns: by then the profile may be gone.
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        # Then the profile, with everything it holds open: its cookies, its cache, its browser's own processes.
+        self.profile.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 def _is_dark() -> bool:
@@ -1645,6 +1741,17 @@ def _sidebar(colour: QColor) -> QIcon:
     painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
     painter.end()
     return QIcon(picture)
+
+
+def _css_colour(said) -> QColor | None:
+    """A colour as a page's computed style gives it, "rgb(26, 31, 38)". None for anything else, or one you cannot see."""
+    match = CSS_RGB.fullmatch(said.strip()) if isinstance(said, str) else None
+    if match is None:
+        return None
+    red, green, blue = (min(int(part), 255) for part in match.group(1, 2, 3))
+    if match.group(4) is not None and float(match.group(4)) == 0:
+        return None
+    return QColor(red, green, blue)
 
 
 def _a_zoom(value) -> float:

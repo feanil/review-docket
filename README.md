@@ -89,6 +89,13 @@ the first is cut short before the second; rest the pointer on either for all of 
 the app again every 30 seconds, and whenever a page in the window changes something, such
 as a lane moved in the details.
 
+The strip is as tall as the list's own top bar, the one with the search box, so the two make
+one band across the window. Zoom the list (Ctrl with `+` or `-`, or Ctrl and the wheel) and
+the strip grows or shrinks with it; narrow the list until its bar wraps onto a second line,
+and the strip follows that too. It has the list page's background and text color, and the
+line under the bar, whether your desktop is light or dark. The tabs below keep their own
+colors.
+
 **Each pull request comes back as you left it**: with the panels it had on, arranged and sized
 as you left them, with the panel you were last in at the front. A panel you turn on comes back
 where it last was in that pull request's arrangement, with a fair share of the room if it had

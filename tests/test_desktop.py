@@ -35,7 +35,7 @@ def listening():
 
     def start(answer: dict) -> int:
         handler = type("Handler", (Answer,), {"body": json.dumps(answer).encode()})
-        server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)     # see bar_page
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
         return server.server_address[1]
@@ -1947,3 +1947,91 @@ def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_
                 assert window.view().page().backgroundColor().name() == colour
             finally:
                 window.release()
+
+
+# A list page with nothing but a top bar: 50 of its pixels tall, the page's colours, and two halves that
+# sit side by side in a list 800 wide or more and wrap onto a second line in a narrower one.
+BAR_PAGE = b"""<!doctype html><html><body style="margin:0; background:#1a1f26; color:#e7ecf2">
+<header class="bar" style="display:flex; flex-wrap:wrap; border-bottom:1px solid #353f4c; box-sizing:border-box">
+<span style="display:inline-block; width:400px; height:49px"></span><span style="display:inline-block; width:400px; height:49px"></span>
+</header></body></html>"""
+
+
+@pytest.fixture
+def bar_page():
+    """A local server whose every page is BAR_PAGE. Returns its address."""
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 (http.server's naming)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(BAR_PAGE)
+
+        def log_message(self, *args):
+            pass
+
+    # A thread for each connection: the browser may open one ahead of time and say nothing on it, which would
+    # hold up a server that answers one at a time, and its shutting down with it.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+@needs_qt
+def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt, tmp_path, bar_page):
+    from review_docket.desktop import STRIP_LEAST, DocketWindow
+
+    window = DocketWindow(bar_page, tmp_path)
+    try:
+        window.resize(1600, 900)
+        window.splitter.setSizes([900, 700])
+        window.show()
+        loads = []
+        window.list.loadFinished.connect(loads.append)
+        assert wait_for(lambda: window.strip.height() == 50), (window.strip.height(), window._list_bar, window.list.url().toString())
+        assert True in loads                          # the page loaded in full before it said anything of its bar
+        assert window.strip.minimumHeight() == window.strip.maximumHeight() == 50          # held there
+        sheet = window.strip.styleSheet()
+        assert "background: #1a1f26" in sheet and "border-bottom: 1px solid #353f4c" in sheet
+        assert window.reason.styleSheet() == "color: #e7ecf2;" and "rgba(231, 236, 242, 0.7)" in window.times.styleSheet()
+        assert all(button.iconSize().height() < 50 for button in (window.list_toggle, window.panels_button))
+
+        # The list's words made bigger or smaller: its bar is too, and the strip follows.
+        window._set_zoom("list", 1.5)
+        assert wait_for(lambda: window.strip.height() == 75)
+        window._set_zoom("list", 0.25)
+        assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its buttons
+        assert all(button.iconSize().height() <= STRIP_LEAST for button in (window.list_toggle, window.panels_button))
+        window._set_zoom("list", 1.0)
+        assert wait_for(lambda: window.strip.height() == 50)
+
+        # The list made too narrow for its bar on one line: the bar wraps onto two, and the strip follows.
+        window.splitter.setSizes([600, 1000])
+        assert wait_for(lambda: window.strip.height() == 99)
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_what_the_list_says_of_its_bar_is_checked_before_the_strip_takes_it(qt, tmp_path):
+    from review_docket.desktop import _css_colour
+
+    assert _css_colour("rgb(26, 31, 38)").name() == "#1a1f26" and _css_colour(" rgba(238, 241, 245, 0.5) ").name() == "#eef1f5"
+    assert _css_colour("rgba(0, 0, 0, 0)") is None                       # nothing to see
+    assert _css_colour("red") is None and _css_colour(7) is None and _css_colour("rgb(1, 2)") is None
+
+    window = a_window(tmp_path)
+    try:
+        before = window.strip.height(), window.strip.styleSheet()
+        for said in ("", "nonsense", "[1]", '{"height": "50", "background": "rgb(1, 2, 3)"}', '{"height": 50}',
+                     '{"height": true, "background": "rgb(1, 2, 3)"}', '{"height": -4, "background": "rgb(1, 2, 3)"}', None, 7):
+            window._list_bar_said(said)
+            assert (window.strip.height(), window.strip.styleSheet()) == before and window._list_bar is None
+        # A line under the bar that cannot be seen is drawn in the background's colour.
+        window._list_bar_said('{"height": 40, "background": "rgb(1, 2, 3)", "rule": "rgba(0, 0, 0, 0)"}')
+        assert window._list_bar["rule"].name() == "#010203" and window.strip.maximumHeight() == 40
+    finally:
+        window.release()
