@@ -72,6 +72,12 @@ theme's highlight color. Choosing a tab whose place has the keyboard gives the k
 it, as in a browser. Drag the tab in front out of its place and the tab beside it comes to the
 front there; the one you dragged is still the panel you are in.
 
+**To put them back as they started**, choose **Reset tabs**, the button at the right end of the
+strip: a window with three tabs along its top and an arrow going round. The pull request's panels
+become tabs of one place again, GitHub, Claude and Details, with GitHub in front, and the
+arrangement you had for it is forgotten. Each panel's page stays as it was, and other pull
+requests keep their own arrangements.
+
 No panel can be dragged out of the window into one of its own. Let go of one outside the
 window and it stays where it was. On Wayland the drag stops at the window's edge instead: the
 docking library would otherwise turn a drag that leaves the window into a window of its own.

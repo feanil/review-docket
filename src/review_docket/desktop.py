@@ -53,6 +53,7 @@ from PySide6.QtCore import (
     QObject,
     QPointF,
     QRect,
+    QRectF,
     QSize,
     Qt,
     QTimer,
@@ -675,6 +676,7 @@ class DocketWindow(QMainWindow):
         finally:
             self.dock_manager.setUpdatesEnabled(True)
             self._arranging = False
+        self.reset_tabs.setEnabled(self.row is not None)     # a page that is no pull request's has only GitHub's tab
         if handing:
             self.view().setFocus()
 
@@ -879,6 +881,20 @@ class DocketWindow(QMainWindow):
         if was != arrangement:
             self._save_soon.start()
 
+    def reset_arrangement(self) -> None:
+        """Put the panels of the pull request on show back as every pull request starts, as the strip's button asks.
+
+        They become tabs of one place again, in order, with GitHub in front, however they had been
+        arranged; that arrangement is forgotten, for this run and the next. Each panel's page is kept
+        as it was. The keyboard, if it was in a panel that goes behind another, goes to GitHub's.
+        """
+        if self.row is None:
+            return
+        self._set_arrangement(self.row, "")
+        # Put back the arrangement it now has, the first, rather than note the one on show as its own.
+        self._arranged_for = None
+        self.show_row(self.row, FIRST_PANEL)
+
     def toggle_list(self, on: bool) -> None:
         """Put the list away, to give the panels its room, or bring it back.
 
@@ -1055,8 +1071,9 @@ class DocketWindow(QMainWindow):
     def _style_strip(self) -> None:
         """The strip is the colour of the list's page, with its words' colour and the line under it that its
         top bar has, so the two read as one band across the window, whatever the desktop's own colours. The
-        list's button is a picture in a rounded square, filled in while the list is on show. The times are
-        a step quieter than the words before them, as on the row."""
+        list's button is a picture in a rounded square, filled in while the list is on show, and the button
+        that resets the tabs is one too. The times are a step quieter than the words before them, as on
+        the row."""
         bar = self._list_bar
         around = bar["background"] if bar else QApplication.palette().color(QPalette.ColorRole.Window)
         words = bar["ink"] if bar and bar["ink"] else QApplication.palette().color(QPalette.ColorRole.WindowText)
@@ -1071,6 +1088,12 @@ class DocketWindow(QMainWindow):
             f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
         )
         self.list_toggle.setIcon(_sidebar(words))
+        self.reset_tabs.setStyleSheet(
+            "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
+            f"QToolButton:hover {{ background: {over.name()}; }}"
+            f"QToolButton:pressed {{ background: {on.name()}; }}"
+        )
+        self.reset_tabs.setIcon(_tabs_reset(words))
         self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
 
@@ -1097,14 +1120,15 @@ class DocketWindow(QMainWindow):
         """Make the strip as tall on the screen as the list's top bar is, and its colours the list's.
 
         The page measures its bar in its own pixels, which the list's zoom makes bigger or smaller on
-        the screen. The list's button is sized to the height it is given, so it fits it however small.
+        the screen. Its buttons are sized to the height it is given, so they fit it however small.
         """
         if self._list_bar is None:
             return
         height = max(round(self._list_bar["height"] * self.zoom["list"]), STRIP_LEAST)
         self.strip.setFixedHeight(height)
         picture = max(12, min(round(height * 0.36), 26))
-        self.list_toggle.setIconSize(QSize(picture, picture))
+        for button in (self.list_toggle, self.reset_tabs):
+            button.setIconSize(QSize(picture, picture))
         self._style_strip()
 
     def _ask_status(self) -> None:
@@ -1231,7 +1255,8 @@ class DocketWindow(QMainWindow):
         """Everything beside the list: a strip over the panels, which are ADS tabs.
 
         The strip has the list's button, then where the pull request on show stands and for how
-        long, as its row in the list says them.
+        long, as its row in the list says them, and at the far end a button that puts its panels
+        back as they started.
         """
         strip = self.strip = QWidget()
         strip.setObjectName("strip")
@@ -1274,6 +1299,21 @@ class DocketWindow(QMainWindow):
         self.times.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         row.addWidget(self.times)
         row.addSpacing(8)
+
+        # A way back to the panels as every pull request starts: tabs of one place, in order, GitHub in front.
+        # A picture of those tabs with an arrow going back round, so that it is not taken for the GitHub
+        # panel's reload just below. It is for the pull request on show, and the keyboard stays where it was.
+        self.reset_tabs = QToolButton()
+        self.reset_tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.reset_tabs.setAutoRaise(True)
+        self.reset_tabs.setIconSize(QSize(18, 18))
+        self.reset_tabs.setAccessibleName("Reset tabs")
+        self.reset_tabs.setToolTip(
+            "Reset tabs: put this pull request's GitHub, Claude and Details back as tabs of one place, GitHub in front"
+        )
+        self.reset_tabs.setStatusTip(self.reset_tabs.toolTip())
+        self.reset_tabs.clicked.connect(self.reset_arrangement)
+        row.addWidget(self.reset_tabs)
         self._style_strip()
 
         # The panels are tabs of ADS's, in a dock manager of their own, so that arranging them cannot move
@@ -1616,6 +1656,36 @@ def _sidebar(colour: QColor) -> QIcon:
     painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.drawRoundedRect(QRect(6, 10, 52, 44), 7, 7)                 # the window
     painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
+    painter.end()
+    return QIcon(picture)
+
+
+def _tabs_reset(colour: QColor) -> QIcon:
+    """A window with three tabs along its top, the first filled in, and an arrow going back round in it: the
+    panels put back as they started. Drawn here, in the colour of the words around it, like the list's button."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    shade = QColor(colour)
+    shade.setAlpha(110)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(shade)
+    painter.drawRect(QRect(8, 12, 15, 11))                              # the tab in front, filled in
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawRoundedRect(QRect(6, 10, 52, 44), 7, 7)                 # the window
+    painter.drawLine(QPointF(6, 24), QPointF(58, 24))                   # the foot of the tabs
+    painter.drawLine(QPointF(23, 12), QPointF(23, 24))                  # between them
+    painter.drawLine(QPointF(40, 12), QPointF(40, 24))
+    # Three quarters of a circle, from its top round to its right, going against the clock, with a head
+    # that points on, upward.
+    painter.setPen(QPen(colour, 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawArc(QRectF(23.5, 30.5, 17, 17), 90 * 16, 270 * 16)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(colour)
+    painter.drawPolygon(QPolygonF([QPointF(40.5, 31.8), QPointF(34.5, 39), QPointF(46.5, 39)]))
     painter.end()
     return QIcon(picture)
 

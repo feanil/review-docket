@@ -995,6 +995,74 @@ def test_only_so_many_arrangements_are_remembered(qt, tmp_path, monkeypatch):
 
 
 @needs_qt
+def test_the_reset_button_puts_a_pull_requests_tabs_back_as_they_started(qt, tmp_path):
+    import PySide6QtAds as ads
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        button = window.reset_tabs
+        # A picture, not a word, that says what it does when the pointer rests on it.
+        assert button.text() == "" and not button.icon().pixmap(18, 18).isNull() and button.accessibleName() == "Reset tabs"
+        assert button.toolTip().startswith("Reset tabs:") and "GitHub in front" in button.toolTip()
+        assert not button.isEnabled()                                    # nothing on show to reset
+
+        # PR1's details below GitHub, Claude in front of GitHub; PR2's details beside GitHub.
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "details")
+        details_pane = window.view()
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        window.show_row("PR1", "claude")
+        qt.processEvents()
+        assert under(window, "github", "details") and window.visible() == ["claude", "details"]
+        window.show_row("PR2", "details")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        qt.processEvents()
+        theirs = window.arrangement_of("PR2")
+        assert theirs and button.isEnabled()
+
+        window.show_row("PR1")
+        qt.processEvents()
+        window.activateWindow()
+        details_pane.setFocus()                                         # reading the details, below GitHub
+        qt.processEvents()
+        button.click()
+        qt.processEvents()
+        # Tabs of one place, in order, GitHub in front, and nothing of the old arrangement kept.
+        assert all(together(window, "github", panel) for panel in ("claude", "details"))
+        assert tab_order(window) == ALL and window.tab() == "github" and window.visible() == ["github"]
+        assert "PR1" not in window.arrangements and window.arrangement_of("PR2") == theirs     # only this pull request's
+        # Each page is kept as it was, and the keyboard, put behind another tab, has gone to GitHub's.
+        assert window.panes["details:PR1"] is details_pane and CLAUDE in window.panes
+        assert has_keyboard(window, window.panes["github:PR1"])
+        # Written down, a moment later, as forgotten.
+        window._save_state(layout=False)
+        kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
+        assert "PR1" not in kept["layouts"] and kept["layouts"]["PR2"] == {"docking": theirs}
+        # Going away and back, it stays as it started; the other keeps its own.
+        window.show_row("PR2")
+        qt.processEvents()
+        assert beside(window, "github", "details")
+        window.show_row("PR1")
+        qt.processEvents()
+        assert tab_order(window) == ALL and "PR1" not in window.arrangements
+
+        # With the keyboard in the list, it stays there.
+        window.show_row("PR1", "details")
+        window.list.setFocus()
+        qt.processEvents()
+        button.click()
+        assert window.tab() == "github" and has_keyboard(window, window.list)
+        # A page that is no pull request's has only GitHub's tab: nothing to reset.
+        window.show_other("https://example.invalid/docs")
+        assert not button.isEnabled()
+        window.reset_arrangement()                                       # asked anyway, nothing happens
+        assert window.current == "(other)"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_a_github_pane_is_only_sent_somewhere_new_by_a_link_to_one_particular_comment(qt, tmp_path):
     window = a_window(tmp_path)
     try:
@@ -1861,7 +1929,7 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
 
 
 @needs_qt
-def test_the_strip_has_the_lists_button_then_the_words_and_no_way_to_turn_panels_off(qt, tmp_path):
+def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_no_way_to_turn_panels_off(qt, tmp_path):
     from PySide6.QtWidgets import QToolButton
 
     window = a_window(tmp_path)
@@ -1869,9 +1937,9 @@ def test_the_strip_has_the_lists_button_then_the_words_and_no_way_to_turn_panels
         strip = window.list_toggle.parentWidget().layout()
         order = [strip.itemAt(index).widget() for index in range(strip.count()) if strip.itemAt(index).widget()]
         at = order.index
-        assert at(window.list_toggle) < at(window.reason) < at(window.times)
-        # The list's button is the strip's only one: there is no menu of panels to turn on and off.
-        assert window.strip.findChildren(QToolButton) == [window.list_toggle]
+        assert at(window.list_toggle) < at(window.reason) < at(window.times) < at(window.reset_tabs)
+        # Those two are the strip's only buttons: there is no menu of panels to turn on and off.
+        assert window.strip.findChildren(QToolButton) == [window.list_toggle, window.reset_tabs]
         assert not hasattr(window, "toggle") and not hasattr(window, "panels_button")
     finally:
         window.release()
@@ -2036,14 +2104,14 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         sheet = window.strip.styleSheet()
         assert "background: #1a1f26" in sheet and "border-bottom: 1px solid #353f4c" in sheet
         assert window.reason.styleSheet() == "color: #e7ecf2;" and "rgba(231, 236, 242, 0.7)" in window.times.styleSheet()
-        assert window.list_toggle.iconSize().height() < 50
+        assert window.list_toggle.iconSize().height() < 50 and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
 
         # The list's words made bigger or smaller: its bar is too, and the strip follows.
         window._set_zoom("list", 1.5)
         assert wait_for(lambda: window.strip.height() == 75)
         window._set_zoom("list", 0.25)
         assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its button
-        assert window.list_toggle.iconSize().height() <= STRIP_LEAST
+        assert window.list_toggle.iconSize().height() <= STRIP_LEAST and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
         window._set_zoom("list", 1.0)
         assert wait_for(lambda: window.strip.height() == 50)
 
