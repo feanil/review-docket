@@ -5,19 +5,20 @@ the list and a pull request side by side. A window of our own can. It holds
 browser views side by side; GitHub is the whole page of the one on the right, not
 a frame inside the list, so GitHub's rule does not come into it.
 
-Every pull request you open has panels of its own beside the list: its page on
-GitHub, its Claude review once one has started, and its details. They are tabs, all
-in one place to begin with, drawn by the Advanced Docking System (ADS, through
-PySide6-QtAds): a tab can be dragged out of its row and dropped beside, above or below
-another panel, or onto another place as one of its tabs, and the dividers between the
-places set their sizes. No panel can be pulled out of the window. A menu above them
-turns each on or off, as does the close button on its tab. Each pull request keeps its own layout:
-the panels it was last shown with, arranged as it was left. Each panel's page is a
-pane that is kept, so going back to a pull request shows it exactly as you left it:
-where you were on GitHub, how far you had scrolled, a comment half written. The
-list is the way to switch between pull requests, and the tabs and the menu between one pull
-request's views. A button puts the list itself away, to give the panels its room. Beside
-it, the strip says where the pull request on show stands, as its row in the list does.
+Until a pull request is chosen, the list has the window to itself. Every pull request
+you open then has three panels of its own beside the list: its page on GitHub, its
+Claude review, and its details. They are tabs, all in one place to begin with, drawn by
+the Advanced Docking System (ADS, through PySide6-QtAds): a tab can be dragged out of
+its row and dropped beside, above or below another panel, or onto another place as one
+of its tabs, and the dividers between the places set their sizes. No panel can be
+closed, or pulled out of the window. Each pull request keeps its own arrangement of
+them. Each panel's page is a pane that is kept, so going back to a pull request shows
+it exactly as you left it: where you were on GitHub, how far you had scrolled, a comment
+half written. A panel's pane is only made once you can see it, because a Claude panel's
+page starts a terminal. The list is the way to switch between pull requests, and the
+tabs between one pull request's views. A button puts the list itself away, to give the
+panels its room. Beside it, the strip says where the pull request on show stands, as
+its row in the list does.
 
 A Claude panel shows a page of this app that draws a Claude session's terminal (see
 terminal.py), or, while the review's first pass is still running, what that pass
@@ -42,7 +43,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -57,6 +57,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
     QUrl,
+    qUncompress,
 )
 from PySide6.QtGui import (
     QAction,
@@ -87,7 +88,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QProgressBar,
     QSizePolicy,
@@ -110,12 +110,12 @@ KEPT_LAYOUTS = 400         # how many pull requests' layouts are remembered from
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
 ROW_PATH = "/shell/row"            # show a pull request beside the list, with one of its panels in front
-TABS_PATH = "/shell/tabs"          # which review a pull request has, and so whether it has a Claude panel
-CLOSE_PATH = "/shell/close"        # put away the pane of the page that asks: a terminal that has been ended
+TABS_PATH = "/shell/tabs"          # which review a pull request has, and so what its Claude panel shows
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 BAR_PATH = "/shell/bar"            # the list's top bar is this tall, in these colours: the strip over the panels matches it
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of the panels, as base64
+SIZES = re.compile(r"<Sizes>[^<]*</Sizes>")                     # the sizes of the places, in that record
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 START = "claude-start:"    # a pull request's Claude pane while it has no review: start one, or connect a session
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
@@ -149,18 +149,15 @@ BAR_WATCH = """(() => {
   else addEventListener("load", watch, { once: true });
 })();"""
 CSS_RGB = re.compile(r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)")
-# A pull request's panels, in the order of their tabs to begin with, and what each is called. A pull
-# request that has not been opened before shows the first alone. Every pull request can have all three:
-# one with no Claude review to show has a Claude panel that offers to start one, or to connect a session.
+# A pull request's panels, in the order of their tabs to begin with, and what each is called. Every pull
+# request has all three, as tabs of one place at first, with the first in front. One with no Claude review
+# to show has a Claude panel that offers to start one, or to connect a session.
 PANELS = {"github": "GitHub", "claude": "Claude", "details": "Details"}
 FIRST_PANEL = next(iter(PANELS))
-# Two of the panels, as tabs, went by other names for their first day. What that day's window wrote down still counts.
+# Two of the panels, as tabs, went by other names for their first day. The zoom that day's window wrote down still counts.
 ONCE_CALLED = {"history": "details", "review": "claude"}
-# What a panel can do: be moved, and be closed (by its switch, its close button or the middle button
-# on its tab) except when it is the last one on. Never float: no way out of the window is offered.
-# Closing is the window's to do, so that it is the same however it is asked for.
+# What a panel can do: be moved. Not be closed, and not float: no way out of the window is offered.
 MOVABLE = ads.CDockWidget.DockWidgetFeature.DockWidgetMovable
-CLOSABLE = ads.CDockWidget.DockWidgetFeature.DockWidgetClosable | ads.CDockWidget.DockWidgetFeature.CustomCloseHandling
 # Where this window's own additions to ADS's style sheet begin, so that they can be put back after ADS
 # loads its own again, as it does when the desktop goes from light to dark.
 OWN_STYLE = "\n/* Review Docket */\n"
@@ -191,33 +188,6 @@ new MutationObserver((changes, watching) => {
   watching.disconnect();
 }).observe(document, { childList: true });
 """
-
-WELCOME = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Review Docket</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 2rem;
-         font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
-  main { max-width: 34rem; }
-  h1 { font-size: 1.35rem; margin: 0 0 0.6rem; }
-  p { margin: 0 0 0.8rem; }
-  .fine { opacity: 0.7; }
-</style></head>
-<body><main>
-  <h1>Pull requests open here</h1>
-  <p>Choose a pull request's title in the list, or press <strong>Enter</strong> on its row, and it opens
-     here with panels of its own: <strong>GitHub</strong>, <strong>Claude</strong> to start a Claude
-     review or carry on a session of yours, and <strong>Details</strong>. The Panels menu above turns each on
-     or off, as tabs of one place.</p>
-  <p>Drag a panel by its tab to put it beside, above or below another, or among another place's tabs.
-     Each pull request comes back with the panels you left it with, arranged as you left them, and
-     each panel is kept as you left it.</p>
-  <p>The GitHub panels keep their own sign-in. If GitHub asks, <a href="https://github.com/login">sign in to
-     GitHub</a> here once; it is remembered on this machine.</p>
-  <p class="fine">Drag a divider to give a side more room. The button at the far left, or <strong>F9</strong>, hides the list and brings it back.</p>
-</main></body></html>
-"""
-
 
 def same_site(url: str, base: str) -> bool:
     """Say whether `url` is a page of the app served at `base`."""
@@ -375,50 +345,21 @@ class KeepInside(QObject):
         return not window.rect().contains(window.mapFromGlobal(event.globalPosition().toPoint()))
 
 
-@dataclass(frozen=True)
-class Layout:
-    """How one pull request is laid out beside the list: the panels that are on, and how they were arranged.
+def _kept_arrangements(kept: dict) -> dict[str, str]:
+    """How each pull request's panels were arranged, as an earlier run wrote it down, least recently shown first.
 
-    The arrangement is ADS's own record of the panels (which place each is in, which tab is in
-    front in each place, and their sizes), as base64. The panels say which are on; what the
-    arrangement says about that is overruled.
+    An arrangement is ADS's own record of the panels (which place each is in, which tab is in front
+    in each place, and their sizes), as base64, kept under "docking" in each pull request's layout.
+    Anything damaged is left out. So is anything from before ADS, which ADS cannot read, and the
+    panels each pull request once had turned on: every pull request has all of them now.
     """
-
-    panels: tuple[str, ...] = (FIRST_PANEL,)
-    arrangement: str = ""
-
-    def turned(self, panel: str, on: bool) -> Layout:
-        """This layout with one panel turned on or off. The panels keep their own order, whatever the order of asking."""
-        wanted = set(self.panels) | {panel} if on else set(self.panels) - {panel}
-        return replace(self, panels=tuple(name for name in PANELS if name in wanted))
-
-
-def _kept_layouts(kept: dict) -> dict[str, Layout]:
-    """The layouts written down by an earlier run, least recently shown first. Anything damaged is left out.
-
-    A window from before the panels wrote down only the tab each pull request was left on,
-    under "tabs". That tab becomes the one panel it starts with. Panels from before ADS were
-    written down with their widths, and then with Qt's own docks' arrangement, which ADS cannot
-    read: neither means anything now, but their panels still count. ADS's arrangement is kept
-    under a name of its own, "docking", so that neither kind is ever taken for the other.
-    """
-    found: dict[str, Layout] = {}
-    tabs = kept.get("tabs")
-    for row, tab in (tabs.items() if isinstance(tabs, dict) else ()):
-        tab = ONCE_CALLED.get(tab, tab) if isinstance(tab, str) else None
-        if tab in PANELS:
-            found[row] = Layout((tab,))
     layouts = kept.get("layouts")
+    found: dict[str, str] = {}
     for row, layout in (layouts.items() if isinstance(layouts, dict) else ()):
-        if not isinstance(layout, dict) or not isinstance(layout.get("panels"), list):
-            continue
-        panels = tuple(name for name in PANELS if name in layout["panels"])
-        arrangement = layout.get("docking")
-        arrangement = arrangement if isinstance(arrangement, str) and ARRANGEMENT.fullmatch(arrangement) else ""
-        if panels:
-            found.pop(row, None)
-            found[row] = Layout(panels, arrangement)
-    return {row: layout for row, layout in found.items() if layout != Layout()}
+        arrangement = layout.get("docking") if isinstance(layout, dict) else None
+        if isinstance(arrangement, str) and ARRANGEMENT.fullmatch(arrangement):
+            found[row] = arrangement
+    return found
 
 
 class DocketWindow(QMainWindow):
@@ -437,19 +378,22 @@ class DocketWindow(QMainWindow):
         self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in SIDES}
         if "details" not in kept_zoom:
             self.zoom["details"] = self.zoom["list"]       # both are this app's own pages: they start alike
-        # The panels each pull request was last shown with, least recently shown first. One shown on
-        # GitHub alone needs no remembering.
-        self.layouts: dict[str, Layout] = _kept_layouts(self._kept)
-        # The session each pull request's Claude panel shows. One with no review has no such panel.
+        # How each pull request's panels were last arranged, least recently shown first. One left as
+        # they all start, tabs of one place with GitHub in front, needs no remembering.
+        self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
+        # The session each pull request's Claude panel shows. One with no review offers to start one there.
         self.review: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
+        self._left = None                  # a place whose tab in front has just been dragged away
         # The list's top bar, as its page last said it is: its height in the page's own pixels, and its colours.
         # The strip over the panels matches it, at the list's zoom. None until the page has said.
         self._list_bar: dict | None = None
-        self._list_sizes: list[int] | None = None       # the divider's place before the list was put away
+        # The divider's place while the list and the panels were both on show: before either was put away.
+        self._sizes: list[int] | None = None
+        self._told_panels: list[str] = []               # the panels the list was last told you can see
         self.setWindowTitle(APP_NAME)
 
         # One browser profile for every view, kept with the rest of this machine's data.
@@ -458,20 +402,18 @@ class DocketWindow(QMainWindow):
         self.profile.setCachePath(str(data_dir / "desktop" / "cache"))
         self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
 
-        # The panes, least recently shown first: one for each panel that has been opened, and one for
+        # The panes, least recently shown first: one for each panel that has been seen, and one for
         # odds and ends. Each panel has a stack of its own, holding that kind of pane for every pull
-        # request. `self.row` is the pull request on show, and `self.current` the pane in front: the
-        # one last asked for.
+        # request, and a blank for a panel whose pane has not been made: one behind another as a tab,
+        # never yet seen. `self.row` is the pull request on show, and `self.current` the pane in front:
+        # the one last asked for. With none, nothing is beside the list.
         self.panes: dict[str, QWebEngineView] = {}
         self.current: str | None = None
         self.row: str | None = None
         self.stacks = {panel: QStackedWidget() for panel in PANELS}
-        self.welcome = QWebEngineView()
-        self.welcome.setPage(GitHubPage(self.profile, self.welcome))
-        self._tint(self.welcome, "github")
-        self.welcome.setHtml(WELCOME, QUrl("about:blank"))
-        self._keep_zoom(self.welcome, "github")
-        self.stacks["github"].addWidget(self.welcome)
+        self.blanks = {panel: QWidget() for panel in PANELS}
+        for panel, stack in self.stacks.items():
+            stack.addWidget(self.blanks[panel])
 
         self.list = QWebEngineView()
         list_page = ListPage(self.profile, self, self.list)
@@ -505,7 +447,8 @@ class DocketWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(self.list)
-        self.splitter.addWidget(self._beside())
+        self.beside = self._beside()
+        self.splitter.addWidget(self.beside)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.setCentralWidget(self.splitter)
@@ -519,7 +462,7 @@ class DocketWindow(QMainWindow):
 
         self._restore()
         self._arrange()
-        self._refresh_toggles()
+        self._refresh_list_toggle()
         self._refresh_bar()
         self.list.setUrl(QUrl(base))
         # The keyboard starts with the list, where its keys are. Left to itself, Qt gives it to the
@@ -528,45 +471,40 @@ class DocketWindow(QMainWindow):
 
     # ------------------------------------------------------------- panes
 
-    def view(self) -> QWebEngineView:
-        """The pane in front: the one last asked for, or the welcome page before any is opened."""
-        return self.panes[self.current] if self.current in self.panes else self.welcome
+    def view(self) -> QWidget:
+        """The pane in front: the one last asked for. With nothing beside the list, the list itself."""
+        return self.panes[self.current] if self.current in self.panes else self.list
 
     def github_view(self) -> QWebEngineView | None:
-        """What the GitHub panel holds: a pull request's page, the pane for odds and ends, or the welcome page.
+        """The pane the GitHub panel holds: a pull request's page, or the pane for odds and ends.
 
-        None while the GitHub panel is turned off: its stack still holds a pane, but one you cannot see.
+        None while it holds none: with nothing beside the list, or while the GitHub page of the
+        pull request on show has not been made, because its tab has not yet been in front.
         """
-        return self.stacks["github"].currentWidget() if FIRST_PANEL in self.shown() else None
+        view = self.stacks["github"].currentWidget()
+        return view if isinstance(view, QWebEngineView) else None
 
     def side(self) -> str:
-        """The kind of page in front: 'github', 'claude' for a terminal, or 'details'."""
+        """The kind of page in front: 'github', 'claude' for a terminal, 'details', or 'list' with nothing beside the list."""
         return self.view().property("side") or "github"
 
     def tab(self) -> str | None:
         """The panel in front, of the pull request on show. None when nothing of a pull request's is."""
         return self.view().property("tab") if self.current in self.panes else None
 
-    def panels_of(self, row: str | None) -> list[str]:
-        """The panels a pull request can have: all of them. With no pull request on show, none."""
-        return [] if row is None else list(PANELS)
-
-    def layout_of(self, row: str) -> Layout:
-        return self.layouts.get(row, Layout())
-
     def shown(self) -> list[str]:
-        """The panels on show: those of the pull request on show that it can have, or GitHub's alone.
+        """The panels on show: all of them for a pull request, and GitHub's alone for a page that is no pull request's."""
+        return list(PANELS) if self.row is not None else [FIRST_PANEL]
 
-        A pull request whose layout has nothing it can show, such as one left on a review it
-        no longer has, shows GitHub. So does a page that is no pull request's.
-        """
-        if self.row is None:
-            return [FIRST_PANEL]
-        return self._shown(self.row)
+    def visible(self) -> list[str]:
+        """The panels you can see: those on show that are in front of their place. None with nothing beside the list."""
+        if self.current is None:
+            return []
+        return [panel for panel in self.shown() if not self.docks[panel].isClosed() and self.docks[panel].isCurrentTab()]
 
-    def _shown(self, row: str) -> list[str]:
-        can = self.panels_of(row)
-        return [panel for panel in self.layout_of(row).panels if panel in can] or [FIRST_PANEL]
+    def arrangement_of(self, row: str) -> str:
+        """How a pull request's panels were last arranged, as ADS wrote it down. Empty for tabs of one place, as at first."""
+        return self.arrangements.get(row, "")
 
     def _pane_of(self, row: str, panel: str) -> tuple[str, str]:
         """The key of a pull request's pane for a panel, and the address of this app's page it starts at."""
@@ -582,47 +520,48 @@ class DocketWindow(QMainWindow):
         return f"github:{row}", f"{self.base}/pr/{place}/github"
 
     def show_row(self, row: str, panel: str | None = None, *, address: str | None = None, exact: bool = False) -> None:
-        """Show a pull request beside the list, with the panels it was last shown with.
+        """Show a pull request beside the list, with its panels arranged as they were left.
 
-        Naming a `panel` turns that one on too, if it was off, and puts it in front. A pane
-        that is already open is shown as it was left; that is the point of keeping it.
-        `exact` with an `address` is for a link to one particular comment on GitHub,
+        Naming a `panel` puts that one in front; otherwise the one you were last in comes to the
+        front again. A pane that is already open is shown as it was left; that is the point of
+        keeping it. `exact` with an `address` is for a link to one particular comment on GitHub,
         which is gone to even so.
         """
-        asked = panel in self.panels_of(row)             # a review it does not have is not asked for
-        if asked and panel not in self.layout_of(row).panels:
-            self._set_layout(row, self.layout_of(row).turned(panel, True))
-        shown = self._shown(row)
+        asked = panel in PANELS
         before = list(self.panes)                         # least recently shown first
-        keys = {}
-        for each in shown:
-            key, home = self._pane_of(row, each)
-            fresh = key not in self.panes
-            # A Claude panel with no review holds one of this app's own pages, not a terminal: it looks and zooms like the details.
-            side = "details" if key.startswith(START) else each
-            view = self.pane(key, side, row=row, tab=each, home=home)
-            if each == "github" and panel == "github" and exact and address:
-                if view.url().toString() != address:
-                    view.setUrl(QUrl(address))
-            elif fresh:
-                view.setUrl(QUrl(home))
-            keys[each] = key
+        keys = {each: self._pane_of(row, each)[0] for each in PANELS}
         if asked:
             front = panel
-        elif self.row == row and self.tab() in shown:
-            front = self.tab()                           # turning panels on and off leaves the front where it was
+        elif self.row == row and self.tab() in PANELS:
+            front = self.tab()                           # asked again for what is on show: the front stays where it is
         else:
             # Back to a pull request: the panel you were last in is in front again.
-            used = [each for each in shown if keys[each] in before]
-            front = max(used, key=lambda each: before.index(keys[each])) if used else shown[0]
+            used = [each for each in PANELS if keys[each] in before]
+            front = max(used, key=lambda each: before.index(keys[each])) if used else FIRST_PANEL
+        if panel == "github" and exact and address:
+            view = self.pane(keys["github"], "github", row=row, tab="github", home=self._pane_of(row, "github")[1])
+            if view.url().toString() != address:
+                view.setUrl(QUrl(address))
+        else:
+            self._open(row, front)
         # The page that offered to start a review or connect a session has done its work once there is one.
         stale = self.panes.pop(f"{START}{row}", None) if row in self.review else None
         typing_there = stale is not None and self._has_keyboard(stale)
-        self._bring(row, [keys[each] for each in shown if each != front] + [keys[front]])
+        self._bring(row, [keys[each] for each in PANELS if each != front and keys[each] in self.panes] + [keys[front]])
         if stale is not None:
             self._discard(stale, typing_there)
         if asked and panel == "claude":
             self.view().setFocus()   # a terminal is for typing in: asked for by name, the keys go to it at once
+
+    def _open(self, row: str, panel: str) -> QWebEngineView:
+        """A pull request's pane for one of its panels: the one already open, or one made now and sent to its page."""
+        key, home = self._pane_of(row, panel)
+        if key in self.panes:
+            return self.panes[key]
+        # A Claude panel with no review holds one of this app's own pages, not a terminal: it looks and zooms like the details.
+        view = self.pane(key, "details" if key.startswith(START) else panel, row=row, tab=panel, home=home)
+        view.setUrl(QUrl(home))
+        return view
 
     def show_other(self, address: str) -> None:
         """Show a page that is no pull request's own: a link followed out of the list or a terminal."""
@@ -685,56 +624,52 @@ class DocketWindow(QMainWindow):
             self.panes[key] = self.panes.pop(key)          # most recently shown goes last
         self.current = keys[-1]
         self.row = row
-        if row is not None and row in self.layouts:
-            self.layouts[row] = self.layouts.pop(row)      # and so does its layout
+        if row is not None and row in self.arrangements:
+            self.arrangements[row] = self.arrangements.pop(row)      # and so does its arrangement
         self._arrange()
         self._trim()
-        self._refresh_toggles()
         self._refresh_bar()
         self._tell_list()
 
     def _arrange(self) -> None:
         """Show the panels of what is on show, each with its pane, arranged as they were left.
 
-        Coming to a pull request puts its panels back where they were. Turning a panel on or
-        off in it moves nothing else: ADS shows a panel where it last was. The panel in front
-        is brought to the front of its place.
+        Coming to a pull request puts its panels back where they were, and the panel in front is
+        brought to the front of its place. With nothing on show, the panels are put away.
         """
         shown = self.shown()
         front = self.tab() or FIRST_PANEL
-        for panel in shown:
-            if self.row is not None:
-                view = self.panes.get(self._pane_of(self.row, panel)[0])
-            else:
-                view = self.panes.get(OTHER) if self.current == OTHER else self.welcome
-            if view is not None:
-                self.stacks[panel].setCurrentWidget(view)
         moving = self.row != self._arranged_for or self.row is None
         # Hiding what holds the keyboard has Qt pass it on as the Tab key would, and a page handed it
-        # that way puts it in its first box. ADS hides a panel that goes behind another as a tab, or is
-        # turned off, and all of them while it puts an arrangement back. Anything of the panels' that
-        # has the keyboard and may be hidden lets go of it first, and the pane in front takes it after.
+        # that way puts it in its first box. ADS hides a panel that goes behind another as a tab, and
+        # all of them while it puts an arrangement back; with nothing on show, all of them go. Anything
+        # of the panels' that has the keyboard and may be hidden lets go of it first, and what is in
+        # front takes it after.
         focused = QApplication.focusWidget()
         handing = (
             focused is not None
-            and any(dock.isAncestorOf(focused) for dock in self.docks.values())
+            and self.beside.isAncestorOf(focused)
             and (moving or not self.view().isAncestorOf(focused))
         )
         if handing:
             focused.clearFocus()
+        self._show_beside()
         self._arranging = True
         self.dock_manager.setUpdatesEnabled(False)          # one change to see, not each step of it
         try:
             if moving:
-                kept = self.layout_of(self.row).arrangement if self.row is not None else ""
+                kept = self.arrangement_of(self.row) if self.row is not None else ""
                 if not (kept and self.dock_manager.restoreState(QByteArray.fromBase64(kept.encode()))):
                     self.dock_manager.restoreState(self._first_arrangement)
                 self._arranged_for = self.row
+            # An arrangement written down while panels could be turned off can have one closed. It comes
+            # back where it was.
             came = [panel for panel in shown if self.docks[panel].isClosed()]
             for panel, dock in self.docks.items():
                 if dock.isClosed() == (panel in shown):
                     dock.toggleView(panel in shown)
             self.docks[front].setAsCurrentTab()
+            self._fill()
             self._make_room(came)
         finally:
             self.dock_manager.setUpdatesEnabled(True)
@@ -742,8 +677,50 @@ class DocketWindow(QMainWindow):
         if handing:
             self.view().setFocus()
 
+    def _show_beside(self) -> None:
+        """Have the panels on show beside the list while something is on show in them, and put away while nothing is.
+
+        With nothing beside it, the list has the window to itself, and so it comes back if it was
+        put away. When the panels come again, the divider goes back to where it was.
+        """
+        wanted = self.current is not None
+        if wanted != self.beside.isHidden():
+            return                              # already so
+        if wanted:
+            self.beside.setHidden(False)
+            if self._sizes and not self.list.isHidden():
+                self.splitter.setSizes(self._sizes)
+            return
+        if not self.list.isHidden() and self.isVisible():
+            self._sizes = self.splitter.sizes()
+        self.beside.setHidden(True)
+        if self.list.isHidden():
+            self.list.setHidden(False)
+            self._refresh_list_toggle()
+
+    def _fill(self) -> None:
+        """Have each panel hold its pane of what is on show, made now for one you can see that has none yet.
+
+        A panel behind another as a tab waits until it comes to the front, with a blank in its
+        place: a Claude panel's page starts a terminal, which is not to be done for one nobody
+        looks at.
+        """
+        made = False
+        for panel, dock in self.docks.items():
+            if self.row is None:
+                view = self.panes.get(OTHER) if panel == FIRST_PANEL and self.current == OTHER else None
+            else:
+                key = self._pane_of(self.row, panel)[0]
+                if key not in self.panes and not dock.isClosed() and dock.isCurrentTab():
+                    self._open(self.row, panel)
+                    made = True
+                view = self.panes.get(key)
+            self.stacks[panel].setCurrentWidget(view or self.blanks[panel])
+        if made and self.current in self.panes:
+            self.panes[self.current] = self.panes.pop(self.current)      # one made just now is not the one in front
+
     def _make_room(self, panels: list[str]) -> None:
-        """Give each panel just turned on a fair share of the room, if it came back to next to none.
+        """Give each panel just opened a fair share of the room, if it came back to next to none.
 
         A panel comes back where it last was. If that was a place of its own, ADS gives the place
         the size it last had, which for one put back by an arrangement can be a sliver. A place
@@ -772,65 +749,67 @@ class DocketWindow(QMainWindow):
     def _capture(self) -> None:
         """Note how the panels of the pull request on show are arranged, for when it is next shown.
 
-        One panel alone is not arranged at all, so there is nothing to note. What was noted while
-        it had more is kept, for when they come back.
+        Tabs of one place with GitHub in front, as every pull request starts, is nothing to note,
+        however big that one place happens to be.
         """
         row = self._arranged_for
-        if row is None or self._arranging or len(self._shown(row)) < 2:
+        if row is None or self._arranging:
             return
-        arrangement = bytes(self.dock_manager.saveState().toBase64()).decode()
-        if arrangement != self.layout_of(row).arrangement:
-            self._set_layout(row, replace(self.layout_of(row), arrangement=arrangement), soon=True)
+        state = self.dock_manager.saveState()
+        arrangement = "" if _unsized(state) == self._first else bytes(state.toBase64()).decode()
+        if arrangement != self.arrangement_of(row):
+            self._set_arrangement(row, arrangement)
 
     def _dock_moved(self, *_) -> None:
-        """A panel was dropped somewhere new, or a divider moved: that is how this pull request is now arranged."""
-        self._watch_splitters()
-        if not self._arranging:
-            self._capture()
+        """A panel was dropped somewhere new, or a divider moved: that is how this pull request is now arranged.
 
-    def _dock_turned(self, panel: str) -> None:
-        """A panel was opened or closed by something other than this window, which ADS might do.
-
-        Its switch follows, and the pull request is left with it so. The window's own ways of
-        turning a panel on or off, the close button on its tab among them, say so first.
+        A panel that comes into view by it has its pane made, and the list hears what you can see now.
         """
-        if self._arranging or self.row is None:
+        self._watch_splitters()
+        if self._arranging:
             return
-        on = not self.docks[panel].isClosed()
-        if on == (panel in self.shown()):
-            return
-        self._arranging = True               # what follows moves panels too, and must not be taken for you
-        try:
-            self._set_layout(self.row, self.layout_of(self.row).turned(panel, on))
-        finally:
-            self._arranging = False
-        self.show_row(self.row)
+        self._fill()
         self._capture()
+        if self.row is not None and self.visible() != self._told_panels:
+            self._tell_list()
 
     def _tab_choosing(self, area) -> None:
         """A tab is about to come to the front of its place. The keyboard lets go of the one it covers, if it has it."""
         if self._arranging:
             return
         going = area.currentDockWidget()
+        # Gone already: the tab in front was dragged out of its place. The one that comes forward in its
+        # stead is shown, but it is not the one you are in: the one you dragged is.
+        self._left = area if going is None else None
         focused = QApplication.focusWidget()
         if going is not None and focused is not None and going.isAncestorOf(focused):
             self._keyboard_follows = True
             focused.clearFocus()             # see _arrange: hidden while it held the keyboard, a page would pass it on
 
     def _tab_chosen(self, area) -> None:
-        """A tab came to the front of its place: its pane is the one in front now, and the keyboard goes with it."""
+        """A tab came to the front of its place: its pane is the one in front now, and the keyboard goes with it.
+
+        A tab that comes to the front for the first time has its pane made now. One that comes
+        forward because the tab in front of it was dragged away is shown, and the one dragged stays
+        the one in front.
+        """
         follows, self._keyboard_follows = self._keyboard_follows, False
+        left, self._left = self._left is area, None
         if self._arranging:
             return
         dock = area.currentDockWidget()
         panel = dock.property("panel") if dock is not None else None
         if self.row is not None and panel in self.shown():
             key = self._pane_of(self.row, panel)[0]
-            if key in self.panes and key != self.current:
+            fresh = key not in self.panes
+            self.stacks[panel].setCurrentWidget(self._open(self.row, panel))
+            if key != self.current and not left:
                 self.panes[key] = self.panes.pop(key)          # most recently shown goes last
                 self.current = key
                 self._refresh_bar()
-                self._tell_list()
+            elif fresh and self.current in self.panes:
+                self.panes[self.current] = self.panes.pop(self.current)     # one made just now is not the one in front
+            self._tell_list()
             self._capture()
         if follows:
             self.view().setFocus()
@@ -878,58 +857,39 @@ class DocketWindow(QMainWindow):
             self._arranging = False
         self._capture()
 
-    def _set_layout(self, row: str, layout: Layout, *, soon: bool = False) -> None:
-        """Note a pull request's layout, so that it comes back so: later in this run, or in the next."""
-        was = self.layouts.pop(row, Layout())
-        if layout != Layout():
-            self.layouts[row] = layout                      # most recently shown goes last
-        for longest_unseen in list(self.layouts)[: max(len(self.layouts) - KEPT_LAYOUTS, 0)]:
-            del self.layouts[longest_unseen]
-        if was != layout:
-            if soon:
-                self._save_soon.start()
-            else:
-                self._save_state(layout=False)
+    def _set_arrangement(self, row: str, arrangement: str) -> None:
+        """Note how a pull request's panels are arranged, so that they come back so: later in this run, or in the next.
 
-    def toggle(self, panel: str, on: bool) -> None:
-        """Turn one of the pull request's panels on or off, as its button does.
-
-        The last panel on show stays on: there would be nothing beside the list. A panel
-        turned off keeps its pane, as it was left, for when it is turned on again.
+        It is written down a moment later, not at every step of a divider being dragged.
         """
-        if self.row is None or panel not in self.panels_of(self.row):
-            self._refresh_toggles()
-            return
-        if on:
-            self.show_row(self.row, panel)
-            self.view().setFocus()                          # the keys follow you over, as to a tab
-            self._capture()
-            return
-        shown = self.shown()
-        if shown == [panel]:
-            self._refresh_toggles()
-            return
-        self._set_layout(self.row, self.layout_of(self.row).turned(panel, False))
-        self.show_row(self.row)
-        self._capture()
+        was = self.arrangements.pop(row, "")
+        if arrangement:
+            self.arrangements[row] = arrangement                      # most recently shown goes last
+        for longest_unseen in list(self.arrangements)[: max(len(self.arrangements) - KEPT_LAYOUTS, 0)]:
+            del self.arrangements[longest_unseen]
+        if was != arrangement:
+            self._save_soon.start()
 
     def toggle_list(self, on: bool) -> None:
-        """Put the list away, to give the panels its room, or bring it back."""
-        if self.list.isHidden() != on:
-            return                              # already so
+        """Put the list away, to give the panels its room, or bring it back.
+
+        Not while nothing is beside it: the window would be empty.
+        """
+        if self.list.isHidden() != on or (not on and self.beside.isHidden()):
+            self._refresh_list_toggle()          # already so, or not to be: the button says how it is
+            return
         if not on:
-            self._list_sizes = self.splitter.sizes()
+            self._sizes = self.splitter.sizes()
             if self._has_keyboard(self.list):
                 self.view().setFocus()
         self.list.setHidden(not on)
-        if on and self._list_sizes:
-            self.splitter.setSizes(self._list_sizes)
-        self.list_toggle.setChecked(on)
-        self._describe_list_toggle()
-        self._save_state(layout=False)
+        if on and self._sizes:
+            self.splitter.setSizes(self._sizes)
+        self._refresh_list_toggle()
 
-    def _describe_list_toggle(self) -> None:
-        """Have the list's button say what it will do: hide the list, or show it."""
+    def _refresh_list_toggle(self) -> None:
+        """Have the list's button show whether the list is on show, and say what it will do: hide it, or show it."""
+        self.list_toggle.setChecked(not self.list.isHidden())
         tip = "Hide the list (F9)" if not self.list.isHidden() else "Show the list (F9)"
         self.list_toggle.setToolTip(tip)
         self.list_toggle.setStatusTip(tip)
@@ -937,9 +897,9 @@ class DocketWindow(QMainWindow):
     def learn(self, row: str, session: str) -> None:
         """Take a page's word for which review a pull request has, or that it has none.
 
-        Its Claude panel comes and goes with this. A review whose terminal is open here
-        is left where it is whatever is said: a newer review may have taken its
-        place on the row, but this is the one you are in the middle of.
+        What its Claude panel shows follows this: the review's terminal, or the offer to start
+        one. A review whose terminal is open here is left where it is whatever is said: a newer
+        review may have taken its place on the row, but this is the one you are in the middle of.
         """
         session = session if SESSION_ID.fullmatch(session or "") else ""
         shown = self.review.get(row, "")
@@ -965,9 +925,6 @@ class DocketWindow(QMainWindow):
                 self._list_bar_said(asked.get("said"))      # only the list's own bar counts
         elif url.path == CHANGED_PATH:
             self._pass_on(asker)
-        elif url.path == CLOSE_PATH:
-            if asker is not None:
-                self.close_pane(asker)
         elif not row:
             return
         elif url.path == TABS_PATH:
@@ -988,34 +945,11 @@ class DocketWindow(QMainWindow):
             if news and asker is not None:
                 self._pass_on(asker)              # a review started, or a session connected, from a pane: the list should know
 
-    def close_pane(self, key: str) -> None:
-        """Close one pane and forget what was open in it: a terminal whose session has been ended.
-
-        Its panel is turned off with it, so that going back to the pull request does not start
-        the terminal again. A pull request left with no panel at all shows GitHub if that is
-        open, and its details if not.
-        """
-        view = self.panes.pop(key, None)
-        if view is None:
-            return
-        row, panel = view.property("row"), view.property("tab")
-        typing_there = self._has_keyboard(view)
-        shown_here = row is not None and panel in self.panels_of(row) and self._pane_of(row, panel)[0] == key
-        if shown_here:
-            left = self.layout_of(row).turned(panel, False)
-            if not left.panels:
-                left = replace(left, panels=(FIRST_PANEL if f"{FIRST_PANEL}:{row}" in self.panes else "details",))
-            self._set_layout(row, left)
-        if row is not None and row == self.row:
-            self.show_row(row)
-        elif row is None and key == self.current:
-            self._show_last()
-        self._discard(view, typing_there)
-
     def close_row(self) -> None:
         """Close every pane of the pull request on show, and go back to what was shown before it.
 
-        A review in a terminal carries on without its pane, and is there to come back to.
+        A review in a terminal carries on without its pane, and is there to come back to. With
+        nothing shown before it, the panels are put away and the list has the window to itself.
         """
         if self.current is None:
             return
@@ -1044,13 +978,12 @@ class DocketWindow(QMainWindow):
         _discard(view)
 
     def _show_last(self) -> None:
-        """Show what was shown most recently, or the welcome page when nothing is left."""
+        """Show what was shown most recently, or put the panels away when nothing is left."""
         key = next(reversed(self.panes), None)
         if key is None:
             self.current = self.row = None
             self._show_status(None)
             self._arrange()
-            self._refresh_toggles()
             self._refresh_bar()
             self._tell_list()
         elif self.panes[key].property("row") is None:
@@ -1071,11 +1004,12 @@ class DocketWindow(QMainWindow):
             self._discard(self.panes.pop(key))
 
     def _tell_list(self) -> None:
-        """Let the list mark the pull request on show and its panels, and those with panes kept open behind it."""
+        """Let the list mark the pull request on show and the panels of it you can see, and those with panes kept open behind it."""
+        self._told_panels = self.visible() if self.row is not None else []
         state = {
             "row": self.row,
             "tab": self.tab(),
-            "panels": self.shown() if self.row is not None else [],
+            "panels": self._told_panels,
             "rows": sorted({view.property("row") for view in self.panes.values() if view.property("row")}),
             "terminals": sorted(key.removeprefix("claude:") for key in self.panes if key.startswith("claude:")),
             "review": self.review.get(self.row) if self.row else None,
@@ -1101,7 +1035,7 @@ class DocketWindow(QMainWindow):
         view.page().setBackgroundColor(QColor(blank))
 
     def _tint_all(self) -> None:
-        for view in (self.list, self.welcome, *self.panes.values()):
+        for view in (self.list, *self.panes.values()):
             self._tint(view, view.property("side"))
         self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
         self._style_strip()                         # the list's page says its own new colours when it changes
@@ -1111,9 +1045,9 @@ class DocketWindow(QMainWindow):
 
     def _style_strip(self) -> None:
         """The strip is the colour of the list's page, with its words' colour and the line under it that its
-        top bar has, so the two read as one band across the window, whatever the desktop's own colours. Its
-        buttons are pictures in rounded squares, the list's filled in while the list is on show. The times
-        are a step quieter than the words before them, as on the row."""
+        top bar has, so the two read as one band across the window, whatever the desktop's own colours. The
+        list's button is a picture in a rounded square, filled in while the list is on show. The times are
+        a step quieter than the words before them, as on the row."""
         bar = self._list_bar
         around = bar["background"] if bar else QApplication.palette().color(QPalette.ColorRole.Window)
         words = bar["ink"] if bar and bar["ink"] else QApplication.palette().color(QPalette.ColorRole.WindowText)
@@ -1128,13 +1062,6 @@ class DocketWindow(QMainWindow):
             f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
         )
         self.list_toggle.setIcon(_sidebar(words))
-        # The Panels button is the same rounded square, with room for the small arrow that says it opens a menu.
-        self.panels_button.setStyleSheet(
-            "QToolButton { padding: 4px 14px 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
-            f"QToolButton:hover, QToolButton:pressed {{ background: {over.name()}; }}"
-            "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 3px; }"
-        )
-        self.panels_button.setIcon(_panes(words))
         self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
 
@@ -1161,15 +1088,14 @@ class DocketWindow(QMainWindow):
         """Make the strip as tall on the screen as the list's top bar is, and its colours the list's.
 
         The page measures its bar in its own pixels, which the list's zoom makes bigger or smaller on
-        the screen. The strip's buttons are sized to the height it is given, so they fit it however small.
+        the screen. The list's button is sized to the height it is given, so it fits it however small.
         """
         if self._list_bar is None:
             return
         height = max(round(self._list_bar["height"] * self.zoom["list"]), STRIP_LEAST)
         self.strip.setFixedHeight(height)
         picture = max(12, min(round(height * 0.36), 26))
-        for button in (self.list_toggle, self.panels_button):
-            button.setIconSize(QSize(picture, picture))
+        self.list_toggle.setIconSize(QSize(picture, picture))
         self._style_strip()
 
     def _ask_status(self) -> None:
@@ -1226,7 +1152,7 @@ class DocketWindow(QMainWindow):
 
     def _show_progress(self) -> None:
         view = self.github_view()
-        percent = view.property("loading") if view not in (None, self.welcome) else None
+        percent = view.property("loading") if view is not None else None
         self.progress.setValue(percent if isinstance(percent, int) and 0 < percent < 100 else 0)
 
     # -------------------------------------------------------------- zoom
@@ -1281,7 +1207,7 @@ class DocketWindow(QMainWindow):
         factor = _a_zoom(factor)
         changed = abs(factor - self.zoom[side]) > 0.004
         self.zoom[side] = factor
-        for view in (self.list, self.welcome, *self.panes.values()):
+        for view in (self.list, *self.panes.values()):
             if view.property("side") == side:
                 self._apply_zoom(view, side)
         if changed:
@@ -1296,8 +1222,7 @@ class DocketWindow(QMainWindow):
         """Everything beside the list: a strip over the panels, which are ADS tabs.
 
         The strip has the list's button, then where the pull request on show stands and for how
-        long, as its row in the list says them, and at the far end a menu that turns its panels on
-        and off.
+        long, as its row in the list says them.
         """
         strip = self.strip = QWidget()
         strip.setObjectName("strip")
@@ -1319,26 +1244,6 @@ class DocketWindow(QMainWindow):
         self.list_toggle.toggled.connect(self.toggle_list)
         row.addWidget(self.list_toggle)
         self.list_key = QShortcut(QKeySequence(Qt.Key.Key_F9), self, self.list_toggle.click)
-
-        # The panels' switches, in a menu under a picture of panes, beside the list's button: each tab has its
-        # own close button besides, so a row of switches is not needed.
-        self.panels_menu = QMenu(self)
-        self.toggles: dict[str, QAction] = {}
-        for panel, name in PANELS.items():
-            action = self.panels_menu.addAction(name)
-            action.setCheckable(True)
-            action.setToolTip(f"Show or hide {name} for this pull request")
-            action.triggered.connect(lambda on, panel=panel: self.toggle(panel, on))
-            self.toggles[panel] = action
-        self.panels_button = QToolButton()
-        self.panels_button.setMenu(self.panels_menu)
-        self.panels_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.panels_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.panels_button.setAutoRaise(True)
-        self.panels_button.setIconSize(QSize(18, 18))
-        self.panels_button.setToolTip("Panels: turn this pull request's GitHub, Claude and Details on or off")
-        self.panels_button.setAccessibleName("Panels")
-        row.addWidget(self.panels_button)
 
         rule = QFrame()
         rule.setFrameShape(QFrame.Shape.VLine)
@@ -1367,13 +1272,12 @@ class DocketWindow(QMainWindow):
         flag = ads.CDockManager.eConfigFlag
         ads.CDockManager.setConfigFlags(
             flag.AlwaysShowTabs                    # a panel alone in its place still has a tab to drag it by
-            | flag.AllTabsHaveCloseButton          # each one's switch, on its tab; none on the last one on
-            | flag.MiddleMouseButtonClosesTab      # as in a browser
             | flag.EqualSplitOnInsertion           # a panel dropped beside another shares the room evenly with it
             | flag.OpaqueSplitterResize            # the pages follow a divider as it moves
             | flag.DragPreviewShowsContentPixmap   # what is being dragged looks like what it is
             | flag.XmlCompressionEnabled           # a pull request's arrangement is then a few hundred bytes
-        )   # and nothing else: no buttons on a place for floating or closing it, nor any double click that floats
+        )   # and nothing else: no close button on a tab, no buttons on a place for floating or closing it, nor any
+            # double click that floats
         side = QWidget()
         self.dock_manager = ads.CDockManager(side)
         self.dock_manager.dockAreaCreated.connect(self._watch_area)
@@ -1388,9 +1292,7 @@ class DocketWindow(QMainWindow):
             dock.setProperty("panel", panel)
             content = self._github_panel() if panel == "github" else self.stacks[panel]
             dock.setWidget(content, ads.CDockWidget.eInsertMode.ForceNoScrollArea)   # a page scrolls itself
-            dock.setFeatures(MOVABLE | CLOSABLE)
-            dock.closeRequested.connect(lambda panel=panel: self.toggle(panel, False))
-            dock.viewToggled.connect(lambda _on, panel=panel: self._dock_turned(panel))
+            dock.setFeatures(MOVABLE)
             tab = dock.tabWidget()
             tab.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)     # its menu is for floating and closing
             tab.installEventFilter(self.keep_inside)
@@ -1401,7 +1303,9 @@ class DocketWindow(QMainWindow):
                 self.dock_manager.addDockWidget(centre, dock, first_place)
             self.docks[panel] = dock
         self.docks[FIRST_PANEL].setAsCurrentTab()
-        self._first_arrangement = self.dock_manager.saveState()  # tabs of one place, in order: where every pull request starts
+        # Tabs of one place, in order, GitHub in front: where every pull request starts.
+        self._first_arrangement = self.dock_manager.saveState()
+        self._first = _unsized(self._first_arrangement)
         self.slots: dict[str, QWidget] = dict(self.docks)
         self._watch_splitters()
         self._style_docks()
@@ -1512,39 +1416,18 @@ class DocketWindow(QMainWindow):
         layout.addWidget(self.stacks["github"], 1)
         return panel
 
-    def _refresh_toggles(self) -> None:
-        """Make the menu's switches those of the pull request on show: on for the panels on, and greyed out
-        for the last one on, which stays. With no pull request on show there is nothing to switch."""
-        can = self.panels_of(self.row)
-        shown = self.shown() if self.row is not None else []
-        self.panels_button.setEnabled(bool(can))
-        for panel, button in self.toggles.items():
-            button.setChecked(panel in shown)
-            button.setEnabled(panel in can and shown != [panel])
-            # A tab's close button is its switch: the last one on, and the welcome page's, have none.
-            closable = button.isEnabled() and panel in shown
-            wanted = MOVABLE | CLOSABLE if closable else MOVABLE
-            if self.docks[panel].features() != wanted:
-                self._arranging = True           # a tab redrawn without its close button is not one you closed
-                try:
-                    self.docks[panel].setFeatures(wanted)
-                finally:
-                    self._arranging = False
-        self.list_toggle.setChecked(not self.list.isHidden())
-        self._describe_list_toggle()
-
     def _refresh_bar(self) -> None:
-        """Make the strip describe the GitHub panel's pane. With the panel turned off, it has none to describe."""
-        view = self.github_view() or self.welcome
-        browsing = view is not self.welcome
+        """Make the strip describe the GitHub panel's pane. While it holds none, there is nothing to describe."""
+        view = self.github_view()
+        browsing = view is not None
         self.back.setEnabled(browsing and view.history().canGoBack())
         self.forward.setEnabled(browsing and view.history().canGoForward())
         self.reload.setEnabled(browsing)
         self.home.setEnabled(browsing and bool(view.property("home")))
         self.outside.setEnabled(browsing)
         self.close_action.setEnabled(self.current is not None)
-        url = view.url()
-        shown = url.toString() if browsing and url.scheme() in ("http", "https") else ""
+        url = view.url() if browsing else QUrl()
+        shown = url.toString() if url.scheme() in ("http", "https") else ""
         self.address.setText(shown)
         self.address.setCursorPosition(0)        # show the start of a long address, not its tail
         self.address.setToolTip(shown)
@@ -1582,7 +1465,7 @@ class DocketWindow(QMainWindow):
     def _browse(self, how: str) -> None:
         """Go back or forward, or reload, in the GitHub panel's pane."""
         view = self.github_view()
-        if view is not None and view is not self.welcome:
+        if view is not None:
             getattr(view, how)()
 
     def _open_outside(self) -> None:
@@ -1605,35 +1488,38 @@ class DocketWindow(QMainWindow):
             sizes = [int(size) for size in self._kept["splitter"]]
         except (KeyError, TypeError, ValueError, AttributeError):
             sizes = None
-        if sizes and len(sizes) == 2 and min(sizes) > 0 and self.restoreGeometry(geometry):
-            self.splitter.setSizes(sizes)
-        else:
+        if not (sizes and len(sizes) == 2 and min(sizes) > 0 and self.restoreGeometry(geometry)):
             screen = QApplication.primaryScreen().availableGeometry()
             self.resize(int(screen.width() * 0.92), int(screen.height() * 0.9))
-            self.splitter.setSizes([int(self.width() * LIST_SHARE), int(self.width() * (1 - LIST_SHARE))])
-        if self._kept.get("list") is False:
-            self._list_sizes = self.splitter.sizes()
-            self.list.setHidden(True)
+            sizes = [int(self.width() * LIST_SHARE), int(self.width() * (1 - LIST_SHARE))]
+        # Where the divider goes once something is beside the list. Until then the list has the window to itself,
+        # and so it is never put away to begin with, whatever it was left as.
+        self._sizes = sizes
+        self.splitter.setSizes(sizes)
 
     def _save_state(self, *, layout: bool) -> None:
-        """Write down the zoom, whether the list is put away, and each pull request's layout; and with
-        `layout` the window's size and the divider's place as well.
+        """Write down the zoom and how each pull request's panels are arranged; and with `layout` the
+        window's size and the divider's place as well.
 
-        The zoom and the layouts are saved the moment they change, so that they survive the window
-        being killed. The window's size is only read off it when it closes.
+        The zoom and the arrangements are saved the moment they change, so that they survive the window
+        being killed. The window's size is only read off it when it closes. The divider's place is
+        where it was while the list and the panels were both on show.
+
+        What older windows wrote down that means nothing now is left out: the tab each pull request
+        was left on before there were panels, and whether the list was put away.
         """
         if not self.remember:
             return
         self._save_soon.stop()
-        state = {key: value for key, value in self._kept.items() if key != "tabs"}
+        state = {key: value for key, value in self._kept.items() if key not in ("tabs", "list")}
         state.update(
             zoom=dict(self.zoom),
-            list=not self.list.isHidden(),
-            layouts={row: {"panels": list(kept.panels), "docking": kept.arrangement} for row, kept in self.layouts.items()},
+            layouts={row: {"docking": arrangement} for row, arrangement in self.arrangements.items()},
         )
         if layout:
             state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
-            state["splitter"] = self._list_sizes if self.list.isHidden() and self._list_sizes else self.splitter.sizes()
+            both = not self.list.isHidden() and not self.beside.isHidden()
+            state["splitter"] = self.splitter.sizes() if both or not self._sizes else self._sizes
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
             self._state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -1655,7 +1541,7 @@ class DocketWindow(QMainWindow):
         self._save_soon.stop()
         self._taking_back.stop()
         self._status_soon.stop()
-        for view in (self.list, self.welcome, *self.panes.values()):
+        for view in (self.list, *self.panes.values()):
             page = view.page()
             view.setPage(None)
             page.deleteLater()
@@ -1704,24 +1590,6 @@ def _house(colour: QColor) -> QIcon:
     return QIcon(picture)
 
 
-def _panes(colour: QColor) -> QIcon:
-    """Four panes in a square, the first filled in: the picture for the menu of a pull request's panels.
-    Drawn here, in the colour of the words around it, to sit beside the list's own picture."""
-    side = 64
-    picture = QPixmap(side, side)
-    picture.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(picture)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    shade = QColor(colour)
-    shade.setAlpha(110)
-    painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    for column, line in ((0, 0), (1, 0), (0, 1), (1, 1)):
-        painter.setBrush(shade if (column, line) == (0, 0) else Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRect(8 + column * 26, 8 + line * 26, 22, 22), 5, 5)
-    painter.end()
-    return QIcon(picture)
-
-
 def _sidebar(colour: QColor) -> QIcon:
     """A window with a pane down its left side, the usual picture for showing and hiding a sidebar.
     Drawn here, in the colour of the words around it, because themes name it in different ways."""
@@ -1741,6 +1609,11 @@ def _sidebar(colour: QColor) -> QIcon:
     painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
     painter.end()
     return QIcon(picture)
+
+
+def _unsized(state: QByteArray) -> str:
+    """ADS's record of an arrangement, as words, with the sizes of its places left out."""
+    return SIZES.sub("", bytes(qUncompress(state)).decode("utf-8", "replace"))
 
 
 def _css_colour(said) -> QColor | None:
@@ -1813,8 +1686,7 @@ def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:
     def finish() -> None:
         found["opened_beside"] = window.row is not None
         found["tab"] = window.tab()
-        found["panels"] = window.shown() if window.row is not None else []
-        found["can_have"] = window.panels_of(window.row)
+        found["panels"] = window.visible()
         found["github_address"] = window.github_view().url().toString()
         found["github_title"] = window.github_view().title()
         found["sizes"] = window.splitter.sizes()
@@ -1835,7 +1707,7 @@ def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:
     # A window of an ordinary size, whatever screen (or none) this runs on. It is not your layout to keep.
     window.remember = False
     window.resize(1680, 1000)
-    window.splitter.setSizes([int(1680 * LIST_SHARE), int(1680 * (1 - LIST_SHARE))])
+    window._sizes = [int(1680 * LIST_SHARE), int(1680 * (1 - LIST_SHARE))]       # once the pull request is beside the list
 
     def list_loaded(ok: bool) -> None:
         if found["list_loaded"]:

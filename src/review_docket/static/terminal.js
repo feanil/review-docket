@@ -18,6 +18,9 @@
   // In the desktop window this page is a pull request's Claude tab, and asks the window for things
   // by "going" to an address the window answers itself. In a browser it is a tab or window.
   const inDesktop = window.reviewDocketDesktop === true;
+  // A tab cannot be closed in the desktop window: a session that ends there leaves this page saying so,
+  // with the ways to carry it on, and no button to close it.
+  if (inDesktop) over.querySelector("[data-leave]")?.remove();
 
   // Colours for the sixteen named colours a terminal has. Claude Code picks most of its own
   // colours exactly; these are for the rest, and for whatever else runs in here.
@@ -373,17 +376,18 @@
     if (!response.ok) throw new Error((await response.text()).slice(0, 600) || `The app answered ${response.status}.`);
   }
 
-  // Leave this page: have the desktop window put the terminal away, or close the tab in a browser.
-  function leave() {
-    leaving = true;
-    if (inDesktop) {
-      location.assign("/shell/close");      // the window answers this by closing the terminal
-      return;
+  // Leave this page once the session has ended here: close the tab in a browser. In the desktop window
+  // the page is the pull request's Claude tab, which stays, and says where things stand. So does a
+  // tab the browser will not let a page close.
+  function leave(title = "This session has ended here", text = "It is kept. Resume it here, or carry on in the Claude desktop app.") {
+    if (!inDesktop) {
+      leaving = true;
+      window.close();
     }
-    window.close();
-    // A tab the browser will not let a page close is still here. Say where things stand.
     leaving = false;
-    finish("This session has ended here", "It is kept. Resume it here, or carry on in the Claude desktop app.");
+    // Anything the old terminal still says on its way out is not news: this page has said how it ended.
+    socket = null;
+    finish(title, text);
   }
 
   async function endHere() {
@@ -411,7 +415,7 @@
       finish("The Claude desktop app did not open the session", error.message);
       return;
     }
-    leave();
+    leave("This session has moved to the Claude desktop app", "Carry it on there, or resume it here instead.");
   }
 
   document.addEventListener("click", (event) => {

@@ -98,7 +98,7 @@ def test_sensitive_pull_requests_are_masked_until_asked_for(site):
     for path in ("/", "/pr/PR4", "/?group=repo", "/?group=stack", "/?group=advisory"):
         html = client.get(path).text
         assert "ghsa" not in html and "Secret fix" not in html, path
-    assert "1 sensitive pull request masked" in client.get("/").text
+    assert 'title="Show names: 1 sensitive pull request is masked"' in client.get("/").text    # said by the switch on the bar
 
     client.post("/sensitive", content="show=1", headers={"X-Requested-With": "fetch"})
     assert "Secret fix for the parser" in client.get("/").text
@@ -158,7 +158,7 @@ def test_moving_a_pull_request_to_another_lane_and_back(site):
     html = client.get("/").text
     blocked = html.split('id="lane-blocked"')[1].split('id="lane-stalled"')[0]
     assert "/pr/PR2" in blocked and "You moved this here" in blocked
-    assert "Let the rules decide" in client.get("/pr/PR2").text
+    assert '<span class="tag">moved by you</span>' in client.get("/pr/PR2").text
 
     client.post("/pr/PR2/lane", content="lane=", headers={"X-Requested-With": "fetch"})
     assert "/pr/PR2" in client.get("/").text.split('id="lane-not_started"')[1]
@@ -299,9 +299,22 @@ def test_pin_and_snooze_are_pictures_with_their_names_kept_for_those_who_cannot_
     client.post("/pr/PR2/pin", content="pinned=1", headers={"X-Requested-With": "fetch"})
     pinned = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert 'aria-label="Pin" aria-pressed="true" title="Unpin"' in pinned and '<svg class="icon icon-pin"' in pinned
-    # The same two buttons, the same way, in the pull request's details.
+
+
+def test_a_pull_requests_details_leave_pinning_snoozing_and_moving_to_its_row(site):
+    client, _, _ = site
     detail = client.get("/pr/PR2").text
-    assert '<svg class="icon icon-pin"' in detail and ">Pinned<" not in detail
+    for gone in ('action="/pr/PR2/pin"', 'action="/pr/PR2/lane"', 'class="pin"', 'class="snooze"', 'id="move-lane"',
+                 "Move to", "Let the rules decide", "standing-acts", "holds until someone next acts"):
+        assert gone not in detail, gone
+    # The row has all three: its pin, its snooze, and its lane marker's list of lanes.
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert 'action="/pr/PR2/pin"' in row and 'class="snooze"' in row and '<details class="move-menu">' in row
+    # A lane you chose is still said beside the lane in the details.
+    client.post("/pr/PR2/lane", content="lane=blocked", headers={"X-Requested-With": "fetch"})
+    assert '<span class="tag">moved by you</span>' in client.get("/pr/PR2").text
+    client.post("/pr/PR2/lane", content="lane=snoozed", headers={"X-Requested-With": "fetch"})
+    assert '<span class="tag">snoozed by you</span>' in client.get("/pr/PR2").text
 
 
 def test_a_pull_requests_details_are_a_page_that_can_stand_as_a_tab(site):

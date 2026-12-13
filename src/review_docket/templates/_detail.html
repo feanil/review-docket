@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, pin_button, snooze_button, start_form %}
+{% from "_parts.html" import court, start_form %}
 {% set view = detail.view %}
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}">
@@ -49,25 +49,6 @@
     </div>
     {% endif %}
     {% if status.notes %}<p class="standing-notes">{% for note in status.notes %}<span class="tag{% if note in ('checks failing', 'merge conflicts') %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}</p>{% endif %}
-
-    <div class="standing-acts">
-      {{ snooze_button(view.id, view.lane) }}
-      {{ pin_button(view.id, view.pinned) }}
-      <form method="post" action="/pr/{{ view.id }}/lane" data-async class="move">
-        <label for="move-lane">Move to</label>
-        <select id="move-lane" name="lane">
-          {% for lane in lane_order %}<option value="{{ lane }}"{% if lane == view.lane %} selected{% endif %}>{{ detail.lanes[lane] }}</option>{% endfor %}
-        </select>
-        <button type="submit">Move</button>
-      </form>
-      {% if detail.choice.lane and view.lane != "snoozed" %}
-      <form method="post" action="/pr/{{ view.id }}/lane" data-async>
-        <input type="hidden" name="lane" value="">
-        <button type="submit">Let the rules decide</button>
-      </form>
-      {% endif %}
-    </div>
-    <p class="fine">A lane you choose, Snoozed included, holds until someone next acts on the pull request.{% if snooze_span %} A snooze also ends by itself after {{ snooze_span }}.{% endif %}</p>
   </section>
 
   <section class="claude-panel" aria-label="Claude review">

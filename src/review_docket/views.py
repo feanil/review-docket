@@ -638,7 +638,6 @@ class ReadingView:
 class Detail:
     view: PrView
     row: sqlite3.Row
-    choice: PrState
     branch: str
     size: str
     reviews: list[tuple[str, str, str]]          # login, what they did, how long ago
@@ -742,7 +741,6 @@ def build_detail(
     return Detail(
         view=view,
         row=row,
-        choice=store.get(row["repo"], row["number"], sensitive=bool(row["is_sensitive"])),
         branch="" if hidden else f"{row['head_ref']} into {row['base_ref']}",
         size=f"+{row['additions'] or 0} −{row['deletions'] or 0} across {row['changed_files'] or 0} files, {row['commit_count'] or 0} commits",
         reviews=reviews,

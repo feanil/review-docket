@@ -321,10 +321,11 @@ def create_app(
             params = filters.params(**changes)
             return "/?" + urlencode(params) if params else "/"
 
-        template = "_board.html" if request.query_params.get("partial") == "1" else "board.html"
+        # A redraw of the list, for the page's script, carries what else on the page it has to bring up to date.
+        partial = request.query_params.get("partial") == "1"
         return templates.TemplateResponse(
             request,
-            template,
+            "_board.html" if partial else "board.html",
             {
                 "board": data,
                 "filters": filters,
@@ -333,6 +334,7 @@ def create_app(
                 "roles": ROLES,
                 "sync": manager.snapshot(data.last_sync),
                 "sessions_version": sessions_version()[0],
+                "partial": partial,
             },
         )
 
@@ -357,7 +359,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             template,
-            {"detail": data, "lane_order": LANES, "sessions_version": sessions_version()[0], "generation": manager.generation},
+            {"detail": data, "sessions_version": sessions_version()[0], "generation": manager.generation},
         )
 
     @app.get("/pr/{pr_id}/github")

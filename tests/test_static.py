@@ -25,11 +25,25 @@ def test_every_function_the_script_calls_is_defined_in_it():
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
-    for name in ("refreshBoard", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
+    for name in ("refreshBoard", "redrawMask", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
                  "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
                  "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow",
                  "send", "localItem", "refreshLocal"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
+
+
+def test_each_redraw_of_the_list_puts_the_masking_switch_it_brings_on_the_bar():
+    """The bar is drawn once, and the switch that masks sensitive pull requests is on it. A redraw brings a fresh one."""
+    assert 'const mask = document.getElementById("mask");' in SCRIPT
+    redraw = SCRIPT.split("async function refreshBoard() {")[1].split("\n  }\n")[0]
+    assert "board.innerHTML = html;\n    redrawMask();" in redraw
+    swap = SCRIPT.split("function redrawMask() {")[1].split("\n  }\n")[0]
+    assert 'board.querySelector("template#mask-fresh")' in swap and "fresh.remove();" in swap
+    assert "if (!mask || fresh.innerHTML === mask.innerHTML) return;" in swap      # an unchanged switch is left be
+    assert "mask.replaceChildren(fresh.content);" in swap
+    # A switch pressed from the keyboard keeps the keyboard once it is replaced.
+    assert swap.index("mask.contains(document.activeElement)") < swap.index("replaceChildren")
+    assert 'if (focused) mask.querySelector("button")?.focus();' in swap
 
 
 BESIDE = SCRIPT.split("---- beside the list")[1].split("---- the details")[0]
@@ -133,10 +147,21 @@ def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
     assert 'send(encoder.encode("\\x1b\\r"))' in TERMINAL_SCRIPT           # Shift+Enter: a new line, not "send"
     assert 'letter === "c"' in TERMINAL_SCRIPT and "copySelection()" in TERMINAL_SCRIPT
     assert "/terminal/close" in TERMINAL_SCRIPT and "/open`" in TERMINAL_SCRIPT
-    assert 'location.assign("/shell/close")' in TERMINAL_SCRIPT           # the desktop window closes the pane
     assert "location.assign(`/shell/row?${ask}`)" in TERMINAL_SCRIPT      # its link to the pull request's GitHub tab
     # A pane that is not on show reports no room. Fitting to that would have Claude redraw two columns wide.
     assert "document.hidden || screenBox.clientWidth < 120" in TERMINAL_SCRIPT
+
+
+def test_in_the_desktop_window_an_ended_session_stays_in_its_tab_saying_so():
+    """A tab cannot be closed there. The page says the session has ended, and offers to resume it, but not to close."""
+    assert "/shell/close" not in TERMINAL_SCRIPT
+    assert 'if (inDesktop) over.querySelector("[data-leave]")?.remove();' in TERMINAL_SCRIPT
+    leave = TERMINAL_SCRIPT.split("function leave(")[1].split("\n  }\n")[0]
+    assert "if (!inDesktop) {" in leave and "window.close();" in leave       # only a browser's tab or window is closed
+    assert "socket = null;" in leave and "finish(title, text);" in leave     # the old terminal's last words are not news
+    assert leave.index("leaving = false;") < leave.index("finish(title, text);")    # so that Resume here can connect again
+    moved = TERMINAL_SCRIPT.split("async function moveToDesktop() {")[1].split("\n  }\n")[0]
+    assert 'leave("This session has moved to the Claude desktop app"' in moved
 
 
 def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():

@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, pr_row, facet_list %}
+{% from "_parts.html" import court, pr_row, facet_list, mask_switch %}
 <div class="shell" data-sessions="{{ sessions_version }}">
   <nav class="rail" id="filters" aria-label="Filters">
     <ul class="plain">
@@ -26,17 +26,6 @@
     {{ facet_list("People", "author", board.facets.author, filters.author, link) }}
 
     <p class="keys-hint"><button type="button" class="quiet" data-keys title="Or press ?">Keyboard shortcuts</button></p>
-
-    <form method="post" action="/sensitive" class="sensitive" data-async>
-      <input type="hidden" name="show" value="{{ '0' if board.show_sensitive else '1' }}">
-      {% if board.show_sensitive %}
-      <p>Sensitive pull requests are named on this screen.</p>
-      <button type="submit">Mask them</button>
-      {% elif board.hidden_count %}
-      <p>{{ board.hidden_count }} sensitive pull request{{ '' if board.hidden_count == 1 else 's' }} masked.</p>
-      <button type="submit">Show names</button>
-      {% endif %}
-    </form>
   </nav>
 
   <main class="lanes">
@@ -102,3 +91,6 @@
     {% endfor %}
   </main>
 </div>
+{# The switch that masks sensitive pull requests is on the bar, which a redraw of the list leaves as it was.
+   A redraw brings a fresh one with it, counted with the rows, for the page's script to put on the bar. #}
+{% if partial %}<template id="mask-fresh">{{ mask_switch(board) }}</template>{% endif %}

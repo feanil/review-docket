@@ -10,6 +10,7 @@
   const syncBox = document.getElementById("sync");
   const syncText = document.getElementById("sync-text");
   const notice = document.getElementById("notice");
+  const mask = document.getElementById("mask");      // where the switch that masks sensitive pull requests goes
   // The desktop window says so when a page is inside it. The window marks the page as well, before
   // anything is drawn; this is for a page that was drawn before the window could.
   const inDesktop = window.reviewDocketDesktop === true;
@@ -42,11 +43,25 @@
     const choosing = open?.closest(".row")?.dataset.id;
     const kind = open?.classList.contains("move-menu") ? ".move-menu" : ".review-menu";
     board.innerHTML = html;
+    redrawMask();
     if (choosing) rowOf(choosing)?.querySelector(kind)?.setAttribute("open", "");
     restoreGroups();
     markBeside();
     tellReview();
     if (cursor) setCursor(rowOf(cursor), false);
+  }
+
+  // The switch that masks sensitive pull requests is on the bar, which is drawn once. Each redraw of the
+  // list brings a fresh one, counted with the rows, to put in its place: names shown or masked from this
+  // page or another, or a sync that brings the first sensitive pull request, show on it as on the rows.
+  function redrawMask() {
+    const fresh = board.querySelector("template#mask-fresh");
+    if (!fresh) return;
+    fresh.remove();
+    if (!mask || fresh.innerHTML === mask.innerHTML) return;
+    const focused = mask.contains(document.activeElement);
+    mask.replaceChildren(fresh.content);
+    if (focused) mask.querySelector("button")?.focus();      // a switch that had the keyboard keeps it
   }
 
   // Redrawing part of the page while a button in it is held down would swallow the click.

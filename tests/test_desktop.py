@@ -253,16 +253,6 @@ def details(pr: str) -> str:
     return f"{BASE}/pr/{pr}"
 
 
-def switched_on(window) -> list[str]:
-    """The panels whose switches in the Panels menu are on."""
-    return [panel for panel, switch in window.toggles.items() if switch.isChecked()]
-
-
-def switchable(window) -> list[str]:
-    """The panels whose switches can be used: not the last one on, nor any with no pull request on show."""
-    return [panel for panel, switch in window.toggles.items() if switch.isEnabled()]
-
-
 def on_show(window) -> list[str]:
     """The panels the window has on beside the list, by what ADS has open: in front, or behind another as a tab."""
     return [panel for panel, dock in window.docks.items() if not dock.isClosed()]
@@ -271,6 +261,15 @@ def on_show(window) -> list[str]:
 def in_front(window) -> list[str]:
     """The panels you can see: those on, and in front of any other in their place."""
     return [panel for panel, dock in window.docks.items() if not dock.isClosed() and dock.isVisible()]
+
+
+def tab_order(window, panel: str = "github") -> list[str]:
+    """The panels that are tabs of one panel's place, in the order of their tabs."""
+    area = window.docks[panel].dockAreaWidget()
+    return [area.dockWidget(index).property("panel") for index in range(area.dockWidgetsCount())]
+
+
+ALL = ["github", "claude", "details"]
 
 
 def asking(page, qt=None):
@@ -317,19 +316,65 @@ def test_the_window_has_the_list_on_the_left_and_a_pull_requests_panels_on_the_r
         assert window.splitter.count() == 2
         assert window.splitter.widget(0) is window.list
         # Beside it, the panels: tabs in a dock manager of their own, so that arranging them never moves the list.
-        assert window.dock_manager.parentWidget() is window.splitter.widget(1)
-        assert list(window.docks) == ["github", "claude", "details"] and window.slots == window.docks
+        assert window.splitter.widget(1) is window.beside and window.dock_manager.parentWidget() is window.beside
+        assert list(window.docks) == ALL and window.slots == window.docks
         assert all(together(window, "github", panel) for panel in ("claude", "details"))     # one place, to begin with
         assert window.list.url().toString().rstrip("/") == BASE
         assert window.profile.persistentStoragePath().startswith(str(tmp_path))    # kept with this machine's data
-        # Before anything is opened: the welcome page in the GitHub panel, and no switch to use but the list's.
-        assert window.view() is window.welcome and window.current is None and window.row is None and window.panes == {}
-        assert window.github_view() is window.welcome and on_show(window) == ["github"] and window.tab() is None
-        assert switched_on(window) == [] and switchable(window) == []
-        assert window.list_toggle.isChecked() and window.list_toggle.isEnabled()
+        # Before anything is opened the list has the window to itself: nothing is beside it, not even a placeholder.
+        assert window.beside.isHidden() and not window.list.isHidden()
+        assert window.view() is window.list and window.current is None and window.row is None and window.panes == {}
+        assert window.github_view() is None and window.tab() is None and window.visible() == []
+        assert window.list_toggle.isChecked()
         assert window.address.isReadOnly() and window.address.text() == ""
         assert not any(action.isEnabled() for action in (window.back, window.forward, window.reload, window.home, window.close_action))
+        window.show_row("PR1")
+        assert not window.beside.isHidden() and window.view() is window.panes["github:PR1"]
     finally:
+        window.release()
+
+
+@needs_qt
+def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_once_none_is_left(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        window.resize(1000, 600)
+        window._sizes = [400, 600]                       # where the divider was left last time
+        window.show()
+        qt.processEvents()
+        assert window.beside.isHidden() and window.splitter.sizes()[1] == 0 and window.splitter.sizes()[0] > 900
+        # F9 cannot put the list away with nothing beside it: the window would be empty.
+        window.list_key.activated.emit()
+        qt.processEvents()
+        assert not window.list.isHidden() and window.list_toggle.isChecked()
+
+        window.show_row("PR1")                           # chosen in the list: the panels come, the divider where it was
+        qt.processEvents()
+        assert not window.beside.isHidden() and window.splitter.sizes()[0] == 400
+        window.splitter.setSizes([300, 700])             # moved, then the pull request closed
+        qt.processEvents()
+        window.close_row()
+        qt.processEvents()
+        assert window.beside.isHidden() and window.splitter.sizes()[1] == 0
+        window.show_row("PR2")
+        qt.processEvents()
+        assert window.splitter.sizes()[0] == 300         # back where it was moved to
+
+        # With the list put away, closing the last pull request brings the list back.
+        window.toggle_list(False)
+        assert window.list.isHidden()
+        window.close_row()
+        qt.processEvents()
+        assert window.beside.isHidden() and not window.list.isHidden() and window.list_toggle.isChecked()
+        window.show_row("PR3")
+        qt.processEvents()
+        assert window.splitter.sizes()[0] == 300
+        # A link followed out of the list brings the panels too, to show it.
+        window.close_row()
+        window.show_other("https://example.invalid/docs")
+        assert not window.beside.isHidden() and window.current == "(other)"
+    finally:
+        window.close()
         window.release()
 
 
@@ -342,37 +387,37 @@ def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_panel_that_is_pu
         window.activateWindow()
         qt.processEvents()
         assert has_keyboard(window, window.list)
-        # You click in the address to copy it, then turn the GitHub panel off. Hidden while it held
-        # the keyboard, the strip would pass it on as the Tab key does, into some page's first box.
+        # You click in the address to copy it, then bring the details in front of GitHub. Hidden while it
+        # held the keyboard, the strip would pass it on as the Tab key does, into some page's first box.
         window.show_row("PR1", "details")
         window.show_row("PR1", "github")
         window.address.setFocus()
         assert window.focusWidget() is window.address
-        window.toggle("github", False)
-        assert on_show(window) == ["details"] and has_keyboard(window, window.view())
+        window.show_row("PR1", "details")
+        assert in_front(window) == ["details"] and has_keyboard(window, window.view())
 
-        # A terminal you were typing in is ended and its pane goes: the same, for the same reason.
-        window.learn("PR1", SESSION)
-        window.show_row("PR1", "claude")
-        assert has_keyboard(window, window.panes[CLAUDE])
-        window.close_pane(CLAUDE)
-        assert on_show(window) == ["details"] and has_keyboard(window, window.view())
-        # And a pull request closed with Ctrl+W from inside one of its panels.
+        # A pull request closed with Ctrl+W from inside one of its panels.
         window.show_row("PR2")
         window.view().setFocus()
         window.close_row()
         assert window.row == "PR1" and has_keyboard(window, window.view())
         # Closed from the list, the keyboard stays with the list.
+        window.show_row("PR2")
         window.list.setFocus()
         window.close_row()
-        assert window.current is None and has_keyboard(window, window.list)
+        assert window.row == "PR1" and has_keyboard(window, window.list)
+        # And the last one closed from inside it: the panels are put away, and the keyboard goes to the list.
+        window.view().setFocus()
+        assert has_keyboard(window, window.view())
+        window.close_row()
+        assert window.current is None and window.beside.isHidden() and has_keyboard(window, window.list)
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp_path):
+def test_a_pull_request_opens_with_all_three_tabs_github_in_front_and_each_page_is_made_when_first_seen(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
 
     window = a_window(tmp_path)
@@ -382,20 +427,22 @@ def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp
         assert (window.row, window.tab(), window.current) == ("PR1", "github", "github:PR1")
         assert isinstance(first.page(), GitHubPage) and first.page().requestedUrl().toString() == github("PR1")
         assert first.page().profile() is window.list.page().profile()               # one sign-in for all of them
-        # GitHub alone. The last panel cannot go; the others can come, Claude with no review included.
-        assert on_show(window) == switched_on(window) == ["github"] and switchable(window) == ["claude", "details"]
+        # All three, as tabs of one place in this order, with GitHub in front.
+        assert on_show(window) == ALL and tab_order(window) == ALL and window.visible() == ["github"]
         assert window.reload.isEnabled() and window.close_action.isEnabled()
-
-        # Its details are this app's own page about it, in a pane of its own. Nothing was loaded for it until now.
+        # Only GitHub's page is made. The others wait, with a blank in their place, until their tabs come to the front.
         assert list(window.panes) == ["github:PR1"]
+        assert window.stacks["details"].currentWidget() is window.blanks["details"]
+        assert window.stacks["claude"].currentWidget() is window.blanks["claude"]
+
+        # Its details are this app's own page about it, in a pane of its own.
         window.show_row("PR1", "details")
         page = window.view().page()
         assert (window.row, window.tab(), window.side()) == ("PR1", "details", "details")
         assert isinstance(page, AppPage) and page.requestedUrl().toString() == details("PR1")
         assert [script.name() for script in page.scripts().toList()] == ["review-docket-desktop"]
-        # A tab beside GitHub's, in front of it, not in its place: GitHub's is the very pane that was there, with its strip.
-        assert on_show(window) == switched_on(window) == ["github", "details"] and switchable(window) == ["github", "claude", "details"]
-        assert together(window, "github", "details")
+        # In front of GitHub's tab: GitHub's is the very pane that was there, with its strip.
+        assert on_show(window) == ALL and together(window, "github", "details") and window.visible() == ["details"]
         assert window.github_view() is first and window.reload.isEnabled()
         assert list(window.panes) == ["github:PR1", "details:PR1"]                  # most recently in front last
 
@@ -403,74 +450,50 @@ def test_a_pull_request_opens_on_github_and_other_panels_join_it_as_tabs(qt, tmp
         first.setProperty("left_as", "files changed, with a comment half written")
         window.show_row("PR1", "github")
         assert window.view() is first and first.property("left_as") == "files changed, with a comment half written"
-        assert on_show(window) == ["github", "details"] and window.docks["github"].isCurrentTab()
-        assert not window.docks["details"].isCurrentTab()
+        assert window.docks["github"].isCurrentTab() and not window.docks["details"].isCurrentTab()
         assert list(window.panes) == ["details:PR1", "github:PR1"]
+        # The next pull request has all three too, and only its GitHub page is made.
+        window.show_row("PR2")
+        assert on_show(window) == ALL and window.visible() == ["github"] and "details:PR2" not in window.panes
+        assert window.stacks["details"].currentWidget() is window.blanks["details"]  # not PR1's, left behind it
     finally:
         window.release()
 
 
 @needs_qt
-def test_a_panel_turned_off_keeps_its_page_and_the_last_one_stays(qt, tmp_path):
-    window = a_window(tmp_path)
-    try:
-        window.show_row("PR1", "details")
-        detail = window.view()
-        window.toggle("details", False)
-        assert on_show(window) == switched_on(window) == ["github"] and window.tab() == "github"
-        assert "details:PR1" in window.panes                                          # put away, not closed
-        window.toggle("details", True)
-        assert window.view() is detail and window.tab() == "details"
-
-        # Turned off from the front, the next one on show comes forward. The last one on stays on.
-        window.toggle("github", False)
-        assert on_show(window) == ["details"] and switchable(window) == ["github", "claude"]
-        window.toggle("details", False)
-        assert on_show(window) == switched_on(window) == ["details"]
-        # Claude can be turned on with no review: see the tests of its panel below.
-        window.toggle("claude", True)
-        assert on_show(window) == ["claude", "details"] and window.tab() == "claude"
-    finally:
-        window.release()
-
-
-@needs_qt
-def test_with_the_github_panel_off_its_strip_has_nothing_to_act_on(qt, tmp_path):
+def test_before_its_github_page_is_made_the_github_strip_has_nothing_to_act_on(qt, tmp_path):
     window = a_window(tmp_path)
     try:
         window.show_row("PR2")                       # a GitHub pane, left in the GitHub panel's stack
-        window.show_row("PR1", "details")
-        window.toggle("github", False)
-        assert window.github_view() is None and window.docks["github"].isClosed()
+        window.show_row("PR1", "details")            # straight to the details: PR1's GitHub page is not made yet
+        assert window.github_view() is None and "github:PR1" not in window.panes
         assert not any(action.isEnabled() for action in (window.back, window.forward, window.reload, window.home, window.outside))
         assert window.close_action.isEnabled() and window.address.text() == ""
         window.go_home()
-        window._browse("reload")                     # asked anyway, nothing happens to a page you cannot see
+        window._browse("reload")                     # asked anyway, nothing happens to a page that is not there
+        assert window.panes["github:PR2"].page().requestedUrl().toString() == github("PR2")
     finally:
         window.release()
 
 
 @needs_qt
-def test_each_pull_request_comes_back_with_its_own_panels_and_the_one_you_were_in_at_the_front(qt, tmp_path):
+def test_each_pull_request_comes_back_with_the_panel_you_were_in_at_the_front(qt, tmp_path):
     window = a_window(tmp_path)
     try:
         window.show_row("PR1", "details")
-        window.show_row("PR2")                       # never opened before: GitHub alone
-        assert on_show(window) == ["github"]
+        window.show_row("PR2")                       # never opened before: GitHub in front
+        assert window.tab() == "github" and window.visible() == ["github"]
         left = window.view()
 
         window.show_row("PR1")                       # no panel named, as when its title is chosen in the list
-        assert on_show(window) == ["github", "details"] and window.tab() == "details"
+        assert window.tab() == "details" and window.visible() == ["details"]
         window.show_row("PR2")
-        assert on_show(window) == ["github"] and window.view() is left
-
-        # A switch used with the pointer is what the pull request is then left with.
-        window.toggle("details", True)
-        assert on_show(window) == ["github", "details"] and window.tab() == "details"
+        assert window.tab() == "github" and window.view() is left
+        window.show_row("PR2", "details")
         window.show_row("PR2", "github")             # then back to GitHub, in front
         window.show_row("PR1")
         window.show_row("PR2")
-        assert on_show(window) == ["github", "details"] and window.tab() == "github"
+        assert window.tab() == "github" and on_show(window) == ALL
     finally:
         window.release()
 
@@ -562,11 +585,16 @@ def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path)
         qt.processEvents()
         assert together(window, "github", "details") and in_front(window) == ["details"]     # tabs, to begin with
 
-        # Put below GitHub, as a drag would.
+        # Put below GitHub, as a drag would. The place it left shows the tab that was beside it, Claude's;
+        # the details are still the panel you are in.
         window.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
         qt.processEvents()
-        assert under(window, "github", "details") and in_front(window) == ["github", "details"]
-        assert window.layout_of("PR1").arrangement                              # noted as it moved
+        assert under(window, "github", "details") and in_front(window) == ["claude", "details"]
+        assert window.tab() == "details" and list(window.panes)[-1] == "details:PR1"
+        assert window.arrangement_of("PR1")                                    # noted as it moved
+        window.show_row("PR1", "github")
+        qt.processEvents()
+        assert in_front(window) == ["github", "details"]
 
         window.show_row("PR2", "details")                                      # another pull request: its own
         qt.processEvents()
@@ -575,20 +603,20 @@ def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path)
         qt.processEvents()
         assert under(window, "github", "details") and in_front(window) == ["github", "details"]
 
-        # A panel turned on comes where it last was: as one of GitHub's tabs, never having been anywhere else.
+        # Claude, never moved, is still one of GitHub's tabs.
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
         qt.processEvents()
-        assert on_show(window) == ["github", "claude", "details"] and together(window, "github", "claude")
-        assert in_front(window) == ["claude", "details"]
+        assert on_show(window) == ALL and together(window, "github", "claude")
+        assert in_front(window) == ["claude", "details"] and window.visible() == ["claude", "details"]
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_a_panel_turned_on_where_it_had_a_place_of_its_own_gets_a_fair_share_of_the_room(qt, tmp_path):
-    """ADS gives a place it shows again the size it had, which for one put back by an arrangement can be a sliver."""
+def test_a_panel_an_older_arrangement_had_turned_off_comes_back_with_a_fair_share_of_the_room(qt, tmp_path):
+    """Panels could once be turned off. ADS gives a place it shows again the size it had, which for one put back by an arrangement can be a sliver."""
     import PySide6QtAds as ads
 
     window = a_shown_window(qt, tmp_path)
@@ -599,17 +627,17 @@ def test_a_panel_turned_on_where_it_had_a_place_of_its_own_gets_a_fair_share_of_
         window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["claude"], window.docks["github"].dockAreaWidget())
         qt.processEvents()
         assert beside(window, "github", "claude")
-        # Each step a moment after the last, as with a person at the controls: the window has redrawn
-        # in between, and so what it writes down of an arrangement is what was on the screen.
-        window.toggle("claude", False)                   # its place is emptied, and kept for it
+        # As a window from before would have written it down: Claude turned off, its place emptied and kept for it.
+        # Each step a moment after the last, as with a person at the controls: the window has redrawn in between.
+        window.docks["claude"].toggleView(False)
         qt.processEvents()
+        window.arrangements["PR1"] = bytes(window.dock_manager.saveState().toBase64()).decode()
+        window._arranged_for = None                     # what is on show now is not PR1's to note
         window.show_row("PR2")
         qt.processEvents()
         window.show_row("PR1")                           # the arrangement it was left with, put back
         qt.processEvents()
-        window.toggle("claude", True)
-        qt.processEvents()
-        assert beside(window, "github", "claude")
+        assert on_show(window) == ALL and beside(window, "github", "claude")
         assert place(window, "claude").width() >= window.dock_manager.width() // 3
     finally:
         window.close()
@@ -632,13 +660,13 @@ def test_a_panel_is_never_floated_out_of_the_window(qt, tmp_path):
         # Let go outside the window, a panel stays where it was.
         drop(window, "claude", None, outside=window.rect().bottomRight() * 2)
         assert not window.docks["claude"].isFloating() and not window.dock_manager.floatingWidgets()
-        assert together(window, "github", "claude") and on_show(window) == ["github", "claude"]
+        assert together(window, "github", "claude") and on_show(window) == ALL
         # And one that gets out anyway is put back once it is let go of, still on.
         window.dock_manager.addDockWidgetFloating(window.docks["claude"])
         assert window.docks["claude"].isFloating()
         QTest.qWait(400)
         assert not window.docks["claude"].isFloating() and not window.dock_manager.floatingWidgets()
-        assert on_show(window) == ["github", "claude"] and together(window, "github", "claude")
+        assert on_show(window) == ALL and together(window, "github", "claude")
     finally:
         window.close()
         window.release()
@@ -712,7 +740,7 @@ def test_a_panel_dragged_by_its_tab_goes_beside_below_or_in_with_another_and_sta
         drop(window, "details", ads.DockWidgetArea.BottomDockWidgetArea, onto="github")
         assert under(window, "github", "details") and beside(window, "github", "claude")
         assert in_front(window) == ["github", "claude", "details"]
-        assert window.layout_of("PR1").arrangement                              # noted, for this pull request
+        assert window.arrangement_of("PR1")                                     # noted, for this pull request
         drop(window, "details", ads.DockWidgetArea.CenterDockWidgetArea, onto="claude")
         assert together(window, "claude", "details") and window.tab() == "details"     # in front of its new place
         assert not any(dock.isFloating() for dock in window.docks.values()) and on_show(window) == ["github", "claude", "details"]
@@ -761,19 +789,17 @@ def test_each_panel_has_a_tab_with_its_name_readable_whatever_the_theme(qt, tmp_
 
 
 @needs_qt
-def test_a_tabs_close_button_and_middle_click_turn_it_off_and_the_last_one_has_neither(qt, tmp_path):
+def test_no_tab_can_be_closed_by_a_button_or_a_middle_click(qt, tmp_path):
+    import PySide6QtAds as ads
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QCursor
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QAbstractButton
 
-    from review_docket.desktop import CLOSABLE
-
-    def close_button(panel: str):
-        return window.docks[panel].tabWidget().findChild(QAbstractButton, "tabCloseButton")
+    closable = ads.CDockWidget.DockWidgetFeature.DockWidgetClosable
 
     def middle_click(panel: str) -> None:
-        """ADS closes a tab only if the pointer is still on it when the button comes up, so it is put there."""
+        """ADS would close a tab only if the pointer is still on it when the button comes up, so it is put there."""
         tab = window.docks[panel].tabWidget()
         QCursor.setPos(tab.mapToGlobal(tab.rect().center()))
         QTest.mouseClick(tab, Qt.MouseButton.MiddleButton)
@@ -781,25 +807,17 @@ def test_a_tabs_close_button_and_middle_click_turn_it_off_and_the_last_one_has_n
 
     window = a_shown_window(qt, tmp_path)
     try:
-        window.show_row("PR1")
-        assert not window.docks["github"].features() & CLOSABLE and close_button("github").isHidden()   # the last one on
         window.show_row("PR1", "details")
-        assert all(window.docks[panel].features() & CLOSABLE for panel in ("github", "details"))
-        assert not close_button("github").isHidden() and not close_button("details").isHidden()
-
-        close_button("details").click()                                       # its close button, as its switch
-        qt.processEvents()
-        assert on_show(window) == switched_on(window) == ["github"] and window.layout_of("PR1").panels == ("github",)
-        assert "details:PR1" in window.panes and close_button("github").isHidden()
+        for panel, dock in window.docks.items():
+            assert not dock.features() & closable
+            button = dock.tabWidget().findChild(QAbstractButton, "tabCloseButton")
+            assert button is None or button.isHidden()
+        middle_click("details")
         middle_click("github")
-        assert on_show(window) == ["github"]                                   # the last one on stays
-        window.show_row("PR2")
-        window.show_row("PR1")
-        assert on_show(window) == ["github"]                                   # and it stays off
-
-        window.show_row("PR1", "details")
-        middle_click("github")                                                 # as in a browser
-        assert on_show(window) == ["details"] and window.tab() == "details"
+        assert on_show(window) == ALL and window.tab() == "details"
+        # Nor does a place have a button that closes its tabs.
+        strip = window.docks["github"].dockAreaWidget().titleBar()
+        assert not any(button.isVisible() for button in strip.findChildren(QAbstractButton) if "close" in button.objectName().lower())
     finally:
         window.close()
         window.release()
@@ -809,6 +827,8 @@ def test_a_tabs_close_button_and_middle_click_turn_it_off_and_the_last_one_has_n
 def test_a_tab_brought_to_the_front_is_the_pane_in_front_and_takes_the_keyboard_from_the_one_it_covers(qt, tmp_path):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
+
+    from review_docket.desktop import START
 
     window = a_shown_window(qt, tmp_path)
     try:
@@ -832,47 +852,57 @@ def test_a_tab_brought_to_the_front_is_the_pane_in_front_and_takes_the_keyboard_
         window.show_row("PR2")
         window.show_row("PR1")
         assert window.tab() == "github" and in_front(window) == ["github"]
+
+        # A tab chosen for the first time has its page made then, and not before.
+        assert f"{START}PR1" not in window.panes
+        QTest.mouseClick(window.docks["claude"].tabWidget(), Qt.MouseButton.LeftButton)
+        qt.processEvents()
+        assert window.current == f"{START}PR1" and window.stacks["claude"].currentWidget() is window.panes[f"{START}PR1"]
+        assert window.panes[f"{START}PR1"].page().requestedUrl().toString() == f"{BASE}/pr/PR1/claude"
     finally:
         window.close()
         window.release()
 
 
 @needs_qt
-def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
+def test_arrangements_are_remembered_from_one_run_to_the_next(qt, tmp_path):
     import PySide6QtAds as ads
-
-    from review_docket.desktop import Layout
 
     first = a_shown_window(qt, tmp_path)
     first.show_row("PR1", "details")
     first.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, first.docks["details"], first.docks["github"].dockAreaWidget())
     qt.processEvents()
-    first.show_row("PR2")
+    first.show_row("PR2")                            # left as it started, tabs of one place: nothing to remember
     first.show_row("PR3", "details")
-    first.toggle("details", False)                   # back to GitHub alone, never arranged: nothing to remember
+    first.show_row("PR2")                            # PR3 left with its details in front of GitHub: remembered
+    assert "PR3" in first.arrangements
+    first.show_row("PR3", "github")
+    first.show_row("PR2")                            # and then as it started: forgotten again
     first._save_state(layout=False)                  # as it would be a moment later
     # Written down as it happens, so that it survives the window being killed.
     kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-    assert list(kept["layouts"]) == ["PR1"] and kept["layouts"]["PR1"]["panels"] == ["github", "details"]
-    assert kept["layouts"]["PR1"]["docking"] == first.layout_of("PR1").arrangement != ""
+    assert list(kept["layouts"]) == ["PR1"] and kept["layouts"]["PR1"] == {"docking": first.arrangement_of("PR1")}
+    assert first.arrangement_of("PR1") != ""
+    first.close()
     first.release()
 
     again = a_shown_window(qt, tmp_path)
     try:
-        assert list(again.layouts) == ["PR1"] and again.layouts["PR1"].panels == ("github", "details")
+        assert list(again.arrangements) == ["PR1"]
         again.show_row("PR1")
         qt.processEvents()
-        assert on_show(again) == ["github", "details"] and under(again, "github", "details")
+        assert on_show(again) == ALL and under(again, "github", "details")
+        # The details, in view in a place of their own, have their page made at once; Claude, behind GitHub, not yet.
         assert again.panes["details:PR1"].page().requestedUrl().toString() == details("PR1")
+        assert again.visible() == ["github", "details"] and "claude" not in {view.property("tab") for view in again.panes.values()}
         again.show_row("PR2")
-        assert on_show(again) == ["github"]
+        assert together(again, "github", "details")
     finally:
         again.close()
         again.release()
 
-    # A damaged note of them is ignored, not fatal, and a panel that does not exist is left out. Widths
-    # written down before the docks, and Qt's own docks' arrangement after, mean nothing to ADS; the
-    # panels they went with still count.
+    # A damaged note of them is ignored, not fatal. Widths written down before the docks, and Qt's own docks'
+    # arrangement after, mean nothing to ADS, and nor do the panels once turned on: every pull request has all three.
     (tmp_path / "desktop" / "window.json").write_text(json.dumps({"layouts": {
         "PR1": {"panels": ["wiki"]}, "PR2": 7, "PR3": {"panels": ["details", "wiki"], "docking": 5},
         "PR4": {"panels": ["github"]}, "PR5": {"panels": "details"},
@@ -880,61 +910,61 @@ def test_layouts_are_remembered_from_one_run_to_the_next(qt, tmp_path):
         "PR7": {"panels": ["github", "details"], "docking": "not base64 at all!"},
         "PR8": {"panels": ["github", "details"], "docking": "AAAA"},
         "PR9": {"panels": ["github", "details"], "arrangement": "AAAA/wAAAAD9AAAAAQ=="},
+        "PR10": {"docking": "AAAB"},
     }}))
     fresh = a_shown_window(qt, tmp_path)
     try:
-        assert fresh.layouts == {
-            "PR3": Layout(("details",)), "PR6": Layout(("github", "details")), "PR7": Layout(("github", "details")),
-            "PR8": Layout(("github", "details"), "AAAA"), "PR9": Layout(("github", "details")),
-        }
+        assert fresh.arrangements == {"PR8": "AAAA", "PR10": "AAAB"}
         fresh.show_row("PR8")                        # something ADS cannot make sense of: tabs of one place, as at first
         qt.processEvents()
-        assert on_show(fresh) == ["github", "details"] and together(fresh, "github", "details")
+        assert on_show(fresh) == ALL and tab_order(fresh) == ALL and fresh.tab() == "github"
     finally:
         fresh.close()
         fresh.release()
     (tmp_path / "desktop" / "window.json").write_text('{"layouts": ["PR1"]}')
     fresh = a_window(tmp_path)
-    assert fresh.layouts == {}
+    assert fresh.arrangements == {}
     fresh.release()
 
 
 @needs_qt
-def test_the_tab_each_pull_request_was_left_on_before_the_panels_still_counts(qt, tmp_path):
+def test_what_a_window_from_before_the_panels_wrote_down_keeps_its_zoom_and_nothing_else(qt, tmp_path):
     """Before the panels there were tabs. Details was History for a day, and Claude was Review."""
-    from review_docket.desktop import Layout
-
     (tmp_path / "desktop").mkdir()
     (tmp_path / "desktop" / "window.json").write_text(
         '{"zoom": {"list": 1.25, "github": 1.1, "claude": 1.0, "history": 1.5},'
-        ' "tabs": {"PR1": "history", "PR2": "review", "PR3": "details", "PR4": "github", "PR5": "wiki", "PR6": 7}}'
+        ' "tabs": {"PR1": "history", "PR2": "review", "PR3": "details", "PR4": "github"}, "list": false}'
     )
     window = a_window(tmp_path)
     try:
         assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.5}
-        assert window.layouts == {"PR1": Layout(("details",)), "PR2": Layout(("claude",)), "PR3": Layout(("details",))}
+        assert window.arrangements == {}
+        # The list was put away when the window last closed. Nothing is beside it now, so it is on show.
+        assert not window.list.isHidden() and window.list_toggle.isChecked()
         window.show_row("PR1")
-        assert on_show(window) == ["details"] and window.view().zoomFactor() == pytest.approx(1.5)
-        # Written down again, it is as layouts, and the tabs are gone.
-        window.show_row("PR4", "details")
+        assert window.tab() == "github"
+        window.show_row("PR1", "details")
+        assert window.view().zoomFactor() == pytest.approx(1.5)
+        # Written down again, the tabs and the list's state are gone.
+        window.show_row("PR4")
+        window._save_state(layout=False)
         kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-        assert "tabs" not in kept and set(kept["layouts"]) == {"PR1", "PR2", "PR3", "PR4"}
-        assert kept["layouts"]["PR4"]["panels"] == ["github", "details"]
+        assert "tabs" not in kept and "list" not in kept and list(kept["layouts"]) == ["PR1"]
         assert "history" not in kept["zoom"] and kept["zoom"]["details"] == 1.5
     finally:
         window.release()
 
 
 @needs_qt
-def test_only_so_many_layouts_are_remembered(qt, tmp_path, monkeypatch):
+def test_only_so_many_arrangements_are_remembered(qt, tmp_path, monkeypatch):
     from review_docket import desktop
 
     monkeypatch.setattr(desktop, "KEPT_LAYOUTS", 2)
     window = a_window(tmp_path, keep_open=1)
     try:
-        for pr in ("PR1", "PR2", "PR3"):
-            window.show_row(pr, "details")
-        assert list(window.layouts) == ["PR2", "PR3"]            # the longest unseen is let go
+        for pr in ("PR1", "PR2", "PR3", "PR4"):
+            window.show_row(pr, "details")            # each left with its details in front, as the next comes
+        assert list(window.arrangements) == ["PR2", "PR3"]            # the longest unseen is let go
     finally:
         window.release()
 
@@ -952,11 +982,11 @@ def test_a_github_pane_is_only_sent_somewhere_new_by_a_link_to_one_particular_co
         window.show_row("PR1", "github", address=github("PR1") + "?comment=9", exact=True)
         assert window.view().page() is page
         assert page.requestedUrl().toString() == github("PR1") + "?comment=9"
-        # From the details alone, such a link turns GitHub on and brings it forward, starting at the comment.
+        # From the details, with no GitHub page made yet, such a link brings GitHub forward, starting at the comment.
         window.show_row("PR2", "details")
-        window.toggle("github", False)
+        assert "github:PR2" not in window.panes
         window.show_row("PR2", "github", address=github("PR2") + "?comment=3", exact=True)
-        assert on_show(window) == ["github", "details"] and window.tab() == "github"
+        assert window.tab() == "github" and window.visible() == ["github"]
         assert window.view().page().requestedUrl().toString() == github("PR2") + "?comment=3"
     finally:
         window.release()
@@ -1003,20 +1033,20 @@ def test_home_takes_the_github_pane_back_to_its_own_pull_request(qt, tmp_path):
 def test_only_so_many_pull_requests_keep_their_panes_and_the_longest_unseen_goes_first(qt, tmp_path):
     window = a_window(tmp_path, keep_open=2)
     try:
+        window.show_row("PR1")
         window.show_row("PR1", "details")           # two panes, but one pull request
         window.show_row("PR2")
         assert list(window.panes) == ["github:PR1", "details:PR1", "github:PR2"]
         window.show_row("PR1")                      # looked at again, so PR2 is now the longest unseen
         window.show_row("PR3")
         assert list(window.panes) == ["github:PR1", "details:PR1", "github:PR3"]
-        assert window.stacks["github"].count() == 3 and window.stacks["details"].count() == 1   # and the welcome page
+        assert window.stacks["github"].count() == 3 and window.stacks["details"].count() == 2   # and each one's blank
         assert window.row == "PR3"
         # A pull request's panes go together: none of the first is left behind.
         window.show_row("PR4")
         assert list(window.panes) == ["github:PR3", "github:PR4"]
-        # What it was left with is not forgotten with its panes.
-        window.show_row("PR1")
-        assert on_show(window) == ["github", "details"]
+        # How it was arranged is not forgotten with its panes.
+        assert "PR1" in window.arrangements
     finally:
         window.release()
 
@@ -1036,14 +1066,13 @@ def test_closing_a_pull_request_closes_its_panes_and_falls_back_to_the_one_shown
         window.show_row("PR2", "details")
         window.show_row("PR3")
         window.close_row()
-        assert window.row == "PR2" and on_show(window) == ["github", "details"] and window.tab() == "details"
-        assert list(window.panes) == ["github:PR1", "github:PR2", "details:PR2"]
-        window.close_row()                            # both of its panes go
+        assert window.row == "PR2" and on_show(window) == ALL and window.tab() == "details"
+        assert list(window.panes) == ["github:PR1", "details:PR2"]
+        window.close_row()                            # its pane goes
         assert (window.row, window.tab()) == ("PR1", "github") and list(window.panes) == ["github:PR1"]
-        assert switched_on(window) == ["github"]
         window.close_row()
-        assert window.current is None and window.row is None and window.view() is window.welcome
-        assert switched_on(window) == [] and switchable(window) == [] and on_show(window) == ["github"]
+        assert window.current is None and window.row is None and window.view() is window.list
+        assert window.beside.isHidden() and window.visible() == []
         assert not window.close_action.isEnabled() and window.address.text() == ""
         window.close_row()                            # nothing left to close; harmless
     finally:
@@ -1068,7 +1097,7 @@ def test_the_list_asks_for_a_pull_request_without_leaving_its_page(qt, tmp_path)
         assert ask("row", id="PR1", tab="details", session="") is False
         assert ask("row", id="PR2", tab="", session="") is False
         assert ask("row", id="PR1", tab="", session="") is False                    # its title again: as it was left
-        assert on_show(window) == ["github", "details"] and window.tab() == "details"
+        assert on_show(window) == ALL and window.tab() == "details"
         assert ask("row", id="PR1", tab="github", github=github("PR1") + "?comment=1", exact="1") is False
         assert window.tab() == "github"
         assert window.view().page().requestedUrl().toString() == github("PR1") + "?comment=1"
@@ -1080,7 +1109,7 @@ def test_the_list_asks_for_a_pull_request_without_leaving_its_page(qt, tmp_path)
         # Asked for nothing in particular, or for a panel there is no such thing as, it does nothing rash.
         assert ask("row") is False and ask("tabs") is False and ask("nonsense", id="PR1") is False
         assert ask("row", id="PR1", tab="wiki") is False
-        assert window.row == "PR1" and on_show(window) == ["github", "details"]
+        assert window.row == "PR1" and on_show(window) == ALL
 
         # Ordinary pages of the app load in the list as usual, and so do things inside its pages.
         assert page.acceptNavigationRequest(QUrl(BASE + "/?q=cache"), clicked, True) is True
@@ -1089,20 +1118,22 @@ def test_the_list_asks_for_a_pull_request_without_leaving_its_page(qt, tmp_path)
         elsewhere = QUrl("https://example.invalid/somewhere")
         assert page.acceptNavigationRequest(elsewhere, clicked, True) is False
         assert window.current == "(other)" and window.row is None and window.view().page().requestedUrl() == elsewhere
-        assert on_show(window) == ["github"] and switched_on(window) == [] and not window.bar.isHidden()
+        assert on_show(window) == ["github"] and window.visible() == ["github"] and not window.bar.isHidden()
         assert page.createWindow(QWebEnginePage.WebWindowType.WebBrowserTab) is window.panes["(other)"].page()
         # Links in a GitHub pane that ask for a new browser tab stay in it.
         gh = window.panes["github:PR1"].page()
         assert gh.createWindow(QWebEnginePage.WebWindowType.WebBrowserTab) is gh
         # Ctrl+W on the odd page closes it alone, and the pull request shown before it comes back.
         window.close_row()
-        assert window.row == "PR1" and on_show(window) == ["github", "details"] and "(other)" not in window.panes
+        assert window.row == "PR1" and on_show(window) == ALL and "(other)" not in window.panes
     finally:
         window.release()
 
 
 @needs_qt
 def test_the_list_is_told_what_is_on_show_and_what_is_kept_behind_it(qt, tmp_path):
+    import PySide6QtAds as ads
+
     window = a_window(tmp_path)
     try:
         said = []
@@ -1113,18 +1144,25 @@ def test_the_list_is_told_what_is_on_show_and_what_is_kept_behind_it(qt, tmp_pat
             assert script.startswith("window.reviewDocketPanes && window.reviewDocketPanes(")
             return json.loads(script.split("window.reviewDocketPanes(", 1)[1][:-1])
 
+        # The panels you can see: those of the pull request on show that are in front of their places.
         window.show_row("PR1")
         assert last() == {"row": "PR1", "tab": "github", "panels": ["github"], "rows": ["PR1"], "terminals": [], "review": None}
         window.learn("PR2", SESSION)
         window.show_row("PR2", "claude")
         assert last() == {
-            "row": "PR2", "tab": "claude", "panels": ["github", "claude"], "rows": ["PR1", "PR2"],
+            "row": "PR2", "tab": "claude", "panels": ["claude"], "rows": ["PR1", "PR2"],
             "terminals": [SESSION], "review": SESSION,
         }
         window.show_row("PR2", "details")
-        assert last()["tab"] == "details" and last()["panels"] == ["github", "claude", "details"]
-        window.toggle("claude", False)
-        assert last()["panels"] == ["github", "details"] and last()["terminals"] == [SESSION]     # put away, still running
+        assert last()["tab"] == "details" and last()["panels"] == ["details"]
+        assert last()["terminals"] == [SESSION]                              # behind another tab, still running
+        # Moved out from among the tabs, a panel is in view beside the others, and the list is told. The place
+        # it left shows the tab that was beside it.
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        qt.processEvents()
+        assert last()["panels"] == ["claude", "details"] and last()["tab"] == "details"
+        window.show_row("PR2", "github")
+        assert last()["panels"] == ["github", "details"]
         window.show_other("https://example.invalid/docs")
         assert (last()["row"], last()["tab"], last()["panels"], last()["rows"]) == (None, None, [], ["PR1", "PR2"])
         window.close_row()
@@ -1149,6 +1187,7 @@ def test_the_page_is_marked_as_inside_the_window_before_anything_is_drawn():
 def test_the_window_layout_is_remembered_between_runs(qt, tmp_path):
     first = a_window(tmp_path)
     first.resize(700, 500)                      # within the small screen that Qt pretends to have here
+    first.show_row("PR1")
     first.splitter.setSizes([250, 450])
     first.show()
     qt.processEvents()
@@ -1156,17 +1195,24 @@ def test_the_window_layout_is_remembered_between_runs(qt, tmp_path):
     first.close()
     first.release()
     kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
-    assert kept["splitter"] == kept_sizes and kept["geometry"] and kept["list"] is True
+    assert kept["splitter"] == kept_sizes and kept["geometry"] and "list" not in kept
 
     again = a_window(tmp_path)
     try:
         again.show()
         qt.processEvents()
-        assert again.splitter.sizes() == kept_sizes
         assert (again.width(), again.height()) == (700, 500)
+        assert again.beside.isHidden()              # nothing beside the list until a pull request is chosen
+        again.show_row("PR1")
+        qt.processEvents()
+        assert again.splitter.sizes() == kept_sizes
     finally:
         again.close()
         again.release()
+
+    # Closed with nothing beside the list, the divider's place is the one it had while something was.
+    kept = json.loads((tmp_path / "desktop" / "window.json").read_text())
+    assert kept["splitter"] == kept_sizes
 
     # A damaged file is ignored, not fatal.
     (tmp_path / "desktop" / "window.json").write_text("{not json")
@@ -1176,20 +1222,19 @@ def test_the_window_layout_is_remembered_between_runs(qt, tmp_path):
 
 
 @needs_qt
-def test_the_list_can_be_put_away_and_brought_back_and_the_window_remembers_which(qt, tmp_path):
+def test_the_list_can_be_put_away_and_brought_back_and_is_on_show_whenever_the_window_opens(qt, tmp_path):
     first = a_window(tmp_path)
     first.resize(700, 500)
+    first.show_row("PR1")
     first.splitter.setSizes([250, 450])
     first.show()
     qt.processEvents()
     kept_sizes = first.splitter.sizes()
-    first.show_row("PR1")
     first.list.setFocus()
     first.list_toggle.click()                   # the switch, as with the pointer
     qt.processEvents()
     assert first.list.isHidden() and not first.list_toggle.isChecked()
     assert has_keyboard(first, first.view())    # not left in what was put away
-    assert json.loads((tmp_path / "desktop" / "window.json").read_text())["list"] is False
     first.close()                               # the divider's place is the one from before the list went
     first.release()
     assert json.loads((tmp_path / "desktop" / "window.json").read_text())["splitter"] == kept_sizes
@@ -1198,7 +1243,10 @@ def test_the_list_can_be_put_away_and_brought_back_and_the_window_remembers_whic
     try:
         again.show()
         qt.processEvents()
-        assert again.list.isHidden() and not again.list_toggle.isChecked()
+        # Nothing is beside the list when the window opens, so the list is on show, however it was left.
+        assert not again.list.isHidden() and again.list_toggle.isChecked()
+        again.show_row("PR1")
+        again.toggle_list(False)
         again.toggle_list(True)
         qt.processEvents()
         assert not again.list.isHidden() and again.list_toggle.isChecked() and again.splitter.sizes() == kept_sizes
@@ -1211,10 +1259,10 @@ def test_the_list_can_be_put_away_and_brought_back_and_the_window_remembers_whic
 def test_the_lists_button_is_a_sidebar_toggle_that_says_what_it_will_do_and_f9_works_it(qt, tmp_path):
     window = a_shown_window(qt, tmp_path)
     try:
+        window.show_row("PR1")
         button = window.list_toggle
         assert button.text() == "" and not button.icon().pixmap(18, 18).isNull()        # a picture, not a word
         assert button.isCheckable() and button.isChecked() and button.accessibleName() == "List"
-        assert button not in window.toggles.values()                                    # not one of the panels' switches
         assert button.toolTip() == "Hide the list (F9)"
         assert window.list_key.key().toString() == "F9"
         window.list_key.activated.emit()                                               # the key, pressed
@@ -1236,6 +1284,7 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
         window.show()
         window.activateWindow()
         window.learn("PR1", SESSION)
+        window.show_row("PR1")
         window.show_row("PR1", "details")
         window.show_row("PR1", "claude")            # all three tabs of one place, the keyboard in the terminal
         qt.processEvents()
@@ -1263,12 +1312,13 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
 def test_each_side_is_zoomed_on_its_own_and_in_the_steps_a_browser_uses(qt, tmp_path):
     window = a_window(tmp_path)
     try:
+        window.show_row("PR1")
         assert window.zoom == ALL_ZOOMS_AT_REST
         window.step_zoom(1, "list")
         window.step_zoom(1, "list")
         assert window.zoom == {**ALL_ZOOMS_AT_REST, "list": 1.25}          # two sizes up, as from 100% to 125%
         assert window.list.zoomFactor() == pytest.approx(1.25)
-        assert window.welcome.zoomFactor() == pytest.approx(1.0)           # the other side is left alone
+        assert window.view().zoomFactor() == pytest.approx(1.0)            # the other side is left alone
 
         window.step_zoom(-1, "list")
         assert window.zoom["list"] == 1.1
@@ -1295,7 +1345,6 @@ def test_every_github_pane_shares_one_zoom_including_ones_opened_later(qt, tmp_p
         window.step_zoom(1, "github")
         window.step_zoom(1, "github")
         assert first.zoomFactor() == pytest.approx(1.25)
-        assert window.welcome.zoomFactor() == pytest.approx(1.25)
         assert window.list.zoomFactor() == pytest.approx(1.0)
 
         window.show_row("PR2")                                              # a pane that did not exist when you zoomed
@@ -1377,7 +1426,8 @@ def test_the_zoom_keys_act_on_the_panel_you_are_in(qt, tmp_path):
         window.activateWindow()
         window.show_row("PR1", "details")
         window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
-        window.panes["github:PR1"].setFocus()       # clicked in GitHub, beside the details in front
+        window.show_row("PR1", "github")
+        window.panes["github:PR1"].setFocus()       # clicked in GitHub, beside the details
         qt.processEvents()
         assert window.zoom_side() == "github"
         window.list.setFocus()
@@ -1392,19 +1442,21 @@ def test_the_zoom_keys_act_on_the_panel_you_are_in(qt, tmp_path):
 def test_a_zoom_the_window_set_itself_or_a_page_still_loading_is_not_taken_for_a_choice(qt, tmp_path):
     window = a_window(tmp_path)
     try:
+        window.show_row("PR1")
+        pane = window.view()
         window.step_zoom(1, "github")
         window._zooming = True
-        window._noticed_zoom(window.welcome, "github", 3.0)
+        window._noticed_zoom(pane, "github", 3.0)
         window._zooming = False
         assert window.zoom["github"] == 1.1
         # A view that comes up at another size as its page loads is put back afterwards.
         window._zooming = True                      # stands in for "this change was not yours"
-        window.welcome.setZoomFactor(1.0)
+        pane.setZoomFactor(1.0)
         qt.processEvents()
         window._zooming = False
         assert window.zoom["github"] == 1.1
-        window._apply_zoom(window.welcome, "github")
-        assert window.welcome.zoomFactor() == pytest.approx(1.1)
+        window._apply_zoom(pane, "github")
+        assert pane.zoomFactor() == pytest.approx(1.1)
     finally:
         window.release()
 
@@ -1436,17 +1488,18 @@ def test_a_self_check_leaves_no_zoom_layouts_or_window_size_behind(qt, tmp_path)
 
 
 @needs_qt
-def test_the_zoom_keys_act_on_the_github_side_unless_the_list_has_the_focus(qt, tmp_path):
+def test_the_zoom_keys_act_on_the_list_while_it_is_alone_and_then_on_the_panel_in_front(qt, tmp_path):
     window = a_window(tmp_path)
     try:
+        assert window.zoom_side() == "list"
+        window.step_zoom(1)
+        assert window.zoom == {**ALL_ZOOMS_AT_REST, "list": 1.1}
+        window.show_row("PR1")
         assert window.zoom_side() == "github"
         window.step_zoom(1)
-        assert window.zoom == {**ALL_ZOOMS_AT_REST, "github": 1.1}
+        assert window.zoom == {**ALL_ZOOMS_AT_REST, "list": 1.1, "github": 1.1}
     finally:
         window.release()
-
-
-# --------------------------------------------------- one window, and its look
 
 
 def test_only_one_window_may_hold_the_browser_profile(tmp_path, fake_window, monkeypatch, capsys):
@@ -1475,7 +1528,6 @@ def test_an_empty_view_is_the_colour_its_page_will_be_not_white(qt, tmp_path, mo
     try:
         window.show_row("PR1")
         assert window.view().page().backgroundColor().name() == "#0d1117"      # GitHub's dark background
-        assert window.welcome.page().backgroundColor().name() == "#0d1117"
         assert window.list.page().backgroundColor().name() == "#1a1f26"        # this app's own dark background
         window.show_row("PR1", "details")
         assert window.view().page().backgroundColor().name() == "#1a1f26"      # the details are this app's page too
@@ -1562,14 +1614,12 @@ def test_a_claude_panel_with_no_review_offers_to_start_one_and_gives_way_to_the_
     window = a_window(tmp_path)
     try:
         window.show_row("PR1")
-        assert "claude" in switchable(window)
-        # Asked for with no review, it shows this app's page that offers to start one or connect a session.
+        # In front with no review, it shows this app's page that offers to start one or connect a session.
         window.show_row("PR1", "claude")
         offer = window.view()
-        assert on_show(window) == ["github", "claude"] and window.tab() == "claude" and window.current == f"{START}PR1"
+        assert on_show(window) == ALL and window.tab() == "claude" and window.current == f"{START}PR1"
         assert isinstance(offer.page(), AppPage) and offer.page().requestedUrl().toString() == f"{BASE}/pr/PR1/claude"
         assert window.side() == "details" and window.stacks["claude"].currentWidget() is offer    # an app page, in Claude's place
-        assert window.layout_of("PR1").panels == ("github", "claude")
 
         # The list sees the row gain a review, and says so. The terminal takes the offer's place.
         window.learn("PR1", SESSION)
@@ -1612,7 +1662,7 @@ def test_a_review_started_or_a_session_connected_in_the_claude_panel_is_shown_th
 
 
 @needs_qt
-def test_a_claude_panel_is_a_terminal_beside_github(qt, tmp_path):
+def test_a_claude_panel_is_a_terminal_beside_github_started_only_once_it_is_seen(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
 
     window = a_window(tmp_path)
@@ -1620,13 +1670,15 @@ def test_a_claude_panel_is_a_terminal_beside_github(qt, tmp_path):
         window.show_row("PR1")
         window.learn("PR1", SESSION)
         gh = window.view()
+        # The review is known, but its tab is behind GitHub's: no terminal is started for a tab nobody looks at.
+        assert window.tab() == "github" and CLAUDE not in window.panes
 
         window.show_row("PR1", "claude")
         view = window.view()
         assert (window.row, window.tab(), window.current, window.side()) == ("PR1", "claude", CLAUDE, "claude")
         assert isinstance(view.page(), AppPage) and view.page().requestedUrl().toString() == TERMINAL
-        # Beside GitHub, which keeps its pane and its strip.
-        assert on_show(window) == switched_on(window) == ["github", "claude"]
+        # A tab beside GitHub's, which keeps its pane and its strip.
+        assert on_show(window) == ALL and window.visible() == ["claude"]
         assert isinstance(window.github_view().page(), GitHubPage) and window.github_view() is gh
         assert not window.bar.isHidden() and window.close_action.isEnabled()
         # The page is told it is in this window, and may copy and paste.
@@ -1639,15 +1691,13 @@ def test_a_claude_panel_is_a_terminal_beside_github(qt, tmp_path):
         settings = window.view().page().settings()
         assert not settings.testAttribute(settings.WebAttribute.JavascriptCanPaste)
 
-        # Turned off and on again: the very same terminal, not a new one.
-        window.toggle("claude", False)
-        assert on_show(window) == ["github", "details"] and CLAUDE in window.panes
-        window.toggle("claude", True)
+        # Behind another tab and in front again: the very same terminal, not a new one.
+        window.show_row("PR1", "claude")
         assert window.view() is view
-        # Left with its review on show, a pull request comes back with it on show, in front.
+        # Left with its review in front, a pull request comes back with it in front.
         window.show_row("PR2")
         window.show_row("PR1")
-        assert on_show(window) == ["github", "claude", "details"] and window.tab() == "claude" and window.view() is view
+        assert window.tab() == "claude" and window.view() is view
     finally:
         window.release()
 
@@ -1663,7 +1713,7 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
         # runs the row has no review to open at all; then it has the newer one.
         window.learn("PR1", "")
         window.learn("PR1", NEWER)
-        assert window.review["PR1"] == SESSION and window.view() is mine and "claude" in switched_on(window)
+        assert window.review["PR1"] == SESSION and window.view() is mine
 
         # The details list both. Asked for by name, the newer one is what the Claude panel shows.
         ask = asking(window.list.page())
@@ -1673,8 +1723,8 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
         ask("row", id="PR1", tab="claude", session=SESSION)
         assert window.view() is mine
 
-        # Once its terminal is closed, the row's own review is the one to show again.
-        window.close_pane(CLAUDE)
+        # Once the pull request's panes are closed, the row's own review is the one to show again.
+        window.close_row()
         window.learn("PR1", NEWER)
         assert window.review["PR1"] == NEWER
     finally:
@@ -1682,27 +1732,37 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 
 
 @needs_qt
-def test_a_pull_request_left_with_a_review_it_no_longer_has_comes_back_offering_to_start_one(qt, tmp_path):
+def test_a_claude_panel_in_view_when_its_pull_request_comes_back_shows_the_review_it_has_now(qt, tmp_path):
+    import PySide6QtAds as ads
+
     from review_docket.desktop import START
 
-    first = a_window(tmp_path)
+    first = a_shown_window(qt, tmp_path)
     first.learn("PR1", SESSION)
     first.show_row("PR1", "claude")
-    first.toggle("github", False)
-    assert json.loads((tmp_path / "desktop" / "window.json").read_text())["layouts"]["PR1"]["panels"] == ["claude"]
+    first.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, first.docks["claude"], first.docks["github"].dockAreaWidget())
+    qt.processEvents()
+    first.show_row("PR2")
+    first._save_state(layout=False)
+    first.close()
     first.release()
 
-    again = a_window(tmp_path)
+    again = a_shown_window(qt, tmp_path)
     try:
-        # The list says which review the row has as it asks for the row. This time, none.
+        # The list says which review the row has as it asks for the row. This time, none: the panel, in view
+        # beside GitHub, offers to start one.
         ask = asking(again.list.page())
         ask("row", id="PR1", tab="", session="")
-        assert (again.row, again.tab(), again.current) == ("PR1", "claude", f"{START}PR1") and on_show(again) == ["claude"]
+        qt.processEvents()
+        assert beside(again, "github", "claude") and again.visible() == ["github", "claude"]
+        assert f"{START}PR1" in again.panes and CLAUDE not in again.panes
         again.close_row()
-        # And had the review still been there, the row would have come back with it.
+        # And had the review still been there, the panel would have come back with its terminal.
         ask("row", id="PR1", tab="", session=SESSION)
-        assert (again.row, again.tab(), again.current) == ("PR1", "claude", CLAUDE) and on_show(again) == ["claude"]
+        qt.processEvents()
+        assert CLAUDE in again.panes and f"{START}PR1" not in again.panes
     finally:
+        again.close()
         again.release()
 
 
@@ -1741,11 +1801,11 @@ def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, 
         qt.processEvents()
         assert on_screen(window.reason).endswith("…") and window.reason.toolTip() == standing["reason"]
         assert on_screen(window.times) == standing["said"] and window.times.toolTip() == ""
-        # Squeezed further, the times are cut short too, rather than pushing the menu out of sight.
+        # Squeezed further, the times are cut short too, rather than running off the end of the strip.
         window.splitter.setSizes([1600 - 300, 300])
         qt.processEvents()
         assert on_screen(window.times).endswith("…") and window.times.toolTip() == standing["said"]
-        assert window.panels_button.geometry().right() <= window.panels_button.parentWidget().width()
+        assert window.times.geometry().right() <= strip.width()
 
         # Going to another pull request clears the strip until the server answers for it, and nothing at all
         # with nothing on show. Damaged or missing words say nothing rather than something wrong.
@@ -1766,8 +1826,9 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
                       "times": "2h", "said": "Waiting on someone else for 2 hours", "review": SESSION})
     window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
     try:
-        window.toggle_list(False)
         window.show_row("PR1", "claude")
+        window.toggle_list(False)
+        assert window.list.isHidden()
         assert wait_for(lambda: window.current == CLAUDE)
         assert window.reason.text() == "Waiting on the author." and window.review["PR1"] == SESSION
     finally:
@@ -1775,27 +1836,18 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
 
 
 @needs_qt
-def test_the_panels_menu_turns_panels_on_and_off_and_the_list_button_stays_beside_it(qt, tmp_path):
+def test_the_strip_has_the_lists_button_then_the_words_and_no_way_to_turn_panels_off(qt, tmp_path):
+    from PySide6.QtWidgets import QToolButton
+
     window = a_window(tmp_path)
     try:
-        # No row of switches: a menu under a picture, between the list's own button and the words of the strip.
-        strip = window.panels_button.parentWidget().layout()
+        strip = window.list_toggle.parentWidget().layout()
         order = [strip.itemAt(index).widget() for index in range(strip.count()) if strip.itemAt(index).widget()]
         at = order.index
-        assert at(window.list_toggle) + 1 == at(window.panels_button) < at(window.reason) < at(window.times)
-        assert window.panels_button.text() == "" and not window.panels_button.icon().isNull()
-        assert window.panels_button.accessibleName() == "Panels" and "Panels" in window.panels_button.toolTip()
-        assert window.panels_button.menu() is window.panels_menu
-        assert [action.text() for action in window.panels_menu.actions()] == ["GitHub", "Claude", "Details"]
-        assert list(window.toggles.values()) == window.panels_menu.actions()
-        assert not window.panels_button.isEnabled()                          # nothing on show to switch
-        assert window.list_toggle.parentWidget() is window.panels_button.parentWidget()
-        window.show_row("PR1")
-        assert window.panels_button.isEnabled()
-        window.toggles["details"].trigger()                                  # chosen from the menu
-        assert on_show(window) == switched_on(window) == ["github", "details"] and window.tab() == "details"
-        window.toggles["github"].trigger()
-        assert on_show(window) == ["details"] and not window.toggles["details"].isEnabled()
+        assert at(window.list_toggle) < at(window.reason) < at(window.times)
+        # The list's button is the strip's only one: there is no menu of panels to turn on and off.
+        assert window.strip.findChildren(QToolButton) == [window.list_toggle]
+        assert not hasattr(window, "toggle") and not hasattr(window, "panels_button")
     finally:
         window.release()
 
@@ -1823,15 +1875,12 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
 
         # The page's own link to the pull request: its GitHub panel is brought forward, as the list would.
         assert ask("row", id="PR1", tab="github") is False
-        assert (window.row, window.tab()) == ("PR1", "github") and on_show(window) == ["github", "claude"]
+        assert (window.row, window.tab()) == ("PR1", "github") and on_show(window) == ALL
 
-        # Its session has been ended: the terminal goes, once the page's request has been answered, and
-        # its panel with it. The pull request stays on show, and the review is still there to be resumed.
-        assert page.acceptNavigationRequest(QUrl(BASE + "/shell/close"), clicked, True) is False
-        assert CLAUDE in window.panes
-        qt.processEvents()
-        assert CLAUDE not in window.panes and window.row == "PR1" and on_show(window) == ["github"]
-        assert "claude" in switchable(window) and not window.bar.isHidden()
+        # A session ended in its terminal leaves the tab where it is: the page itself says it has ended, and
+        # offers to resume it. Nothing a page can ask for closes a tab, or a pane.
+        assert ask("close") is False
+        assert CLAUDE in window.panes and window.row == "PR1" and on_show(window) == ALL
 
         # The details are held to their own page the same way, and their links ask the window.
         window.show_row("PR1", "details")
@@ -1843,42 +1892,7 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
         assert (window.row, window.tab()) == ("PR2", "details")
         window.show_row("PR1", "details")
         assert ask("row", id="PR1", tab="claude", session=SESSION) is False                       # "Open in terminal"
-        assert (window.row, window.tab()) == ("PR1", "claude") and on_show(window) == ["github", "claude", "details"]
-    finally:
-        window.release()
-
-
-@needs_qt
-def test_an_ended_terminal_turns_its_panel_off_and_leaves_github_or_the_details(qt, tmp_path):
-    window = a_window(tmp_path)
-    try:
-        window.learn("PR1", SESSION)
-        window.show_row("PR1", "claude")
-        window.toggle("github", False)                # the terminal alone: nothing else of it on show
-        window.close_pane(CLAUDE)
-        assert window.row == "PR1" and on_show(window) == ["github"]   # its GitHub pane was open: that
-        # It is what the pull request is now left with, so going back to it does not start the terminal again.
-        window.show_row("PR2")
-        window.show_row("PR1")
-        assert on_show(window) == ["github"] and CLAUDE not in window.panes
-
-        # With no GitHub pane to fall back on, the details.
-        window.learn("PR3", NEWER)
-        window.show_row("PR3", "claude")
-        window.toggle("github", False)
-        window.close_row()
-        window.show_row("PR3")
-        assert on_show(window) == ["claude"]
-        window.close_pane(f"claude:{NEWER}")
-        assert window.row == "PR3" and on_show(window) == ["details"]
-
-        # A terminal that is not on show closes without anything on show moving.
-        window.show_row("PR1", "claude")
-        window.show_row("PR2")
-        window.close_pane(CLAUDE)
-        assert (window.row, window.tab()) == ("PR2", "github") and CLAUDE not in window.panes
-        assert "claude" not in window.layout_of("PR1").panels
-        window.close_pane("no-such-pane")            # harmless
+        assert (window.row, window.tab()) == ("PR1", "claude") and window.view() is window.panes[CLAUDE]
     finally:
         window.release()
 
@@ -1986,8 +2000,9 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
     window = DocketWindow(bar_page, tmp_path)
     try:
         window.resize(1600, 900)
-        window.splitter.setSizes([900, 700])
+        window._sizes = [900, 700]
         window.show()
+        window.show_row("PR1")
         loads = []
         window.list.loadFinished.connect(loads.append)
         assert wait_for(lambda: window.strip.height() == 50), (window.strip.height(), window._list_bar, window.list.url().toString())
@@ -1996,14 +2011,14 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         sheet = window.strip.styleSheet()
         assert "background: #1a1f26" in sheet and "border-bottom: 1px solid #353f4c" in sheet
         assert window.reason.styleSheet() == "color: #e7ecf2;" and "rgba(231, 236, 242, 0.7)" in window.times.styleSheet()
-        assert all(button.iconSize().height() < 50 for button in (window.list_toggle, window.panels_button))
+        assert window.list_toggle.iconSize().height() < 50
 
         # The list's words made bigger or smaller: its bar is too, and the strip follows.
         window._set_zoom("list", 1.5)
         assert wait_for(lambda: window.strip.height() == 75)
         window._set_zoom("list", 0.25)
-        assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its buttons
-        assert all(button.iconSize().height() <= STRIP_LEAST for button in (window.list_toggle, window.panels_button))
+        assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its button
+        assert window.list_toggle.iconSize().height() <= STRIP_LEAST
         window._set_zoom("list", 1.0)
         assert wait_for(lambda: window.strip.height() == 50)
 

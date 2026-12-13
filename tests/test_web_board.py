@@ -391,9 +391,9 @@ def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
     kept = (config.state_dir / "prs/openedx/openedx-core/1.json").read_text()
     assert '"lane": "snoozed"' in kept
 
+    # The details say so. Waking it is the row's to do: the details have no buttons for it.
     detail = client.get("/pr/PR1").text
-    assert "snoozed by you" in detail and WAKE in detail
-    assert "Let the rules decide" not in detail                       # Wake is that button, by another name
+    assert "snoozed by you" in detail and WAKE not in detail
 
 
 def test_a_row_in_any_lane_can_be_snoozed_and_wakes_into_the_lane_it_came_from(tmp_path):
@@ -422,8 +422,6 @@ def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
     rows = html.split("<article ")[1:]
     assert rows and all(row.split("</article>")[0].count('class="snooze"') == 1 for row in rows)
     assert all(SNOOZE in row.split("</article>")[0] for row in rows)             # none is snoozed yet
-    # The same in a pull request's details, for one that is not waiting on you.
-    assert SNOOZE in client.get("/pr/PR5").text
 
 
 def test_wake_puts_a_snoozed_row_back(tmp_path):
@@ -464,7 +462,6 @@ def test_a_snooze_ends_by_itself_and_the_row_says_so(tmp_path):
     assert "/pr/PR1" in lane(html, "your_turn", "ready") and "/pr/PR1" not in lane(html, "snoozed")
     assert '<span class="tag">snooze ended</span>' in row_of(html, "PR1")
     assert SNOOZE in row_of(html, "PR1")                             # and it can be snoozed again
-    assert "A snooze also ends by itself after 2 days." in client.get("/pr/PR1").text
 
 
 def test_a_snooze_with_no_time_limit_says_so(tmp_path):
@@ -475,7 +472,6 @@ def test_a_snooze_with_no_time_limit_says_so(tmp_path):
     client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
     time["now"] = NOW + timedelta(days=2)       # still short of the fortnight after which the rules call it stalled
     assert "Snoozed 2 days ago, until someone next acts on it." in lane(client.get("/").text, "snoozed")
-    assert "ends by itself" not in client.get("/pr/PR1").text
 
 
 def test_a_snoozed_row_is_never_folded_and_a_sensitive_one_stays_local(tmp_path):
@@ -782,6 +778,96 @@ def test_sync_now_is_a_picture_with_its_name_for_the_pointer_and_screen_readers(
     button = bar.split('<form method="post" action="/sync" data-sync>')[1].split("</form>")[0]
     assert '<button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">' in button
     assert '<svg class="icon icon-sync"' in button and ">Sync now<" not in button     # a picture, not words
+
+
+# ------------------------------------------------- masking sensitive pull requests
+
+
+def mask_switch(html):
+    """The switch on the top bar that masks sensitive pull requests, or None while there is none."""
+    bar = html.split('<header class="bar">')[1].split("</header>")[0]
+    return bar.split('<div class="mask" id="mask">')[1].split("</div>")[0] or None
+
+
+def fresh_switch(redrawn):
+    """The switch a redraw of the list brings for the bar, or None when it brings none."""
+    return redrawn.split('<template id="mask-fresh">')[1].split("</template>")[0] or None
+
+
+def test_the_switch_that_masks_sensitive_pull_requests_is_a_picture_beside_sync_now(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    bar = html.split('<header class="bar">')[1].split("</header>")[0]
+    assert bar.index('class="sync-now"') < bar.index('<div class="mask" id="mask">')
+    # The rail at the side no longer has a way to do it.
+    assert 'class="sensitive"' not in html and "Mask them" not in html and ">Show names<" not in html
+    switch = mask_switch(html)
+    assert '<form method="post" action="/sensitive" data-async>' in switch
+    assert '<input type="hidden" name="show" value="1">' in switch           # a click shows the names
+    # What it is, whether it is on, and what a click will do, with how many are masked, said without words on show.
+    assert ('<button type="submit" class="mask-names" aria-label="Show names of sensitive pull requests" aria-pressed="false" '
+            'title="Show names: 1 sensitive pull request is masked">') in switch
+    assert '<svg class="icon icon-eye-off"' in switch and 'aria-hidden="true"' in switch
+    # It looks and answers the pointer as Sync now does. A sync under way dims Sync now alone.
+    css = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.css").read_text()
+    assert ".sync-now, .mask-names {" in css and ".sync-now .icon, .mask-names .icon {" in css
+    assert ".sync-now:hover, .sync-now:focus-visible, .mask-names:hover, .mask-names:focus-visible {" in css
+    assert '.sync[data-running="true"] .sync-now { opacity: 0.5; pointer-events: none; }' in css
+
+
+def test_the_masking_switch_says_what_a_click_will_do_each_way_and_does_it(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    assert client.post("/sensitive", content="show=1", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    assert "Secret fix" in html
+    switch = mask_switch(html)
+    assert '<input type="hidden" name="show" value="0">' in switch           # now a click masks them again
+    assert 'aria-pressed="true" title="Mask names: sensitive pull requests are named on this screen"' in switch
+    # On and off are two pictures, not one in two colors: an open eye, and one struck through.
+    assert '<svg class="icon icon-eye"' in switch and "icon-eye-off" not in switch
+
+    client.post("/sensitive", content="show=0", headers=FETCH)
+    html = client.get("/").text
+    assert "Secret fix" not in html and 'aria-pressed="false"' in mask_switch(html)
+    # Without the page's script it is a plain form, which comes back to the list as it was.
+    sent = client.post("/sensitive", content="show=1", headers={"Referer": "http://testserver/?group=repo"}, follow_redirects=False)
+    assert (sent.status_code, sent.headers["location"]) == (303, "/?group=repo")
+    assert 'aria-pressed="true"' in mask_switch(client.get("/?group=repo").text)
+
+
+def test_the_masking_switch_is_there_only_while_something_is_masked_or_named(tmp_path):
+    client, _, conn = some_waits(tmp_path)                   # nothing sensitive here
+    html = client.get("/").text
+    assert mask_switch(html) is None and 'action="/sensitive"' not in html
+    assert '<div class="mask" id="mask"></div>' in html       # its place is kept, for a redraw to fill
+    assert fresh_switch(client.get("/?partial=1").text) is None
+    # The first sensitive pull request comes with a sync: the next redraw of the list brings the switch.
+    conn.execute("UPDATE pull_requests SET is_sensitive = 1 WHERE id = 'PR3'")
+    conn.commit()
+    assert 'title="Show names: 1 sensitive pull request is masked"' in fresh_switch(client.get("/?partial=1").text)
+    # With names asked for, it is there to mask them again, even with nothing to name.
+    conn.execute("UPDATE pull_requests SET is_sensitive = 0")
+    conn.commit()
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    assert 'aria-pressed="true"' in mask_switch(client.get("/").text)
+
+
+def test_each_redraw_of_the_list_brings_the_masking_switch_as_it_now_is(tmp_path):
+    """The bar is drawn once. The page's script puts the switch that each redraw of the list brings on it."""
+    client, _, _ = some_advisories(tmp_path)
+    html = client.get("/").text
+    on_bar = mask_switch(html)
+    assert 'title="Show names: 3 sensitive pull requests are masked"' in on_bar
+    assert 'id="mask-fresh"' not in html                     # a whole page has the one switch, on its bar
+    redrawn = client.get("/?partial=1").text
+    assert redrawn.count('<template id="mask-fresh">') == 1 and '<header class="bar">' not in redrawn
+    assert fresh_switch(redrawn) == on_bar                     # drawn the same way, so an unchanged switch is left be
+    # It counts every one masked, not only those the filters leave in view.
+    assert "3 sensitive pull requests are masked" in fresh_switch(client.get("/?partial=1&author=bob").text)
+    # Names shown from this page or from another: the next redraw brings a switch that says so.
+    client.post("/sensitive", content="show=1", headers=FETCH)
+    fresh = fresh_switch(client.get("/?partial=1&group=advisory").text)
+    assert 'value="0"' in fresh and 'aria-pressed="true"' in fresh and '<svg class="icon icon-eye"' in fresh
 
 
 def test_your_part_names_what_you_are_doing_on_each(tmp_path):
