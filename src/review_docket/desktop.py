@@ -409,6 +409,8 @@ class DocketWindow(QMainWindow):
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
         # The session each pull request's Claude panel shows. One with no review offers to start one there.
         self.review: dict[str, str] = {}
+        # The session a pull request's Claude panel last said was taken off it, which the list's word does not bring back.
+        self.taken_off: dict[str, str] = {}
         # Where each pull request is on GitHub, as the server says it, to tell a link to it from any other.
         self.addresses: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
@@ -1013,8 +1015,12 @@ class DocketWindow(QMainWindow):
         What its Claude panel shows follows this: the review's terminal, or the offer to start
         one. A review whose terminal is open here is left where it is whatever is said: a newer
         review may have taken its place on the row, but this is the one you are in the middle of.
+        A session that the pull request's Claude panel said was taken off it is not brought back:
+        the list has not caught up yet. Only a panel that starts or connects it again does that.
         """
         session = session if SESSION_ID.fullmatch(session or "") else ""
+        if session and self.taken_off.get(row) == session:
+            return
         shown = self.review.get(row, "")
         if session == shown or (shown and f"claude:{shown}" in self.panes):
             return
@@ -1053,9 +1059,12 @@ class DocketWindow(QMainWindow):
             if panel == "claude" and session and SESSION_ID.fullmatch(session):
                 news = self.review.get(row) != session
                 self.review[row] = session        # a review asked for by name is the one to show
+                self.taken_off.pop(row, None)
             elif panel == "claude" and session == "":
                 gone = self.review.pop(row, None)   # none to show, said by one that knows: the offer to start one
                 news = gone is not None
+                if gone:
+                    self.taken_off[row] = gone
             elif session is not None:
                 self.learn(row, session)
             github = asked.get("github", "")

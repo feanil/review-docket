@@ -153,7 +153,8 @@
   let showing = { row: null, tab: null, panels: [] };
   let withPanes = new Set();      // the rows with panes kept open, in the desktop window
   let terminals = "";             // the sessions with a terminal open there
-  const told = {};                // the review this page last told the window each row has
+  const told = {};                // the review the window has for each row, as this page last told or heard it
+  const seen = {};                // the review each row said it had when this page last looked
 
   try {
     const kept = JSON.parse(sessionStorage.getItem("beside"));
@@ -175,31 +176,36 @@
     location.assign(`/shell/${what}?${new URLSearchParams(details)}`);
   }
 
+  // The review the window is to take a row to have. What the row says is news only if it has changed
+  // since this page last looked at it. Until the list is drawn again, a row can be out of date: a Claude
+  // panel that started, connected or took off a session has told the window since, and the window knows
+  // better. Then what the window `believed` stands; told the row's old word, the window would bring back a
+  // session just taken off the pull request. Says whether the row had news.
+  function settle(id, row, believed) {
+    const session = reviewOf(row);
+    const news = !Object.hasOwn(seen, id) || seen[id] !== session;
+    seen[id] = session;
+    told[id] = news ? session : believed;
+    return news;
+  }
+
   // Show a pull request beside the list in the desktop window: with the panel named turned on and in
   // front, or with none named as it was last shown. A page that can see the row says which review it
   // has as it asks.
   function showRow(id, tab = "", more = {}) {
     const row = rowOf(id);
-    if (row) told[id] = reviewOf(row);
+    if (row) settle(id, row, told[id]);
     askWindow("row", { id, tab, ...(row ? { session: told[id] } : {}), ...more });
   }
 
   // Tell the window which review the row on show has, when that is news to it: its Claude panel comes
-  // and goes with this. `known` is what the window has just said it believes. If that is not what this
-  // page last told it, a page that knows better has told it since: a Claude panel that started, connected
-  // or took off a session. The window is right, and the row here is out of date until the list is drawn
-  // again; told otherwise, the window would bring back a session just taken off the pull request.
+  // and goes with this. `known` is what the window has just said it believes.
   function tellReview(known) {
-    const row = inDesktop ? rowOf(showing.row) : null;
+    const id = showing.row;
+    const row = inDesktop ? rowOf(id) : null;
     if (!row) return;
-    if (known !== undefined && Object.hasOwn(told, showing.row) && known !== told[showing.row]) {
-      told[showing.row] = known;
-      return;
-    }
-    const session = reviewOf(row);
-    const news = session !== (known === undefined ? told[showing.row] : known);
-    told[showing.row] = session;
-    if (news) askWindow("tabs", { id: showing.row, session });
+    const believed = known === undefined ? told[id] : known;
+    if (settle(id, row, believed) && told[id] !== believed) askWindow("tabs", { id, session: told[id] });
   }
 
   function besideShape() {

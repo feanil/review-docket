@@ -116,23 +116,25 @@ def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_las
 
 def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
     """The Review tab is there only while there is a review, and the list is what can see that."""
-    assert 'askWindow("tabs", { id: showing.row, session })' in BESIDE
+    assert 'askWindow("tabs", { id, session: told[id] })' in BESIDE
     # The session its Claude tab shows, which the server puts on the row: not always the one its button shows.
     assert 'const reviewOf = (row) => row?.dataset.tabSession || "";' in BESIDE
     assert "tellReview(state.review || \"\")" in BESIDE                 # checked against what the window believes
     assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
 
 
-def test_the_window_is_not_told_a_review_it_has_heard_is_gone_until_the_list_catches_up():
+def test_a_rows_word_is_news_to_the_window_only_once_the_row_has_changed():
     """A Claude panel that took its pull request's last session off tells the window there is none, before the list
-    is drawn again. The row still has the session then, and telling the window so brought the terminal back."""
+    is drawn again. The row still has the session until then, and telling the window so brought the terminal back,
+    to say "That session is not in the list any more". The desktop window's tests run this script to show it."""
+    settle = BESIDE.split("function settle(id, row, believed) {")[1].split("\n  }\n")[0]
+    assert "const news = !Object.hasOwn(seen, id) || seen[id] !== session;" in settle
+    assert "told[id] = news ? session : believed;" in settle
+    # Both ways the list tells the window what a row has go by it: asking for the row, and checking what it believes.
+    assert "if (row) settle(id, row, told[id]);" in BESIDE
     tell = BESIDE.split("function tellReview(known) {")[1].split("\n  }\n")[0]
-    heard = "if (known !== undefined && Object.hasOwn(told, showing.row) && known !== told[showing.row]) {\n      told[showing.row] = known;\n      return;\n    }"
-    assert heard in tell
-    assert tell.index(heard) < tell.index("const session = reviewOf(row);")     # before the row is looked at
-    assert 'if (news) askWindow("tabs", { id: showing.row, session });' in tell
-    # A row the window shows that this page never told it of is still told, as when it goes to one unasked.
-    assert "known === undefined ? told[showing.row] : known" in tell
+    assert "if (settle(id, row, believed) && told[id] !== believed)" in tell
+    assert "reviewOf(row)" not in tell and "reviewOf(row)" not in BESIDE.split("function showRow(")[1].split("\n  }\n")[0]
 
 
 def test_details_on_a_page_of_their_own_keep_themselves_current():

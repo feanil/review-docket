@@ -1928,6 +1928,86 @@ def test_a_claude_panel_whose_last_session_is_taken_off_offers_to_start_one_agai
         window.release()
 
 
+def a_list_with(window, qt, row_session: str) -> None:
+    """Give the window a list of one row, PR1, whose Claude tab has `row_session`, run by the list's own script."""
+    from pathlib import Path
+
+    from PySide6.QtCore import QUrl
+    from PySide6.QtTest import QTest
+
+    script = (Path(__file__).parent.parent / "src" / "review_docket" / "static" / "app.js").read_text()
+    loaded = []
+    window.list.loadFinished.connect(loaded.append)
+    window.list.page().setHtml(
+        f'<!doctype html><main id="board"><article class="row" data-id="PR1" data-tab-session="{row_session}"></article>'
+        f"</main><script>window.reviewDocketDesktop = true;</script><script>{script}</script>",
+        QUrl(f"{BASE}/"),
+    )
+    for _ in range(250):
+        if loaded:
+            break
+        QTest.qWait(20)
+    qt.processEvents()
+
+
+@needs_qt
+def test_the_list_does_not_bring_back_a_session_just_taken_off_before_it_has_caught_up(qt, tmp_path):
+    """Its row still has the session until the list is drawn again. Told so then, the window showed the session's
+    terminal again, whose page could only say "That session is not in the list any more"."""
+    from PySide6.QtTest import QTest
+
+    from review_docket.desktop import START
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        a_list_with(window, qt, SESSION)
+        told = []
+        learn = window.learn
+        window.learn = lambda row, session: (told.append(session), learn(row, session))[1]
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        told.clear()
+        # The session's menu took it off PR1's list, which has none left, and its page says so.
+        assert not asking(window.view().page(), qt)("row", id="PR1", tab="claude", session="")
+        QTest.qWait(300)
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")             # and back to the Claude tab
+        QTest.qWait(300)
+        assert told == []                            # the list said nothing of the session
+        assert window.current == f"{START}PR1" and "PR1" not in window.review
+        # Once the list is drawn again, what its row says is news, and the window hears it.
+        window.list.page().runJavaScript(f'document.querySelector(".row").dataset.tabSession = "{NEWER}"')
+        qt.processEvents()
+        window._tell_list()
+        QTest.qWait(300)
+        assert told == [NEWER] and window.review["PR1"] == NEWER and window.current == f"claude:{NEWER}"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_the_window_does_not_take_the_lists_word_for_a_session_a_claude_panel_took_off(qt, tmp_path):
+    from review_docket.desktop import START
+
+    window = a_window(tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        assert not asking(window.view().page(), qt)("row", id="PR1", tab="claude", session="")
+        # The list, not yet drawn again, says the pull request still has it: that does not bring it back.
+        window.learn("PR1", SESSION)
+        assert window.current == f"{START}PR1" and "PR1" not in window.review
+        # Another session the list says it has, it does have.
+        window.learn("PR1", NEWER)
+        assert window.current == f"claude:{NEWER}"
+        # And one a Claude panel connects again is shown, and is the list's to name again from then on.
+        assert not asking(window.view().page(), qt)("row", id="PR1", tab="claude", session=SESSION)
+        assert window.current == CLAUDE and "PR1" not in window.taken_off
+    finally:
+        window.release()
+
+
 @needs_qt
 def test_a_claude_panel_is_a_terminal_beside_github_started_only_once_it_is_seen(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
