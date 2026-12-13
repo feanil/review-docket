@@ -66,9 +66,10 @@ def test_a_reading_moves_the_row_and_says_where_it_came_from(site):
     assert "Alice says she is &lt;b&gt;still&lt;/b&gt; working on the tests." in theirs       # escaped, like everything else
     assert "Claude's reading" in theirs
     assert "The rules alone say: @alice pushed 2 commits and replied once since you requested changes" in theirs
-    # The unstarted one is counted too: its row now says the author is not ready.
-    assert "2 of 3 pull requests" in client.get("/?read=1").text
-    assert 'Changed by Claude\'s reading <span class="count">2</span>' in html
+    # The unstarted one is marked too: its row now says the author is not ready.
+    assert html.count('class="tag tag-read"') == 2
+    # And there is no filter in the left rail for rows a reading changed.
+    assert "Changed by Claude" not in html and "read=1" not in html
 
 
 def test_the_detail_panel_shows_the_reading_its_evidence_and_its_effect(site):
@@ -146,7 +147,7 @@ def test_sensitive_pull_requests_are_withheld_unless_allowed(site, tmp_path):
     client, config, conn, _, analyst, _ = make_site(tmp_path / "allowed", sensitive=True)
     analyst.answer.update(next_move="outside", reason="Bob says the SQL injection fix waits on the embargo date.", waiting_on="the embargo date")
     ReadingPass(config, conn, analyst).run(only="PR4")
-    for path in ("/", "/pr/PR4", "/?read=1"):
+    for path in ("/", "/pr/PR4"):
         html = client.get(path).text
         assert "SQL injection" not in html and "embargo" not in html and "ghsa" not in html, path
     assert "/pr/PR4" in lane(client.get("/").text, "blocked", "stalled")        # the lane is still corrected

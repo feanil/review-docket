@@ -7,9 +7,6 @@
       {% if board.with_session or filters.session %}
       <li><a href="{{ link(session=None if filters.session else '1') }}"{% if filters.session %} aria-current="true"{% endif %}>With a Claude session <span class="count">{{ board.with_session }}</span></a></li>
       {% endif %}
-      {% if board.reading_on or filters.read %}
-      <li><a href="{{ link(read=None if filters.read else '1') }}"{% if filters.read %} aria-current="true"{% endif %} title="Pull requests whose lane or reason comes from Claude's reading of the conversation, not from the rules alone.">Changed by Claude's reading <span class="count">{{ board.changed_by_reading }}</span></a></li>
-      {% endif %}
     </ul>
 
     <h2>Your part</h2>
@@ -31,7 +28,7 @@
   <main class="lanes">
     <div class="controls">
       <p class="summary">
-        {% if filters.narrowing %}{{ board.shown }} of {{ board.total }} pull requests. <a href="{{ link(role=None, repo=None, label=None, epic=None, author=None, q=None, pinned=None, session=None, read=None) }}">Clear filters</a>
+        {% if filters.narrowing %}{{ board.shown }} of {{ board.total }} pull requests. <a href="{{ link(role=None, repo=None, label=None, epic=None, author=None, q=None, pinned=None, session=None) }}">Clear filters</a>
         {% else %}{{ board.total }} pull requests{% endif %}
         {% if board.session_summary %}<a class="claude-summary" href="{{ link(session='1') }}">Claude: {{ board.session_summary }}</a>{% endif %}
         <a class="to-filters" href="#filters">Filters</a>

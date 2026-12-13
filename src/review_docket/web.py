@@ -301,7 +301,6 @@ def create_app(
             query=(query.get("q") or "").strip()[:200] or None,
             pinned=query.get("pinned") == "1",
             session=query.get("session") == "1",
-            read=query.get("read") == "1",
         )
 
     @app.get("/", response_class=HTMLResponse)

@@ -288,8 +288,7 @@ reviewers, or something outside the review. A reading can then correct the lane:
 A row whose lane or reason comes from a reading carries a dotted **Claude's reading** tag;
 hover over it for what the rules alone said. The pull request's details show the reading in full,
 the comments it rests on (quoted from the cache, not from Claude), and a **Read again**
-button. "Changed by Claude's reading" in the left rail lists every such row, which is the
-quick way to audit it.
+button.
 
 A reading is limited in what it may do, because hiding something that waits on you costs
 more than showing something that does not:

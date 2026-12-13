@@ -70,7 +70,6 @@ class Filters:
     query: str | None = None
     pinned: bool = False
     session: bool = False      # only pull requests that have a Claude session
-    read: bool = False         # only pull requests that Claude's reading changed
 
     def params(self, **changes) -> dict[str, str]:
         """The query-string parameters for these filters, with some changed. None removes one."""
@@ -84,7 +83,6 @@ class Filters:
             "q": self.query,
             "pinned": "1" if self.pinned else None,
             "session": "1" if self.session else None,
-            "read": "1" if self.read else None,
         }
         current.update(changes)
         return {key: value for key, value in current.items() if value}
@@ -92,7 +90,7 @@ class Filters:
     @property
     def narrowing(self) -> bool:
         return any(
-            (self.role, self.repo, self.label, self.epic, self.author, self.query, self.pinned, self.session, self.read)
+            (self.role, self.repo, self.label, self.epic, self.author, self.query, self.pinned, self.session)
         )
 
 
@@ -205,8 +203,6 @@ class Board:
     launch: Launch = field(default_factory=lambda: Launch(False))
     with_session: int = 0
     session_summary: str = ""
-    reading_on: bool = False       # whether Claude reads conversations at all
-    changed_by_reading: int = 0
 
 
 def launch_options(config: Config) -> Launch:
@@ -278,8 +274,6 @@ def build_board(
         launch=launch_options(config),
         with_session=sum(1 for view in everything if view.session),
         session_summary=_session_summary([view.session for view in everything if view.session]),
-        reading_on=config.ai.enabled,
-        changed_by_reading=sum(1 for view in everything if view.status.read),
     )
 
 
@@ -396,8 +390,6 @@ def _matches(view: PrView, filters: Filters) -> bool:
     if filters.pinned and not view.pinned:
         return False
     if filters.session and not view.session:
-        return False
-    if filters.read and not view.status.read:
         return False
     if filters.role and view.status.role != filters.role:
         return False
