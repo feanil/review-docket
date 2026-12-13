@@ -299,6 +299,10 @@
       showGitHub(id, link.href, link.dataset.beside === "exact");
     } else if (link.dataset.terminal) {
       showReview(id, link.dataset.terminal, link.href);
+    } else if ("claude" in link.dataset) {
+      // A pull request's Claude tab with no session in it: where any profile, model and effort can be chosen.
+      if (inDesktop) showRow(id, "claude");
+      else if (openBeside(link.href, TERMINAL)) nowShowing(id, "claude");
     } else {
       // A link to a pull request's details: a row's title, or one of its stack named in another's details.
       const wanted = decodeURIComponent(new URL(link.href).pathname.split("/").pop());
@@ -327,7 +331,7 @@
     const menu = event.target.closest?.(".review-menu, .move-menu");
     closeReviewMenus(event.target.closest?.(".review-choices a") ? null : menu);
     if (menu) setCursor(menu.closest(".row"), false);
-    const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-detail]");
+    const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-claude], a[data-detail]");
     // A modified click keeps its usual meaning: a new tab, a new window, a download.
     if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       const row = link.closest(".row");
@@ -363,15 +367,10 @@
     return true;
   }
 
-  // Redraw the details that are up, quietly. Someone choosing a profile or model there keeps their
-  // form; only the list of sessions beside it is redrawn.
+  // Redraw the details that are up, quietly: not while you are typing or choosing in a box there.
   async function redrawDetail() {
     if (!openId) return;
-    const choosing = panel.contains(document.activeElement) && document.activeElement.matches("select, input, textarea");
-    if (choosing) {
-      await refreshSessionList(true);
-      return;
-    }
+    if (panel.contains(document.activeElement) && document.activeElement.matches("select, input, textarea")) return;
     await released();
     if (openId) await drawDetail(openId, null, true);
   }
@@ -462,7 +461,6 @@
   // on the page is redrawn.
   let sessionsMoving = false;
   let sessionsChecked = 0;
-  const drawn = new WeakMap();      // what each session list last showed, to skip redraws that change nothing
 
   async function checkSessions() {
     const versioned = board ? board.querySelector(".shell") : solo ? panel.querySelector(".detail") : null;
@@ -480,34 +478,11 @@
     await redrawDetail();
   }
 
-  // The details' list of sessions is redrawn alone, so that a form being filled in beside it is left be.
-  async function refreshSessionList(force) {
-    const list = panel?.querySelector("#session-list");
-    if (!list || panel.hidden) return;
-    if (!force && !list.querySelector('[data-live="true"]')) return;
-    let html;
-    try {
-      html = await partial(`/pr/${encodeURIComponent(list.dataset.pr)}/sessions`);
-    } catch {
-      return;      // the next pass will try again
-    }
-    await released();
-    if (list.isConnected && html !== drawn.get(list)) {
-      list.innerHTML = html;
-      drawn.set(list, html);
-    }
-  }
-
+  // Look again every few seconds while anything is in motion, and now and then while nothing is.
   if (board || solo) {
-    let listDrawn = 0;
     setInterval(() => {
       if (document.hidden) return;
-      const now = Date.now();
-      if (now - listDrawn >= 3000) {
-        listDrawn = now;
-        refreshSessionList(false);
-      }
-      if (now - sessionsChecked >= (sessionsMoving ? 3000 : 15000)) checkSessions();
+      if (Date.now() - sessionsChecked >= (sessionsMoving ? 3000 : 15000)) checkSessions();
     }, 1000);
     document.addEventListener("visibilitychange", async () => {
       if (document.hidden) return;

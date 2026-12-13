@@ -61,6 +61,16 @@ def only_session(world):
     return session
 
 
+def bar(client, pr_id, session_id=""):
+    """The parts of a pull request's Claude tab's bar that are redrawn: its list of sessions, and the session menu."""
+    return client.get(f"/pr/{pr_id}/claude/picker", params={"session": session_id}).text
+
+
+def session_menu(html):
+    """What the session menu says of the session on show, and the actions it offers."""
+    return html.split('<details class="session-menu">')[1]
+
+
 def test_every_row_offers_a_review_and_says_what_one_click_starts(site):
     client, _ = site
     html = client.get("/").text
@@ -75,13 +85,16 @@ def test_every_row_offers_a_review_and_says_what_one_click_starts(site):
     assert '<span class="choice-name">Quick</span><span class="choice-how">haiku, low</span>' in choices[1]
     assert menu.count('action="/pr/PR2/session"') == 2
     assert 'name="profile" value="review"' in menu and 'name="profile" value="quick"' in menu
-    # And the last is the way to anything else: the form in the pull request's details.
-    assert 'href="/pr/PR2" data-detail data-tab="details"' in choices[2] and "Another model or effort" in choices[2]
+    # And the last is the way to anything else: the form in the pull request's Claude tab.
+    assert 'href="/pr/PR2/claude"' in choices[2] and "data-claude" in choices[2] and "Another model or effort" in choices[2]
+    panel = client.get("/pr/PR2/claude").text
+    assert "No Claude session for this pull request yet." in panel
+    assert '<option value="review" selected>Full review (opus, high)</option>' in panel
+    assert '<option value="quick">Quick (haiku, low)</option>' in panel
+    assert "Start review" in panel
+    # The details have no part about Claude's sessions: those are the Claude tab's.
     detail = client.get("/pr/PR2").text
-    assert "No Claude session for this pull request yet." in detail
-    assert '<option value="review" selected>Full review (opus, high)</option>' in detail
-    assert '<option value="quick">Quick (haiku, low)</option>' in detail
-    assert "Start review" in detail
+    assert "Claude review" not in detail and "session-list" not in detail and "Start review" not in detail
 
 
 def test_reviews_are_not_offered_until_a_notes_folder_is_configured(tmp_path):
@@ -161,7 +174,7 @@ def test_open_stop_and_remove(site):
     assert world.signals
     world.runs[session.id].code = -15
     world.manager.tick()
-    assert "You stopped the first pass." in client.get("/pr/PR2/sessions").text
+    assert "You stopped the first pass." in session_menu(bar(client, "PR2", session.id))
 
     world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
     assert client.post(f"/session/{session.id}/open", headers=FETCH).status_code == 204
@@ -172,34 +185,37 @@ def test_open_stop_and_remove(site):
     assert "claude-start" in client.get("/").text
 
 
-def test_the_session_list_says_when_it_is_worth_watching(site):
+def test_the_session_menu_says_what_is_known_and_offers_what_can_be_done(site):
     client, world = site
     client.post("/pr/PR2/session", headers=FETCH)
     session = only_session(world)
     world.write(session.id, said(input_tokens=10))
     world.manager.tick()
-    running = client.get("/pr/PR2/sessions").text
-    assert "<html" not in running and 'data-live="true"' in running
-    assert "$ git diff" in running and ">Stop<" in running and "Open in terminal" not in running
+    running = session_menu(bar(client, "PR2", session.id))
+    assert "Claude started a first pass" in running and "Full review, with claude-opus-5-5 at high effort. Started 5m ago." in running
+    # While its first pass runs, the bar's own Stop is the only thing to do with it: the rest are hidden, as is the line for a refusal.
+    assert running.count(" hidden>") == 3 and "hidden>Move to desktop app<" in running and "hidden>End session<" in running
+    assert "data-remove" not in running and "data-post" not in running
 
     world.finish(session.id)
-    finished = client.get("/pr/PR2/sessions").text
-    assert 'data-live="false"' in finished
-    assert "Open in terminal" in finished and "Draft is ready." in finished and ">Stop<" not in finished
-    # Both places a session can be carried on, the terminal first. Nothing is running, so nothing to end.
-    assert finished.index("Open in terminal") < finished.index("Open in desktop app")
-    assert f'action="/session/{session.id}/open"' in finished and "End terminal" not in finished
-    assert client.get("/pr/NOPE/sessions").status_code == 404
+    html = bar(client, "PR2", session.id)
+    finished = session_menu(html)
+    assert "What Claude said at the end of the first pass" in finished and "Draft is ready." in finished
+    assert finished.count(" hidden>") == 1          # only the line that says why an action was refused, until one is
+    assert ">Move to desktop app<" in finished and ">End session<" in finished
+    assert f'data-remove="{session.id}"' in finished and ">Remove from this PR's list<" in finished
+    assert "Cost: For the first pass, as Claude Code reported it." in finished
+    # What it has cost is beside the menu, on the bar.
+    assert '<span class="term-cost" title="For the first pass, as Claude Code reported it.">$1.50</span>' in html
+    assert client.get("/pr/NOPE/claude/picker").status_code == 404
 
 
 def test_what_claude_wrote_is_escaped(site):
     client, world = site
     client.post("/pr/PR2/session", headers=FETCH)
     session = only_session(world)
-    world.write(session.id, {"type": "assistant", "message": {"id": "m", "model": "claude-opus-5-5", "stop_reason": "tool_use",
-                "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "echo '<script>alert(1)</script>'"}}]}})
-    world.manager.tick()
-    html = client.get("/pr/PR2").text
+    world.finish(session.id, result="Done. <script>alert(1)</script>")
+    html = bar(client, "PR2", session.id)
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
 
@@ -215,15 +231,17 @@ def test_a_sensitive_review_gives_nothing_away_while_masked(site):
                 "content": [{"type": "tool_use", "name": "Read", "input": {"file_path": f"/code/{ADVISORY}/parser.py"}}]}})
     world.manager.tick()
 
-    for path in ("/", "/pr/PR4", "/pr/PR4/sessions", "/?session=1"):
+    failed = next(session for session in world.manager.store.all() if session.state == "failed")
+    for path in ("/", "/pr/PR4", "/?session=1", f"/pr/PR4/claude/picker?session={failed.id}",
+                 f"/pr/PR4/claude/picker?session={running.id}", f"/session/{running.id}/first-pass"):
         html = client.get(path).text
         assert "ghsa" not in html and "Secret fix" not in html, path
-    masked = client.get("/pr/PR4/sessions").text
-    assert "The reason is hidden while masked." in masked and "Reviewing" in masked
+    masked = bar(client, "PR4", failed.id)
+    assert "It failed. The reason is hidden while masked." in session_menu(masked) and ">Reviewing</span>" in masked
 
     client.post("/sensitive", content="show=1", headers=FETCH)
-    shown = client.get("/pr/PR4/sessions").text
-    assert f"/code/{ADVISORY}/parser.py" in shown and "could not read" in shown
+    assert "could not read" in session_menu(bar(client, "PR4", failed.id))
+    assert f"/code/{ADVISORY}/parser.py" in client.get(f"/session/{running.id}/first-pass").text
 
 
 def test_another_site_cannot_start_or_open_anything(site):
@@ -260,10 +278,10 @@ def test_a_posted_review_is_said_on_the_row_and_in_the_details(site):
 
     row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert "Its review is on GitHub as a pending review." in row
-    listed = client.get("/pr/PR2/sessions").text
-    assert '<p class="fine">Posted to GitHub as a pending review, with 1 comment on the lines.</p>' in listed
+    menu = session_menu(bar(client, "PR2", session.id))
+    assert '<p class="fine">Posted to GitHub as a pending review, with 1 comment on the lines.</p>' in menu
     # It can be posted again, for when you have discarded that one and had Claude change the draft.
-    assert f'action="/session/{session.id}/post"' in listed and "Post again as a pending review" in listed
+    assert f'data-post="{session.id}"' in menu and "Post again as a pending review" in menu
 
 
 def test_a_review_that_was_not_posted_says_why_and_offers_to_post_it(site):
@@ -274,15 +292,15 @@ def test_a_review_that_was_not_posted_says_why_and_offers_to_post_it(site):
     world.post_outcome = world.post_outcome.__class__(False, "You already have a pending review on this pull request, so the draft was not posted.")
     world.finish(session.id)
 
-    listed = client.get("/pr/PR2/sessions").text
-    assert '<p class="session-error">You already have a pending review on this pull request, so the draft was not posted.</p>' in listed
-    assert ">Post as a pending review</button>" in listed
-    # The button says why not on the page, as any refused action does; once GitHub takes it, the note changes.
+    menu = session_menu(bar(client, "PR2", session.id))
+    assert '<p class="session-error">You already have a pending review on this pull request, so the draft was not posted.</p>' in menu
+    assert ">Post as a pending review</button>" in menu
+    # The button says why not in the menu, as any refused action does; once GitHub takes it, the note changes.
     refused = client.post(f"/session/{session.id}/post", headers=FETCH)
     assert refused.status_code == 409 and "already have a pending review" in refused.text
     world.post_outcome = world.post_outcome.__class__(True, "Posted to GitHub as a pending review.")
     assert client.post(f"/session/{session.id}/post", headers=FETCH).status_code == 204
-    assert len(world.posted) == 3 and "Post again" in client.get("/pr/PR2/sessions").text
+    assert len(world.posted) == 3 and "Post again" in bar(client, "PR2", session.id)
     assert client.post("/session/not-a-session/post", headers=FETCH).status_code == 404
     assert client.post(f"/session/{session.id}/post", headers={"Origin": "https://evil.example"}).status_code == 403
 
@@ -294,10 +312,10 @@ def test_why_a_sensitive_review_was_not_posted_is_hidden_while_masked(site):
     world.draft(session.id)
     world.post_outcome = world.post_outcome.__class__(False, "GitHub did not take the pending review: src/secret_parser.py is not in the diff")
     world.finish(session.id)
-    listed = client.get("/pr/PR4/sessions").text
-    assert "secret_parser" not in listed and "Its review was not posted to GitHub. The reason is hidden while masked." in listed
+    menu = session_menu(bar(client, "PR4", session.id))
+    assert "secret_parser" not in menu and "Its review was not posted to GitHub. The reason is hidden while masked." in menu
     client.post("/sensitive", content="show=1", headers=FETCH)
-    assert "secret_parser.py is not in the diff" in client.get("/pr/PR4/sessions").text
+    assert "secret_parser.py is not in the diff" in bar(client, "PR4", session.id)
     # The draft of a sensitive pull request is kept with the notes that never leave this machine.
     assert world.config.data_dir in (world.config.notes_dir_for(sensitive=True) / "x").parents
 
@@ -401,6 +419,18 @@ def two_reviews(client, world):
 
 def picker_of(html):
     return html.split('<div class="picker" id="picker"')[1].split("\n</div>")[0]
+
+
+def test_a_rows_cost_is_all_its_sessions_together(site):
+    client, world = site
+    two_reviews(client, world)                            # each first pass cost $1.50, as Claude Code reported it
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert '<span class="cost" title="In all, across 2 sessions: $3.00, as Claude Code reported it.">$3.00</span>' in row
+    # Turns taken since are estimated, and the sum says so, in little room.
+    newest = world.manager.store.all()[0]
+    world.manager.store.update(newest.id, later_cost_usd=0.25)
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert '<span class="cost" title="In all, across 2 sessions: about $3.25. Some of it is estimated from token counts.">~$3.25</span>' in row
 
 
 def test_the_claude_tab_shows_the_session_you_last_had_in_front_of_you(site):
@@ -576,8 +606,8 @@ def test_removing_a_session_from_one_pull_requests_list_leaves_it_on_the_others(
     a_transcript(world, tmp_path, MINE)
     client.post("/pr/PR2/connect", data={"session": MINE}, headers=FETCH)
     client.post("/pr/PR4/connect", data={"session": MINE}, headers=FETCH)
-    detail = client.get("/pr/PR2").text
-    assert f'action="/session/{MINE}/remove" data-async><input type="hidden" name="pr" value="PR2">' in detail
+    menu = session_menu(bar(client, "PR2", MINE))
+    assert f'data-remove="{MINE}"' in menu and ">Remove from this PR's list<" in menu
     assert client.post(f"/session/{MINE}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
     assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [MINE]
     assert client.get("/pr/PR2/status").json()["review"] == "" and client.get("/pr/PR4/status").json()["review"] == MINE

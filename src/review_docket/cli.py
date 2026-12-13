@@ -269,8 +269,8 @@ def run_match(
         print("Nothing was connected (--dry-run). Run it again without --dry-run to connect them.")
     else:
         print(
-            "Each says in its details that it was matched. Take a wrong one off with \"Remove from this list\" there;"
-            " a session taken off is not matched again."
+            "Each says in its Claude tab's \u22ef menu that it was matched. Take a wrong one off with"
+            " \"Remove from this PR's list\" there; a session taken off is not matched again."
         )
     return 0
 

@@ -394,24 +394,12 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 
 .claude-summary { margin-left: 1rem; color: var(--ink-2); }
 
-.claude-panel { padding-bottom: 1rem; border-bottom: 1px solid var(--rule); }
-.sessions { display: grid; gap: 0.9rem; margin-bottom: 1rem; }
-.session { display: grid; gap: 0.2rem; padding-left: 0.8rem; border-left: 2px solid var(--rule); }
-.session-ready, .session-waiting { border-left-color: var(--iris); }
-.session-quiet { border-left-color: var(--amber); }
-.session-failed { border-left-color: var(--red); }
-.session-state { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-weight: 700; }
 .session-error { color: var(--red); overflow-wrap: anywhere; }
-.doing { margin: 0.3rem 0; display: grid; gap: 0.15rem; color: var(--ink-2); font-size: 0.93rem; }
-.doing li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); gap: 0.5rem; overflow-wrap: anywhere; }
-.doing li:last-child { color: var(--ink); }
 .said > summary { cursor: pointer; color: var(--ink-2); }
 .said p { margin-top: 0.3rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); max-width: 70ch; }
-.session-acts { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin-top: 0.3rem; }
 .start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; }
 .start label { display: grid; gap: 0.15rem; color: var(--ink-3); font-size: 0.93rem; }
 .start select { color: var(--ink); font-size: 1rem; max-width: 16rem; }
-.claude-panel > .fine { margin-top: 0.5rem; max-width: 70ch; }
 code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.93em; }
 
 button.primary, a.button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
@@ -572,8 +560,11 @@ kbd {
 }
 .term-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; min-width: 0; }
 .term-controls > .picker { flex: 1 1 14rem; }
-/* Where the session stands and the ways out, at the line's far end: on a line of their own in a narrow pane. */
+/* Where the session stands, what it has cost, and its menu, at the line's far end: on a line of their own in a narrow pane. */
 .term-end { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-left: auto; }
+.term-acts:not(:has(button:not([hidden]))) { display: none; }
+.session-extras { display: flex; align-items: center; gap: 0.75rem; }
+.term-cost { color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
 .term-state { flex: none; color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
 .term-state:empty { display: none; }
 /* Claude at work on a first pass: the pulsing dot the list shows for the same thing. */
@@ -719,6 +710,21 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 6px;
 }
 .shared-flag > summary:hover, .shared-flag[open] > summary { border-color: var(--amber); }
+
+/* The session's own menu: what is known of it, then what can be done with it. Hung from the right, under its
+   button at the end of the bar, and never wider than the pane. */
+.session-menu { position: relative; }
+.session-menu > summary {
+  list-style: none; cursor: pointer; padding: 0.1rem 0.6rem; line-height: 1.4;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; font-weight: 700;
+}
+.session-menu > summary::-webkit-details-marker { display: none; }
+.session-menu > summary:hover, .session-menu[open] > summary { border-color: var(--ink-3); }
+.session-menu > summary:focus-visible { outline: 2px solid var(--iris); outline-offset: 1px; }
+.session-menu > .picker-menu { left: auto; right: 0; width: min(28rem, calc(100vw - 1.6rem)); }
+.session-facts { display: grid; gap: 0.3rem; padding: 0.35rem 0.6rem 0.55rem; margin-bottom: 0.3rem; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.session-facts p { margin: 0; }
+.menu-error { margin: 0 0.6rem 0.3rem; color: var(--red); overflow-wrap: anywhere; }
 
 /* The Claude panel's dialogs: start a review or a blank session, or connect a session you have. */
 .dialog {

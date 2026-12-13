@@ -1268,10 +1268,9 @@ class SessionView:
     model: str
     effort: str
     started: str | None       # how long ago, e.g. '4m'
-    cost: str | None          # '$1.84', or 'about $2.10'
+    cost: str | None          # '$1.84', or '~$2.10' where some of it is estimated
     cost_detail: str | None
     can_open: bool            # whether it can be carried on: its first pass is over
-    can_show: bool            # whether it has a Claude tab: its first pass as it runs, then its terminal
     can_stop: bool
     can_remove: bool
     can_post: bool            # whether it wrote a review that can go to GitHub as a pending review
@@ -1287,6 +1286,8 @@ class SessionView:
     summary: str | None
     is_sensitive: bool
     found_in: str | None = None   # where GitHub named it, for a session not started here
+    cost_usd: float | None = None     # the amount the cost says
+    cost_estimated: bool = False      # whether any of it is an estimate
 
     @property
     def how(self) -> str:
@@ -1307,7 +1308,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         sentence += " Its review is on GitHub as a pending review."
     if in_terminal:
         sentence += " It is running in a terminal here."
-    cost, cost_detail = _cost(session)
+    cost, cost_detail, cost_usd, cost_estimated = _cost(session)
     has_run = session.started_at is not None
     return SessionView(
         id=session.id,
@@ -1321,8 +1322,9 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         started=age(session.started_at or session.created_at, now),
         cost=cost,
         cost_detail=cost_detail,
+        cost_usd=cost_usd,
+        cost_estimated=cost_estimated,
         can_open=has_run and not session.is_active,
-        can_show=session.is_active or has_run,
         can_stop=session.is_active and session.stop_requested_at is None,
         can_remove=not session.is_active,
         can_post=draft_of(session) is not None,
@@ -1383,8 +1385,8 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
     return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."
 
 
-def _cost(session: Session) -> tuple[str | None, str | None]:
-    """What a session has cost, for a row, and the same with its working shown."""
+def _cost(session: Session) -> tuple[str | None, str | None, float | None, bool]:
+    """What a session has cost: for a row, the same with its working shown, the amount, and whether any of it is estimated."""
     later = session.later_cost_usd or 0.0
     extra = (
         f" That leaves out {session.later_tokens:,} tokens used on {session.later_unpriced}, which has no listed price."
@@ -1393,16 +1395,20 @@ def _cost(session: Session) -> tuple[str | None, str | None]:
     )
     if session.run_cost_usd is not None:
         if later or session.later_unpriced:
+            total = session.run_cost_usd + later
             return (
-                _about(session.run_cost_usd + later),
+                _estimated(total),
                 f"{_dollars(session.run_cost_usd)} for the first pass, as Claude Code reported it, "
                 f"and {_about(later)} since, estimated from token counts.{extra}",
+                total,
+                True,
             )
-        return _dollars(session.run_cost_usd), "For the first pass, as Claude Code reported it."
+        return _dollars(session.run_cost_usd), "For the first pass, as Claude Code reported it.", session.run_cost_usd, False
     if session.run_estimate_usd is not None:
         when = "so far" if session.is_active else "in all"
-        return _about(session.run_estimate_usd + later), f"Estimated from token counts {when}.{extra}"
-    return None, None
+        total = session.run_estimate_usd + later
+        return _estimated(total), f"Estimated from token counts {when}.{extra}", total, True
+    return None, None, None, False
 
 
 def _dollars(amount: float) -> str:
@@ -1410,8 +1416,13 @@ def _dollars(amount: float) -> str:
 
 
 def _about(amount: float) -> str:
-    """An estimated amount. "About" would add nothing to "under $0.01"."""
+    """An estimated amount, in a sentence. "About" would add nothing to "under $0.01"."""
     return _dollars(amount) if 0 < amount < 0.01 else f"about {_dollars(amount)}"
+
+
+def _estimated(amount: float) -> str:
+    """An estimated amount, where there is little room: "~$2.10". A tilde would add nothing to "under $0.01"."""
+    return _dollars(amount) if 0 < amount < 0.01 else f"~{_dollars(amount)}"
 
 
 def _short_age(timestamp: str | None, now: datetime) -> str:
@@ -1441,9 +1452,24 @@ def foremost(views: list[SessionView]) -> SessionView | None:
 def for_tab(views: list[SessionView], used: str | None) -> SessionView | None:
     """The session a pull request's Claude tab shows: the one it showed you last, else the one its row shows.
 
-    Only one with something to show counts: a review that never started has no terminal.
+    Every session has something to show there: its first pass as it runs, its terminal once that
+    is over, or why it never began.
     """
-    for chosen in (next((view for view in views if view.id == used), None), foremost(views)):
-        if chosen is not None and chosen.can_show:
-            return chosen
-    return None
+    return next((view for view in views if view.id == used), None) or foremost(views)
+
+
+def total_cost(views: list[SessionView]) -> tuple[str | None, str | None]:
+    """What a pull request's sessions have cost in all, for its row, and the same in words.
+
+    A session on several pull requests counts toward each of them.
+    """
+    priced = [view for view in views if view.cost_usd is not None]
+    if not priced:
+        return None, None
+    if len(views) == 1:
+        return priced[0].cost, priced[0].cost_detail
+    total = sum(view.cost_usd for view in priced)
+    across = f"across {len(priced)} session{'' if len(priced) == 1 else 's'}"
+    if any(view.cost_estimated for view in priced):
+        return _estimated(total), f"In all, {across}: {_about(total)}. Some of it is estimated from token counts."
+    return _dollars(total), f"In all, {across}: {_dollars(total)}, as Claude Code reported it."

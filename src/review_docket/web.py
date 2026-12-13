@@ -378,14 +378,6 @@ def create_app(
             return PlainTextResponse("That pull request is not tracked.", status_code=404)
         return RedirectResponse(url, status_code=302)
 
-    @app.get("/pr/{pr_id}/sessions", response_class=HTMLResponse)
-    def session_list(request: Request, pr_id: str):
-        """Just the list of Claude sessions, which the page redraws while one is in motion."""
-        data = load_detail(request, pr_id)
-        if data is None:
-            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
-        return templates.TemplateResponse(request, "_sessions.html", {"detail": data})
-
     def pr_identity(pr_id: str):
         conn = open_db()
         try:
@@ -517,6 +509,7 @@ def create_app(
                 "ORDER BY repo, number", others,
             ).fetchall() if others else []
             sensitive = set() if show_sensitive else {row[0] for row in conn.execute("SELECT id FROM pull_requests WHERE is_sensitive = 1")}
+            own = conn.execute("SELECT is_sensitive FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
         finally:
             conn.close()
         shared = []
@@ -551,6 +544,7 @@ def create_app(
             if show_sensitive or not (on_sensitive or "ghsa" in said):
                 names[record.id] = name
         chosen = next((view for view in views if view.id == current), None)
+        record = next((session for session in listed if session.id == current), None)
         return {
             "pr": pr_id,
             "sessions": views,
@@ -558,6 +552,8 @@ def create_app(
             "names": names,
             "worked": worked,
             "can_start": config.sessions.notes_dir is not None,     # a review or a blank session, as well as connecting one
+            # Whether what the session on show says of itself is hidden: it, or this pull request, is sensitive.
+            "masked": not show_sensitive and (bool(own and own[0]) or bool(record and record.is_sensitive)),
             "shared": shared,
             # Another of its sessions is waiting on you: the picker says so while it is shut.
             "others_need_you": any(view.needs_you for view in views if view.id != current),
@@ -576,12 +572,13 @@ def create_app(
 
     @app.get("/pr/{pr_id}/claude/picker", response_class=HTMLResponse)
     def claude_picker(request: Request, pr_id: str):
-        """Just the Claude panel's list of sessions, which its page redraws to keep it current."""
+        """Just the parts of the Claude panel's bar that change, which its page redraws to keep them current:
+        the list of sessions, and what the session on show has cost, with its menu."""
         if pr_identity(pr_id) is None:
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
         current = request.query_params.get("session", "")
         current = current if SESSION_ID.fullmatch(current) else ""
-        return templates.TemplateResponse(request, "_picker.html", {"picker": picker(request, pr_id, current)})
+        return templates.TemplateResponse(request, "_claude_bar.html", {"picker": picker(request, pr_id, current)})
 
     @app.get("/claude/sessions")
     def local_sessions(request: Request):
@@ -741,7 +738,8 @@ def create_app(
             {
                 "session": session,
                 "pr_id": pr_id,
-                "first_pass": session.is_active,
+                # A first pass under way is shown as it goes; one that never began says why, the same way.
+                "first_pass": session.is_active or not session.cwd,
                 "ref": "Sensitive pull request" if masked else ref,
                 "theme": config.sessions.terminal_theme,
                 "also_in_desktop": sessions.also_in_desktop(session.id),
@@ -778,7 +776,7 @@ def create_app(
         answer = {
             "active": session.is_active,
             "state": session.state,
-            "status": " · ".join(filter(None, (view.label, view.cost))),
+            "status": view.label,             # what it has cost is in the bar beside it
             "openable": view.can_open,
             "error": ("The reason is hidden while masked." if masked else session.error) if session.error else None,
             "hidden": masked,

@@ -231,7 +231,7 @@ def test_a_failed_checkout_is_reported_on_the_session(world):
     assert "repository not found" in recorded.error
     assert world.launched == []
     assert world.view(session.id).can_open is False
-    assert world.view(session.id).can_show is False       # it never began, so there is nothing to show of it
+    assert not world.view(session.id).can_open             # it never began: its Claude tab can only say why
 
 
 def test_a_missing_claude_command_is_explained(world):
@@ -259,9 +259,9 @@ def test_a_running_review_shows_what_claude_is_doing_and_an_estimate(world):
     assert (view.kind, view.label) == ("running", "Reviewing")
     assert view.model == "claude-opus-5-5"
     assert view.activity[-1][1] == "$ git diff"
-    assert view.cost == "about $6.00"                 # 1M input at $4, 100K output at $20
+    assert view.cost == "~$6.00"                 # 1M input at $4, 100K output at $20
     assert view.can_stop and not view.can_open and view.live
-    assert view.can_show                                  # its Claude tab is there already, to watch it in
+    assert view.cost_usd == 6.0 and view.cost_estimated
 
 
 def test_a_finished_review_records_the_exact_cost(world):
@@ -274,7 +274,7 @@ def test_a_finished_review_records_the_exact_cost(world):
     assert (view.kind, view.label, view.cost) == ("ready", "Review ready", "$3.21")
     assert "as Claude Code reported it" in view.cost_detail
     assert view.summary == "Draft is ready."
-    assert view.can_open and view.can_show and view.can_remove and view.needs_you and not view.live
+    assert view.can_open and view.can_remove and view.needs_you and not view.live
 
 
 @pytest.mark.parametrize("result, expected", [
@@ -344,7 +344,7 @@ def test_stop_ends_the_run_and_everything_it_started(world):
     world.manager.tick()
     recorded = world.get(session.id)
     assert recorded.state == "stopped"
-    assert world.view(session.id).cost == "about $4.00"   # no exact figure, so the estimate stands
+    assert world.view(session.id).cost == "~$4.00"   # no exact figure, so the estimate stands
     assert world.view(session.id).can_open                # what it did so far can still be picked up in Claude
 
 
@@ -553,7 +553,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     view = world.view(session.id)
     assert (view.kind, view.label, view.live) == ("working", "Claude working", True)
     assert view.activity[-1][1] == "$ pytest"
-    assert view.cost == "about $3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
+    assert view.cost == "~$3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
     assert "$2.00 for the first pass" in view.cost_detail and "about $1.00 since" in view.cost_detail
 
     with transcript.open("a") as handle:
@@ -562,7 +562,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     view = world.view(session.id)
     assert (view.kind, view.label, view.needs_you) == ("waiting", "Input needed", True)
     assert "you have not seen it yet" in view.sentence
-    assert view.cost == "about $4.00"
+    assert view.cost == "~$4.00"
 
 
 def a_turn_ended_at(world, tmp_path, at="2030-01-01T13:00:40.000Z"):
@@ -928,8 +928,8 @@ def test_a_session_that_your_pull_request_or_your_review_names_joins_its_list(wo
     assert (view.kind, view.label, view.needs_you, view.found_in) == ("open", "Your session", False, "description")
     assert view.sentence == "Named in this pull request's description. Claude last worked in it 2d ago."
     assert view.how == "A session of yours, with claude-opus-5-5"
-    assert view.cost == "about $2.00"                    # 100K output tokens at $20 a million
-    assert view.can_open and view.can_show and not view.can_post
+    assert view.cost == "~$2.00"                    # 100K output tokens at $20 a million
+    assert view.can_open and not view.can_post
     assert world.view(REVIEWED).sentence.startswith("Named in a review of yours.")
 
     # It carries on where it ran, with the model it used, and nothing a profile of this app would add.
@@ -950,7 +950,7 @@ def test_a_found_session_follows_what_happens_in_it_after(world, tmp_path):
     world.manager.tick(transcripts=True, named=False)
     view = world.view(MINE)
     assert (view.kind, view.label) == ("working", "Claude working")
-    assert view.cost == "about $3.00"                    # and the new turn's tokens are counted on top
+    assert view.cost == "~$3.00"                    # and the new turn's tokens are counted on top
 
 
 def test_a_stack_written_by_one_session_lists_it_under_each_pull_request(world, tmp_path):
@@ -1020,7 +1020,7 @@ def test_a_session_of_yours_on_this_machine_can_be_connected_to_a_pull_request(w
     view = world.view(MINE)
     assert (view.kind, view.label) == ("open", "Your session")
     assert view.sentence == "You connected it here. Claude last worked in it 2d ago."
-    assert view.can_open and view.can_show
+    assert view.can_open
     command, cwd = world.manager.terminal_command(MINE)
     assert command[:3] == ["claude", "--resume", MINE] and cwd == Path(session.cwd)
 
@@ -1116,26 +1116,34 @@ def test_a_pull_requests_claude_tab_remembers_the_session_you_had_in_front_of_yo
     assert for_tab(views(), first.id).id == second.id
 
 
-def test_a_tab_has_nothing_to_show_for_a_review_that_never_started(world):
+def test_a_tab_shows_a_review_that_never_started_to_say_why(world):
     session = world.manager.start(PR)
     world.manager.store.update(session.id, state="failed", started_at=None, error="No checkout.")
     view = world.view(session.id)
-    assert not view.can_show
-    assert for_tab([view], session.id) is None and for_tab([view], None) is None and for_tab([], None) is None
+    assert not view.can_open
+    assert for_tab([view], session.id) is view and for_tab([view], None) is view and for_tab([], None) is None
 
 
-def test_claude_codes_own_record_says_what_a_session_is_called_and_where_it_works(world, tmp_path):
-    cwd = a_transcript(world, tmp_path, MINE)
-    found = world.manager.as_claude_has_them([MINE, ELSEWHERE])
-    assert list(found) == [MINE]                                   # one with no transcript here has no record
-    assert (found[MINE].title, found[MINE].cwd) == ("Open a pull request for it.", str(cwd))
-    # A name you give it wins, and is read as soon as the transcript has it.
-    with world.transcripts[MINE].open("a") as handle:
-        handle.write(json.dumps({"type": "custom-title", "customTitle": "Cache the course outline", "sessionId": MINE}) + "\n")
-    assert world.manager.as_claude_has_them([MINE])[MINE].title == "Cache the course outline"
-    # The transcript is looked for once.
-    world.transcripts.clear()
-    assert world.manager.as_claude_has_them([MINE])[MINE].title == "Cache the course outline"
+def test_a_rows_cost_is_all_its_sessions_together(world):
+    from review_docket.sessions import total_cost
+
+    first = world.manager.start(PR)
+    world.finish(first.id, cost=1.5)
+    world.now = "2030-01-01T12:30:00Z"
+    second = world.manager.start(PR)
+
+    def views():
+        return [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+
+    # One exact, one an estimate so far: the sum is an estimate.
+    world.manager.store.update(second.id, run_estimate_usd=0.25)
+    assert total_cost(views()) == ("~$1.75", "In all, across 2 sessions: about $1.75. Some of it is estimated from token counts.")
+    # Both exact: the sum is exact.
+    world.finish(second.id, cost=0.5)
+    assert total_cost(views()) == ("$2.00", "In all, across 2 sessions: $2.00, as Claude Code reported it.")
+    # A single session's cost is its own, said its own way.
+    assert total_cost(views()[:1]) == (views()[0].cost, views()[0].cost_detail)
+    assert total_cost([]) == (None, None)
 
 
 def test_the_sessions_you_could_connect_are_claude_codes_own_list(world):

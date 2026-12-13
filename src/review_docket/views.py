@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import ai, db, grouping
 from .config import EFFORTS, Config, Profile
-from .sessions import Session, SessionView, describe, for_tab, foremost
+from .sessions import Session, SessionView, describe, for_tab, foremost, total_cost
 from .state import PrState, StateStore
 from .status import (
     LANE_HINTS,
@@ -134,6 +134,8 @@ class PrView:
     session_count: int = 0
     # The session its Claude tab shows: the one you had in front of you there last, else the row's. Empty for none.
     tab_session: str = ""
+    cost: str | None = None               # what all its sessions have cost: '$3.20', or '~$3.20' if any is estimated
+    cost_detail: str | None = None
     blockers: tuple[str, ...] = ()        # for a blocked row: who or what it waits on, to scan for
     # The security advisory whose private fork it is in. As much a secret as the repository's
     # name: nothing may show it while the row is hidden.
@@ -352,6 +354,7 @@ def _load_views(
         ]
         front = foremost(session_views)
         tab = for_tab(session_views, (used or {}).get(pr_id))
+        cost, cost_detail = total_cost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
         # A session in hand, whether it started here or GitHub names it: in a review of yours, or
@@ -386,6 +389,8 @@ def _load_views(
             session=front,
             session_count=len(session_views),
             tab_session=tab.id if tab else "",
+            cost=cost,
+            cost_detail=cost_detail,
             blockers=status.blockers if status.lane == "blocked" else (),
             advisory=grouping.advisory_of(row["repo"]),
         )

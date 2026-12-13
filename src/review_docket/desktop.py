@@ -1005,6 +1005,8 @@ class DocketWindow(QMainWindow):
             if panel == "claude" and session and SESSION_ID.fullmatch(session):
                 news = self.review.get(row) != session
                 self.review[row] = session        # a review asked for by name is the one to show
+            elif panel == "claude" and session == "":
+                news = self.review.pop(row, None) is not None     # none to show, said by one that knows: the offer to start one
             elif session is not None:
                 self.learn(row, session)
             github = asked.get("github", "")

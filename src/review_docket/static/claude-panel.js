@@ -26,16 +26,16 @@
     else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr })}`);
   }
 
-  // Say why something could not be done: on the dialog it was asked from, or else in the page's notice.
+  // Say why something could not be done: on the dialog or menu it was asked from, or else in the page's notice.
   function say(text, near) {
-    const line = near?.closest?.("dialog")?.querySelector(".dialog-error") || document.getElementById("notice");
+    const line = near?.closest?.("dialog, .session-menu")?.querySelector(".dialog-error, .menu-error") || document.getElementById("notice");
     if (!line) return;
     line.textContent = text;
     line.hidden = !text;
   }
 
-  // Send a form's worth, and return the session the server answers with. Says why if it refuses.
-  async function send(action, body, near) {
+  // Send a form's worth, and return the answer if the server took it. Says why if it did not.
+  async function ask(action, body, near) {
     let response;
     try {
       response = await fetch(action, {
@@ -52,7 +52,13 @@
       return null;
     }
     say("", near);
-    return (await response.json()).session || null;
+    return response;
+  }
+
+  // Send a form's worth that starts or connects a session, and return the session.
+  async function send(action, body, near) {
+    const response = await ask(action, body, near);
+    return response ? (await response.json()).session || null : null;
   }
 
   // ------------------------------------------------- starting a review or a blank session
@@ -182,9 +188,15 @@
 
   // ------------------------------------------------------ the list of the pull request's sessions
 
+  // The parts of the bar that change as the sessions do: the list of them, and what the one on show has cost,
+  // with its menu. Each is drawn again, alone, from what the app says.
+  const PARTS = ["picker", "session-extras"];
   let picker = document.getElementById("picker");
   if (!picker) return;
   const current = () => picker.dataset.session || "";
+  const inBar = (target) => PARTS.some((id) => document.getElementById(id)?.contains(target));
+  // The menus: not the fold-out in the session's menu of what Claude said, which is part of what it says.
+  const menus = () => PARTS.flatMap((id) => [...(document.getElementById(id)?.querySelectorAll("details:not(.said)") || [])]);
 
   // Tell the app the panel has this session in front of you. If it showed another last, the list and the window
   // hear of it: the row's Claude tab is now this one.
@@ -207,15 +219,15 @@
   }
 
   function closeMenus(except = null) {
-    for (const menu of picker.querySelectorAll("details[open]")) if (menu !== except) menu.open = false;
+    for (const menu of menus()) if (menu.open && menu !== except) menu.open = false;
   }
 
-  // Draw the list again from what the app says now. One that is open is left as it is, unless it has just
-  // opened: then it is brought up to date, and stays open.
+  // Draw the parts of the bar again from what the app says now. A part with a menu open is left as it is,
+  // unless that menu has just opened: then it is brought up to date, and stays open.
   let asking = false;
   async function refresh(opening = null) {
     if (asking || document.hidden) return;
-    if (!opening && picker.querySelector("details[open]")) return;
+    if (!opening && menus().some((menu) => menu.open)) return;
     asking = true;
     let html;
     try {
@@ -231,37 +243,81 @@
     }
     const holder = document.createElement("template");
     holder.innerHTML = html;
-    const fresh = holder.content.getElementById("picker");
-    const shut = picker.cloneNode(true);
-    for (const menu of shut.querySelectorAll("details[open]")) menu.removeAttribute("open");
-    if (!fresh || fresh.outerHTML === shut.outerHTML) return;          // nothing new: nothing moves
-    const open = [...picker.querySelectorAll("details[open]")].map((menu) => menu.className);
-    const focused = document.activeElement?.closest?.("details")?.className;
-    picker.replaceWith(fresh);
-    picker = fresh;
-    for (const name of open) {
-      const menu = picker.querySelector(`details.${CSS.escape(name)}`);
-      if (menu) menu.open = true;
+    for (const id of PARTS) {
+      const part = document.getElementById(id);
+      const fresh = holder.content.getElementById(id);
+      if (!part || !fresh) continue;
+      const shut = part.cloneNode(true);
+      for (const menu of shut.querySelectorAll("details[open]")) menu.removeAttribute("open");
+      if (fresh.outerHTML === shut.outerHTML) continue;              // nothing new: nothing moves
+      const open = [...part.querySelectorAll("details[open]")].map((menu) => menu.className);
+      const focused = part.contains(document.activeElement) ? document.activeElement.closest("details")?.className : null;
+      part.replaceWith(fresh);
+      for (const name of open) {
+        const menu = fresh.querySelector(`details.${CSS.escape(name)}`);
+        if (menu) menu.open = true;
+      }
+      if (focused) fresh.querySelector(`details.${CSS.escape(focused)} > summary`)?.focus();
     }
-    if (focused) picker.querySelector(`details.${CSS.escape(focused)} > summary`)?.focus();
+    picker = document.getElementById("picker");
+  }
+
+  // Post the review the session on show drafted, as a pending review. Its menu stays open, and says how it went.
+  async function postDraft(button) {
+    const menu = button.closest("details");
+    button.disabled = true;
+    const done = await ask(`/session/${encodeURIComponent(button.dataset.post)}/post`, new URLSearchParams(), button);
+    button.disabled = false;
+    if (done) await refresh(menu);
+  }
+
+  // Take the session on show off this pull request's list. The panel goes on to the session the pull request's
+  // tab shows now, or to the page that starts one, if it has none left.
+  async function removeHere(button) {
+    button.disabled = true;
+    const done = await ask(`/session/${encodeURIComponent(button.dataset.remove)}/remove`, new URLSearchParams({ pr: prId }), button);
+    button.disabled = false;
+    if (!done) return;
+    closeMenus();
+    let next = "";
+    try {
+      next = (await (await fetch(`/pr/${encodeURIComponent(prId)}/status`)).json()).review || "";
+    } catch {
+      // Not known: the page that starts one is as good a place as any.
+    }
+    if (next) showSession(next);
+    else if (inDesktop) askWindow("row", { id: prId, tab: "claude", session: "" });
+    else location.assign(`/pr/${encodeURIComponent(prId)}/claude`);
   }
 
   document.addEventListener("click", (event) => {
-    if (!picker.contains(event.target)) {
-      closeMenus();                       // a click anywhere else puts the lists away
+    if (!inBar(event.target)) {
+      closeMenus();                       // a click anywhere else puts the menus away
       return;
     }
     const summary = event.target.closest("summary");
-    if (summary) {
+    if (summary && !summary.closest(".said")) {
       const menu = summary.parentElement;
       closeMenus(menu);
       if (!menu.open) setTimeout(() => refresh(menu), 0);     // up to date as it opens
       return;
     }
-    const opener = event.target.closest("button[data-open-dialog]");
-    if (opener) {
+    const button = event.target.closest("button");
+    if (button?.dataset.openDialog) {
       closeMenus();
-      openDialog(opener.dataset.openDialog);
+      openDialog(button.dataset.openDialog);
+      return;
+    }
+    if (button?.dataset.post) {
+      postDraft(button);
+      return;
+    }
+    if (button?.dataset.remove) {
+      removeHere(button);
+      return;
+    }
+    if (button) {
+      closeMenus();                       // Move to desktop app, End session: the terminal's page does them
       return;
     }
     const link = event.target.closest("a[data-pick]");
@@ -280,7 +336,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    const menu = event.target.closest?.("#picker details[open]");
+    const menu = event.target.closest?.("#picker details[open], #session-extras details[open]:not(.said)");
     if (!menu) return;
     event.preventDefault();
     menu.open = false;

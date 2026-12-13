@@ -40,7 +40,10 @@ def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_i
     assert "else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr })}`);" in show
     assert "showSession(link.dataset.pick, where);" in PANEL_SCRIPT
     # Starting or connecting one is done in a dialog of the page's own, not on another page.
-    assert "openDialog(opener.dataset.openDialog);" in PANEL_SCRIPT and "dialog.showModal();" in PANEL_SCRIPT
+    assert "openDialog(button.dataset.openDialog);" in PANEL_SCRIPT and "dialog.showModal();" in PANEL_SCRIPT
+    # The session's menu posts its draft and takes it off this pull request's list; the terminal's page does the rest.
+    assert "postDraft(button);" in PANEL_SCRIPT and "removeHere(button);" in PANEL_SCRIPT
+    assert 'askWindow("row", { id: prId, tab: "claude", session: "" });' in PANEL_SCRIPT      # none left: the offer
     assert 'form.closest("dialog")?.close();' in PANEL_SCRIPT
     # The app hears which session the tab has in front of you, only while it is on show; the window, only of news.
     assert "if (!session || document.hidden) return;" in PANEL_SCRIPT
@@ -50,11 +53,12 @@ def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_i
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
-    for name in ("refreshBoard", "redrawMask", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
+    for name in ("refreshBoard", "redrawMask", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions",
                  "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
                  "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
-    for name in ("askWindow", "showSession", "say", "send", "localItem", "refreshLocal", "openDialog", "noteUsed", "refresh"):
+    for name in ("askWindow", "showSession", "say", "ask", "send", "localItem", "refreshLocal", "openDialog", "noteUsed", "refresh",
+                 "postDraft", "removeHere"):
         assert re.search(rf"\bfunction {name}\(", PANEL_SCRIPT), name
 
 
@@ -143,7 +147,7 @@ VENDOR = STATIC / "vendor" / "xterm"
 
 
 def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
-    assert 'closest?.("a[data-beside], a[data-terminal], a[data-detail]")' in BESIDE
+    assert 'closest?.("a[data-beside], a[data-terminal], a[data-claude], a[data-detail]")' in BESIDE
     assert "showReview(id, link.dataset.terminal, link.href)" in BESIDE
     assert "openBeside(address, TERMINAL)" in BESIDE
     assert 'const TERMINAL = "review-docket-claude"' in BESIDE       # a window of its own in a browser, beside GitHub's
