@@ -33,14 +33,30 @@ class Listener:
     """Collects what a terminal prints, as a page's socket would."""
 
     def __init__(self):
-        self.heard = b""
+        self.missed = b""
+        self.told = []
         self.ended = False
 
     def __call__(self, data):
         if data is None:
             self.ended = True
         else:
-            self.heard += data
+            self.told.append(data)
+
+    def watch(self, terminal):
+        """Start watching, as a page's socket does: what was printed before comes first. Says whether it still runs.
+
+        The terminal reads from the moment it starts, so a command quick to speak may have
+        said its first words already. Those come back from watch() and are not told again.
+        """
+        self.missed, alive = terminal.watch(self)
+        if not alive:
+            self.ended = True            # it had exited already, and nothing will be told
+        return alive
+
+    @property
+    def heard(self):
+        return self.missed + b"".join(self.told)
 
     def has(self, text):
         return wait_for(lambda: text in self.heard.replace(b"\r\n", b"\n"))
@@ -65,7 +81,7 @@ def test_a_size_from_a_page_is_held_to_what_a_terminal_can_be(asked, given):
 def test_a_terminal_prints_takes_typing_and_follows_its_size(tmp_path):
     terminal = start(tmp_path)
     page = Listener()
-    backlog, alive = terminal.watch(page)
+    alive = page.watch(terminal)
     try:
         assert alive and page.has(b"24 90\nready\n")              # it started at the size it was given
         terminal.write(b"hello\n")
@@ -109,7 +125,7 @@ def test_a_terminal_works_in_a_process_with_more_files_open_than_select_can_watc
         select.select([master], [], [], 0)                        # the limit this is about
     terminal = Terminal("a-session", process, master, (90, 24))
     page = Listener()
-    terminal.watch(page)
+    page.watch(terminal)
     try:
         assert page.has(b"24 90\nready\n")
         terminal.write(b"hello\n")
@@ -146,7 +162,7 @@ def test_waiting_to_read_says_whether_there_is_anything_whatever_the_files_numbe
 def test_a_page_that_comes_late_is_sent_what_it_missed(tmp_path):
     terminal = start(tmp_path)
     first = Listener()
-    terminal.watch(first)
+    first.watch(terminal)
     try:
         assert first.has(b"ready\n")
         terminal.write(b"one\n")
@@ -172,9 +188,11 @@ def test_a_page_that_comes_late_is_sent_what_it_missed(tmp_path):
 
 def test_only_so_much_output_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(terminals, "KEPT_OUTPUT", 2000)
-    terminal = start(tmp_path, script="i=0; while [ $i -lt 400 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done; echo the-end")
+    script = "read -r go; i=0; while [ $i -lt 400 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done; echo the-end"
+    terminal = start(tmp_path, script=script)
     page = Listener()
-    terminal.watch(page)
+    page.watch(terminal)
+    terminal.write(b"go\n")                                       # it prints nothing until the page is watching
     assert wait_for(lambda: page.ended)
     assert terminal.exit_code == 0
     backlog, _ = terminal.watch(Listener())
@@ -186,7 +204,7 @@ def test_only_so_much_output_is_kept(tmp_path, monkeypatch):
 def test_ending_insists_when_asking_is_ignored(tmp_path):
     terminal = start(tmp_path, script='trap "" HUP TERM; echo deaf; while :; do sleep 1; done')
     page = Listener()
-    terminal.watch(page)
+    page.watch(terminal)
     assert page.has(b"deaf\n")
     started = time.monotonic()
     terminal.end(patience=0.3)
@@ -271,7 +289,7 @@ def test_a_terminal_that_exits_by_itself_is_forgotten(tmp_path):
     manager = TerminalManager(Sessions(tmp_path, script="echo goodbye"))
     terminal, _ = manager.open("s1", 100, 30)
     page = Listener()
-    terminal.watch(page)
+    page.watch(terminal)
     assert wait_for(lambda: manager.live() == frozenset())
     assert terminal.exit_code == 0 and manager.get("s1") is None and manager.revision == 2
     backlog, alive = terminal.watch(Listener())

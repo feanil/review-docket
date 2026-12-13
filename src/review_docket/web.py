@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
+import anyio
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -727,11 +728,20 @@ def create_app(
             if not alive:
                 await websocket.send_json({"type": "exit", "code": terminal.exit_code})
                 return
-            tasks = [asyncio.create_task(speak()), asyncio.create_task(listen())]
-            _, unfinished = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in unfinished:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # A task group, not tasks of our own: whatever cancels this handler, such as the
+            # server as it shuts down, cancels both halves with it, in a way the server knows
+            # for its own. Tasks of our own were left running by that, or, if it came as they
+            # were being wound up, turned it into a cancellation the server did not know.
+            async with anyio.create_task_group() as both:
+                async def until_either_ends(half) -> None:
+                    try:
+                        await half()
+                    except (WebSocketDisconnect, RuntimeError):
+                        pass                       # the page went away mid-sentence
+                    both.cancel_scope.cancel()     # one half ending ends the other
+
+                both.start_soon(until_either_ends, speak)
+                both.start_soon(until_either_ends, listen)
         except (WebSocketDisconnect, RuntimeError):
             pass                                   # the page went away mid-sentence
         finally:
