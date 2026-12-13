@@ -219,7 +219,7 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
   border-bottom: 1px solid var(--rule);
 }
 .row.is-cursor { background: var(--iris-wash); box-shadow: -0.5rem 0 0 var(--iris-wash), 0.5rem 0 0 var(--iris-wash); }
-.row .court { margin-top: 0.28rem; }
+.row > .move-menu { margin-top: 0.28rem; }        /* the lane marker, level with the title beside it */
 
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.5rem; }
 .title { font-size: 1.07rem; font-weight: 620; text-decoration: none; overflow-wrap: anywhere; }
@@ -334,7 +334,30 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .choice-how { color: var(--ink-3); font-size: 0.93rem; }
 .choice-more { margin-top: 0.3rem; padding-top: 0.45rem; border-top: 1px solid var(--rule); border-radius: 0 0 5px 5px; color: var(--ink-2); }
 /* The row whose list is open stands above the rows after it, which the list hangs over. */
-.row:has(.review-menu[open]) { position: relative; z-index: 3; opacity: 1; }
+.row:has(.review-menu[open]), .row:has(.move-menu[open]) { position: relative; z-index: 3; opacity: 1; }
+
+/* Moving a row to another lane. Its lane marker is the button: a little room around it to hit, outlined
+   when the pointer is on it, and the list of lanes hung from its left. */
+.move-menu { position: relative; }
+.move-menu > summary {
+  list-style: none; display: inline-flex; cursor: pointer;
+  padding: 0.25rem 0.3rem; margin: -0.25rem -0.3rem; border: 1px solid transparent; border-radius: 5px;
+}
+.move-menu > summary::-webkit-details-marker { display: none; }
+.move-menu > summary:hover, .move-menu[open] > summary { border-color: var(--rule); background: var(--surface); }
+.move-menu > summary:focus-visible { outline: 2px solid var(--iris); outline-offset: 1px; }
+.row .move-menu .court, .move-choices .court { margin-top: 0; }
+.move-choices {
+  position: absolute; left: -0.3rem; top: calc(100% + 0.3rem); z-index: 4;
+  display: grid; min-width: 15rem; padding: 0.3rem;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
+}
+.move-choices .choice { justify-content: flex-start; align-items: center; gap: 0.6rem; }
+.move-choices .choice-how { margin-left: auto; }
+.move-choices .is-current { margin: 0; cursor: default; color: var(--ink-2); }
+.move-choices .is-current:hover { background: none; }
+.move-note { margin: 0.3rem 0.6rem 0.15rem; max-width: 14rem; color: var(--ink-3); font-size: 0.87rem; }
 
 .claude-ready, .claude-waiting { color: var(--iris); font-weight: 650; }
 .claude.claude-ready, .claude.claude-waiting { border-color: var(--iris); }

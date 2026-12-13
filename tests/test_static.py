@@ -162,3 +162,13 @@ def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_i
     assert "setInterval(refreshLocal, 4000)" in part
     # A search as you type asks with its words, and shows only the answer to the last question asked.
     assert "q: words" in part and "if (mine !== localAsked) return;" in part
+
+
+def test_m_opens_the_selected_rows_lanes_and_a_lane_chosen_closes_them():
+    """A row's lane marker opens its list of lanes. Its key is m, and it is listed with the others."""
+    assert 'event.key === "m" && current' in SCRIPT and 'current.querySelector(".move-menu")' in SCRIPT
+    assert 'form.closest(".move-menu")?.removeAttribute("open")' in SCRIPT
+    # Both kinds of list close together, at a click elsewhere or at Esc, and survive the board being redrawn.
+    assert SCRIPT.count('".review-menu[open], .move-menu[open]"') == 3
+    board = (STATIC.parent / "templates" / "board.html").read_text()
+    assert "<dt><kbd>m</kbd></dt><dd>Move it to another lane</dd>" in board

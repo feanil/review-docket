@@ -308,6 +308,51 @@ def test_the_way_to_github_only_ever_leads_to_github(tmp_path):
     assert "/pr/PR7/github" not in client.get("/").text
 
 
+# ------------------------------------------------------------------ move
+
+
+def move_menu(html, pr_id):
+    """A row's list of lanes to move it to, hung from its lane marker."""
+    return row_of(html, pr_id).split('<details class="move-menu">')[1].split("</details>")[0]
+
+
+def test_a_rows_lane_marker_opens_the_lanes_it_can_be_moved_to(tmp_path):
+    client, _, _, _ = a_turn_of_mine(tmp_path)
+    menu = move_menu(client.get("/").text, "PR1")
+    # The marker is the button, and says what it is and what it does, with its key.
+    summary = menu.split("</summary>")[0]
+    assert 'aria-label="Your turn. Move to another lane"' in summary and "(m)" in summary
+    assert '<span class="court court-your_turn"' in summary
+    # Every other lane, each with its marker, in the order of the page. Not Snoozed: the snooze button is that.
+    offered = re.findall(r'name="lane" value="([a-z_]*)"', menu)
+    assert offered == ["ready", "their_turn", "blocked", "stalled", "not_started"]
+    assert menu.count('action="/pr/PR1/lane" data-async') == 5 and '<span class="court court-ready"' in menu
+    # Where it is now is marked, and not offered. Nothing to hand back to the rules: they put it there.
+    assert '<p class="choice is-current" aria-current="true"><span class="court court-your_turn"' in menu
+    assert "Your turn</span><span class=\"choice-how\">where it is" in menu
+    assert "Back to where the rules put it" not in menu
+    assert "A lane you choose holds until someone next acts on the pull request." in menu
+
+
+def test_a_row_moved_from_its_marker_goes_to_that_lane_and_can_go_back_to_the_rules(tmp_path):
+    client, _, _, _ = a_turn_of_mine(tmp_path)
+    assert client.post("/pr/PR1/lane", content="lane=blocked", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "blocked", "stalled") and "/pr/PR1" not in lane(html, "your_turn", "ready")
+    menu = move_menu(html, "PR1")
+    assert 'aria-label="Blocked. Move to another lane"' in menu and 'value="your_turn"' in menu and 'value="blocked"' not in menu
+    assert 'name="lane" value="">' in menu and "Back to where the rules put it" in menu      # you put it there
+
+    assert client.post("/pr/PR1/lane", content="lane=", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "Back to where the rules put it" not in move_menu(html, "PR1")
+    # A snoozed row can be moved straight to a lane as well, or handed back to the rules: woken.
+    client.post("/pr/PR2/lane", content="lane=snoozed", headers=FETCH)
+    menu = move_menu(client.get("/").text, "PR2")
+    assert "is-current" not in menu and len(re.findall(r'name="lane" value="[a-z_]+"', menu)) == 6
+    assert "Back to where the rules put it" in menu
+
+
 # ----------------------------------------------------------------- snooze
 
 
@@ -618,7 +663,8 @@ def groups_in(html):
     for chunk in html.split('<details class="group"')[1:]:
         key = chunk.split('data-key="')[1].split('"')[0]
         heading, count = re.search(r"<summary>(.*?) <span class=\"count\">(\d+)</span></summary>", chunk).groups()
-        rows = re.findall(r'<article class="row[^"]*" data-id="([^"]+)"', chunk.split("</details>")[0])
+        # Up to the next group: each row has a list of lanes of its own, which closes a <details> of its own.
+        rows = re.findall(r'<article class="row[^"]*" data-id="([^"]+)"', chunk)
         found.append((key, heading, int(count), rows))
     return found
 

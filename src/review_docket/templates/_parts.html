@@ -7,6 +7,35 @@
 <span class="court court-{{ lane }}" role="img" aria-label="{{ lane_titles[lane] }}"></span>
 {%- endmacro %}
 
+{# A row's lane marker, as the button that moves it to another lane: it opens the list of lanes, hung from
+   its left. The lane it is in is marked and not offered. Snoozed is left to the snooze button. A lane you
+   chose can be handed back to the rules. "m" opens the list for the selected row. #}
+{% macro move_menu(row) -%}
+{% set here = lane_titles[row.lane] %}
+<details class="move-menu">
+  <summary class="move-marker" aria-label="{{ here }}. Move to another lane" title="{{ here }}. Move to another lane (m)">{{ court(row.lane) }}</summary>
+  <div class="move-choices" role="group" aria-label="Move to">
+    {% for lane, title in lane_titles.items() if lane != "snoozed" %}
+    {% if lane == row.lane %}
+    <p class="choice is-current" aria-current="true">{{ court(lane) }}<span class="choice-name">{{ title }}</span><span class="choice-how">where it is</span></p>
+    {% else %}
+    <form method="post" action="/pr/{{ row.id }}/lane" data-async>
+      <input type="hidden" name="lane" value="{{ lane }}">
+      <button type="submit" class="choice">{{ court(lane) }}<span class="choice-name">{{ title }}</span></button>
+    </form>
+    {% endif %}
+    {% endfor %}
+    {% if row.status.overridden %}
+    <form method="post" action="/pr/{{ row.id }}/lane" data-async>
+      <input type="hidden" name="lane" value="">
+      <button type="submit" class="choice choice-more">Back to where the rules put it</button>
+    </form>
+    {% endif %}
+    <p class="move-note">A lane you choose holds until someone next acts on the pull request.</p>
+  </div>
+</details>
+{%- endmacro %}
+
 {# Small pictures for the buttons that have no words. Each takes the colour of the button it is in. #}
 {% macro icon(name) -%}
 <svg class="icon icon-{{ name }}" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -104,7 +133,7 @@
 
 {% macro pr_row(row, link, launch) %}
 <article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}>
-  {{ court(row.lane) }}
+  {{ move_menu(row) }}
   <div class="what">
     <p class="headline">
       <a class="title{% if row.hidden %} is-masked{% endif %}" href="/pr/{{ row.id }}" data-detail>{{ row.title }}</a>

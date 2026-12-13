@@ -183,13 +183,21 @@ it costs nothing and never calls GitHub.
 In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
 shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
 Claude panel in the desktop window, the Review button's list in a browser),
-`d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), and `/` jumps
+`d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
+the list of lanes to move it to, and `/` jumps
 to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.
 
 Pin and snooze are small pictures on each row, not words: a pushpin, and a "Zz". Each is
 a switch that is outlined when off and colored when on, and says what it does when the
 pointer rests on it.
+
+**To move a row to another lane**, click its lane marker, the two little cells left of its
+title (or press `m` on the selected row). A list of the other lanes opens from it, each
+with its marker; the lane it is in is marked "where it is". Choose one and the row moves
+there, as the details' **Move to** does. Snoozed is not in the list: the snooze button is
+that. A lane you choose holds until someone next acts on the pull request, and while it
+does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
 
 ## Lanes
 

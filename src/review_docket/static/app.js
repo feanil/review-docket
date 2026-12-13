@@ -37,10 +37,12 @@
     const html = await partial(location.href);
     await released();
     if (mine !== boardAsked) return;      // a newer request is on its way; its answer is the one to show
-    // A list of ways to start a review that is open stays open, if its row still offers one.
-    const choosing = document.querySelector(".review-menu[open]")?.closest(".row")?.dataset.id;
+    // A list that is open, of ways to start a review or of lanes to move to, stays open if its row still has one.
+    const open = document.querySelector(".review-menu[open], .move-menu[open]");
+    const choosing = open?.closest(".row")?.dataset.id;
+    const kind = open?.classList.contains("move-menu") ? ".move-menu" : ".review-menu";
     board.innerHTML = html;
-    if (choosing) rowOf(choosing)?.querySelector(".review-menu")?.setAttribute("open", "");
+    if (choosing) rowOf(choosing)?.querySelector(kind)?.setAttribute("open", "");
     restoreGroups();
     markBeside();
     tellReview();
@@ -291,10 +293,10 @@
     return true;
   }
 
-  // The list of ways to start a review, hung from a row's Review button. One at a time, and
-  // away again at a click anywhere else.
+  // The lists hung from a row: the ways to start a review, from its Review button, and the lanes to
+  // move it to, from its lane marker. One at a time, and away again at a click anywhere else.
   function closeReviewMenus(except = null) {
-    for (const menu of document.querySelectorAll(".review-menu[open]")) {
+    for (const menu of document.querySelectorAll(".review-menu[open], .move-menu[open]")) {
       if (menu !== except) menu.removeAttribute("open");
     }
   }
@@ -304,9 +306,9 @@
       closeDetail();
       return;
     }
-    // A click on a Review button opens its own list, which the browser does by itself; every other
-    // list goes, and so does this one once a way out of it has been chosen.
-    const menu = event.target.closest?.(".review-menu");
+    // A click on a Review button or a lane marker opens its own list, which the browser does by itself;
+    // every other list goes, and so does this one once a way out of it has been chosen.
+    const menu = event.target.closest?.(".review-menu, .move-menu");
     closeReviewMenus(event.target.closest?.(".review-choices a") ? null : menu);
     if (menu) setCursor(menu.closest(".row"), false);
     const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-detail]");
@@ -395,6 +397,7 @@
       if (button) button.disabled = false;
     }
     if (!done) return;
+    form.closest(".move-menu")?.removeAttribute("open");     // moved: the list of lanes has done its work
     // A form marked quiet changes nothing the page shows by itself (it opens another app).
     if (!form.matches("[data-quiet]")) {
       await refreshBoard();
@@ -600,7 +603,9 @@
   document.addEventListener("keydown", (event) => {
     if (keys?.open) return;       // while the list of keys is up, the keys in it do nothing
     if (event.key === "Escape") {
+      const from = document.activeElement?.closest?.(".review-menu[open], .move-menu[open]");
       closeReviewMenus();
+      from?.querySelector("summary")?.focus();      // the keyboard goes back to what opened the list
       closeDetail();
       return;
     }
@@ -650,6 +655,15 @@
         menu.querySelector(".choice")?.focus();      // Enter starts the usual review; Tab goes on to the others
       } else {
         showDetails(current.dataset.id, current.querySelector("a.title"));
+      }
+    } else if (event.key === "m" && current) {
+      // Move the row to another lane: its lane marker's list, with the keyboard in it. Tab goes down it.
+      const menu = current.querySelector(".move-menu");
+      if (menu) {
+        event.preventDefault();
+        closeReviewMenus(menu);
+        menu.setAttribute("open", "");
+        menu.querySelector("button.choice")?.focus();
       }
     } else if (event.key === "/") {
       event.preventDefault();
