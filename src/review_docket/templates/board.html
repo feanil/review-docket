@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from "_parts.html" import icon %}
 {% block title %}Review Docket: {{ board.shown }} pull requests{% endblock %}
 {% block body %}
 <header class="bar">
@@ -17,7 +18,8 @@
       {%- elif board.synced %}Synced {{ board.synced }} ago
       {%- else %}Never synced{% endif -%}
     </span>
-    <form method="post" action="/sync" data-sync><button type="submit">Sync now</button></form>
+    {# A picture of two arrows chasing each other round, not words: what a sync is, the world over. It turns while one runs. #}
+    <form method="post" action="/sync" data-sync><button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">{{ icon("sync") }}</button></form>
   </div>
 </header>
 <p id="notice" class="notice" role="alert" hidden></p>

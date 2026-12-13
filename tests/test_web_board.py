@@ -774,3 +774,11 @@ def test_any_session_of_yours_tied_to_a_pull_request_is_one_in_hand(tmp_path, fo
     store = StateStore(config.state_dir, config.local_state_dir)
     board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
     assert next(found.key for found in board.lanes for group in found.groups for row in group.rows if row.id == "PR3") == lane
+
+
+def test_sync_now_is_a_picture_with_its_name_for_the_pointer_and_screen_readers(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    bar = client.get("/").text.split('id="sync"')[1].split("</div>")[0]
+    button = bar.split('<form method="post" action="/sync" data-sync>')[1].split("</form>")[0]
+    assert '<button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">' in button
+    assert '<svg class="icon icon-sync"' in button and ">Sync now<" not in button     # a picture, not words
