@@ -33,6 +33,7 @@ uv run review-docket list --group-by stack   # or: epic, advisory, label, repo
 uv run review-docket show openedx/openedx-core#978
 uv run review-docket sessions                # Claude review sessions started here, with their cost
 uv run review-docket read                    # have Claude read the conversations that changed
+uv run review-docket match                   # connect your Claude sessions to the pull requests they belong to
 ```
 
 While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the config),
@@ -501,6 +502,40 @@ and the panel carries it on in a terminal where it ran before, with the model it
   asked for it by name.
 - **Do not carry one session on in two places.** A session still open in another terminal
   or in the Claude desktop app should be ended there before you connect and resume it here.
+
+### Matching the sessions you have
+
+`uv run review-docket match` connects your Claude Code sessions on this machine to the
+tracked pull requests that have no session yet, where what a session did shows that it
+belongs to one. It reads every session's transcript, once, a line at a time; for 170 sessions
+that takes a few seconds. It means to be right when it connects one, and so it leaves out a
+session that only mentions a pull request, in Claude's words or what a tool gave back. A
+session matches a pull request by any one of three signs:
+
+- **You named it**: its address (`https://github.com/owner/repo/pull/123`, or
+  `owner/repo#123`) is in something you typed in the session, and nothing you typed there
+  names another tracked pull request. A session about two of them is about neither one alone.
+- **It opened it**: the session ran `gh pr create`, or a GitHub tool that creates pull
+  requests, and what came back was the pull request's address. One that opened a stack
+  matches each of its pull requests.
+- **It worked on its branch**: the session was on the pull request's branch, in a folder named
+  for its repository (a checkout of it, or a worktree inside one). Not the branch it merges
+  into, nor `main` or `master`.
+
+What Claude Code loads into every session alike, such as your `CLAUDE.md` and memory files,
+and the notes, summaries and helpers' work it keeps beside the conversation, count as nothing
+you typed and nothing the session did.
+
+It connects what it matches at once, and says what it connected and why. `--dry-run` says
+what it would connect and connects nothing. Sensitive pull requests are listed as
+`(sensitive)`, with their sessions' titles hidden, unless you add `--show-sensitive`.
+
+A matched session is marked **Your session** in the pull request's details, which say it was
+"matched to this pull request from what the session says". Like one you connect yourself, it
+counts as a review in hand, so the pull request moves from Not started or Stalled to Your turn
+while the session has been worked in lately. To undo a wrong match, choose **Remove from this
+list** there: a session you took off the list is not matched again, by this or anything else
+but your connecting it by hand.
 
 ### Profiles
 

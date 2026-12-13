@@ -14,15 +14,15 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ai, db
+from . import ai, db, matching
 from . import launcher
 from .config import Config, ConfigError, find_config_path, load_config
 from .github import GitHubClient, GitHubError, find_token
-from .sessions import SessionStore, describe
+from .sessions import MATCHED, SessionError, SessionManager, SessionStore, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer
-from .views import GROUPINGS, ROLES, Filters, PrView, build_board, build_detail
+from .views import GROUPINGS, ROLES, Filters, PrView, build_board, build_detail, short_age
 
 TITLE_WIDTH = 64
 
@@ -71,6 +71,14 @@ def main(argv: list[str] | None = None) -> int:
     sessions = commands.add_parser("sessions", help="list the Claude review sessions started from this machine")
     sessions.add_argument("--show-sensitive", action="store_true", help="name sensitive pull requests instead of hiding them")
 
+    match = commands.add_parser(
+        "match", help="connect your Claude sessions on this machine to the pull requests with none that they belong to"
+    )
+    match.add_argument("--dry-run", action="store_true", help="say what would be connected, and connect nothing")
+    match.add_argument(
+        "--show-sensitive", action="store_true", help="name sensitive pull requests, and their sessions, instead of hiding them"
+    )
+
     args = parser.parse_args(argv)
     try:
         if args.command == "launcher":
@@ -83,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sessions":
             return run_sessions(config, show_sensitive=args.show_sensitive)
         conn = db.connect(config.cache_db_path)
+        if args.command == "match":
+            return run_match(config, conn, dry_run=args.dry_run, show_sensitive=args.show_sensitive)
         if args.command == "sync":
             code = run_sync(config, conn, full=args.full)
             if code == 0 and config.ai.enabled and config.ai.after_sync and not args.no_read:
@@ -199,6 +209,82 @@ def run_sessions(config: Config, *, show_sensitive: bool) -> int:
         known += session.run_cost_usd or 0.0
     print(f"\n{len(found)} sessions, about ${total:.2f} in all (${known:.2f} of it reported exactly by Claude Code).")
     return 0
+
+
+def run_match(
+    config: Config, conn: sqlite3.Connection, *, dry_run: bool, show_sensitive: bool, manager: SessionManager | None = None,
+    read=None,
+) -> int:
+    """Connect your Claude sessions on this machine to the tracked pull requests with none, where what they say shows
+    they belong to them. See matching.py for how that is judged. With `dry_run`, say what would be connected and
+    connect nothing. Sensitive pull requests, and their sessions' titles, are hidden unless `show_sensitive`.
+    """
+    pulls = matching.tracked_pulls(conn)
+    if not pulls:
+        print("Nothing synced yet. Run `review-docket sync` first.")
+        return 1
+    manager = manager or SessionManager(config)
+    without = {pull.id for pull in pulls} - set(manager.store.by_pr())
+    if not without:
+        print("Every tracked pull request has a Claude session already.")
+        return 0
+    forgotten = manager.store.forgotten()           # taken off the list in the app: they stay off
+    yours = [session for session in manager.local_sessions(most=1_000_000) if session.id not in forgotten]
+    print(f"Looking through {len(yours)} Claude sessions on this machine for {len(without)} pull requests that have none.")
+    found = matching.find(pulls, without, yours, read or matching.transcript_reader())
+    connected: list[matching.Match] = []
+    for match in found:
+        if not dry_run:
+            try:
+                manager.connect(match.pull, match.session.id, found_in=MATCHED)
+            except SessionError as error:
+                print(f"Could not connect {match.session.id[:8]} to {_ref_of(match.pull, show_sensitive)}: {error}")
+                continue
+        connected.append(match)
+    if not connected:
+        print("No session matched any of them.")
+        return 0
+
+    now = datetime.now(timezone.utc)
+    pulls_matched = {match.pull.id for match in connected}
+    sessions_matched = {match.session.id for match in connected}
+    verb = "Would connect" if dry_run else "Connected"
+    print(f"{verb} {_count(len(sessions_matched), 'session')} to {_count(len(pulls_matched), 'pull request')}:")
+    shown = None
+    for match in connected:
+        if match.pull.id != shown:
+            shown = match.pull.id
+            masked = match.pull.is_sensitive and not show_sensitive
+            print(f"\n{_ref_of(match.pull, show_sensitive)}" + ("" if masked else f"  {_clip(match.pull.title, TITLE_WIDTH)}"))
+        session = match.session
+        said = " ".join(part for part in (session.cwd, session.branch, session.title) if part).casefold()
+        hidden = not show_sensitive and (match.pull.is_sensitive or "ghsa" in said)
+        title = "(its title is hidden while sensitive pull requests are masked)" if hidden else _clip(session.title or "(no title)", TITLE_WIDTH)
+        print(f"    {session.id[:8]}  {title}, last worked in {short_age(session.last_at, now)} ago: {match.why}")
+    left = len(without - pulls_matched)
+    print(f"\n{_count(left, 'pull request')} without a session still {'has' if left == 1 else 'have'} none.")
+    if dry_run:
+        print("Nothing was connected (--dry-run). Run it again without --dry-run to connect them.")
+    else:
+        print(
+            "Each says in its details that it was matched. Take a wrong one off with \"Remove from this list\" there;"
+            " a session taken off is not matched again."
+        )
+    return 0
+
+
+def _ref_of(pull, show_sensitive: bool) -> str:
+    return "(sensitive)" if pull.is_sensitive and not show_sensitive else f"{pull.repo}#{pull.number}"
+
+
+def _count(number: int, thing: str) -> str:
+    return f"{number} {thing}{'' if number == 1 else 's'}"
+
+
+def _clip(text: str, width: int) -> str:
+    """Words on one line, cut short with an ellipsis to fit `width`."""
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def run_launcher(config: str | None, *, remove: bool) -> int:

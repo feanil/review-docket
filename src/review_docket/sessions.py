@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     seen_at           TEXT,                  -- when its terminal was last in front of you
     posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
     post_note         TEXT,                  -- how that went, or why it was not done
-    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, or 'connected' by you
+    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, 'connected' by you, or 'matched' from what it says
 );
 CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
 -- Every pull request that names a session, where it does. One session can write a whole stack.
@@ -107,6 +107,7 @@ NAMED_EVERY = 30
 # Where GitHub named a session, as the page says it. A session you connected yourself was named by you.
 FOUND_IN_WORDS = {"description": "this pull request's description", "review": "a review of yours"}
 CONNECTED = "connected"
+MATCHED = "matched"            # connected by `review-docket match`, from what the session says: see matching.py
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -750,22 +751,23 @@ class SessionManager:
         """Your Claude Code sessions on this machine, the most recently worked in first: those you could connect."""
         return self._recent_sessions(most=most)
 
-    def connect(self, pr: PullRequest, session_id: str) -> Session:
+    def connect(self, pr: PullRequest, session_id: str, *, found_in: str = CONNECTED) -> Session:
         """Make a session of yours on this machine one of a pull request's, as though it named it.
 
         It is added to the list as GitHub's sessions are, from what its transcript says, and
         carries on in a terminal the same way. One you took off the list comes back: you asked
-        for it by name. One already on the list is linked to this pull request too.
+        for it by name. One already on the list is linked to this pull request too. `found_in`
+        says how: CONNECTED by you, or MATCHED from what the session says.
         """
         if not claude.SESSION_FILE.fullmatch(session_id):
             raise SessionError("That is not a Claude Code session.")
         self.store.unforget(session_id)
         if self.store.get(session_id) is None:
             self._elsewhere.discard(session_id)
-            place = _Named(session_id, pr.id, pr.repo, pr.number, pr.is_sensitive, CONNECTED)
+            place = _Named(session_id, pr.id, pr.repo, pr.number, pr.is_sensitive, found_in)
             if not self._add_found(place):
                 raise SessionError("That session is not on this machine any more.")
-        self.store.link(session_id, pr.id, CONNECTED)
+        self.store.link(session_id, pr.id, found_in)
         return self.store.get(session_id)
 
     def _add_found(self, place: _Named) -> bool:
@@ -1169,6 +1171,11 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
     if session.found_in == CONNECTED:
         return "open", "Your session", f"You connected it here. Claude last worked in it {age(session.finished_at, now)} ago."
+    if session.found_in == MATCHED:
+        return (
+            "open", "Your session",
+            f"Matched to this pull request from what the session says. Claude last worked in it {age(session.finished_at, now)} ago.",
+        )
     if session.found_in:
         where = FOUND_IN_WORDS.get(session.found_in, "GitHub")
         return "open", "Your session", f"Named in {where}. Claude last worked in it {age(session.finished_at, now)} ago."
