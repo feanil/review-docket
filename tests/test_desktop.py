@@ -1734,7 +1734,7 @@ def test_the_window_icon_has_a_drawing_of_its_own_for_each_small_size(qt):
 
 SESSION = "0a1b2c3d-1111-2222-3333-444455556666"
 NEWER = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff"
-TERMINAL = f"{BASE}/session/{SESSION}/terminal"
+TERMINAL = f"{BASE}/session/{SESSION}/terminal?pr=PR1"        # the session, as PR1's: a session can be on several
 CLAUDE = f"claude:{SESSION}"
 
 
@@ -1755,7 +1755,7 @@ def test_a_claude_panel_with_no_review_offers_to_start_one_and_gives_way_to_the_
         # The list sees the row gain a review, and says so. The terminal takes the offer's place.
         window.learn("PR1", SESSION)
         assert window.current == CLAUDE and f"{START}PR1" not in window.panes and window.view() is not offer
-        assert window.view().page().requestedUrl().toString() == f"{BASE}/session/{SESSION}/terminal"
+        assert window.view().page().requestedUrl().toString() == TERMINAL
         window.learn("PR1", SESSION)                 # said again: nothing changes
         window.learn("PR2", "not-a-session")         # nonsense is no review
         assert "PR2" not in window.review
@@ -1933,6 +1933,74 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 
 
 @needs_qt
+def test_a_claude_panel_with_a_review_shows_the_offer_to_start_or_connect_another_when_its_list_asks(qt, tmp_path):
+    from review_docket.desktop import START
+
+    window = a_window(tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        terminal = window.view()
+        ask = asking(terminal.page(), qt)
+        # The terminal's list of sessions asks for the offer, at the part you chose.
+        assert ask("row", id="PR1", tab="claude", start="connect") is False
+        offer = window.view()
+        assert window.current == f"{START}PR1" and window.tab() == "claude" and offer is not terminal
+        assert offer.url().toString() == f"{BASE}/pr/PR1/claude#connect"       # Qt has no requestedUrl for an address with a part
+        assert CLAUDE in window.panes and window.review["PR1"] == SESSION     # the terminal is kept, to go back to
+        # The row saying again which review it has does not take the offer away while you are at it.
+        window.learn("PR1", SESSION)
+        assert window.view() is offer
+        # The other part of the same page.
+        asking(offer.page(), qt)("row", id="PR1", tab="claude", start="start")
+        assert window.view() is offer and offer.url().toString() == f"{BASE}/pr/PR1/claude#start"
+        # Anything else asked for is not a part: nothing changes.
+        asking(offer.page(), qt)("row", id="PR1", tab="claude", start="elsewhere")
+        assert window.view() is offer
+
+        # Back to a session from the offer's list: the very terminal that was there, and the offer has gone.
+        asking(offer.page(), qt)("row", id="PR1", tab="claude", session=SESSION)
+        assert window.view() is terminal and f"{START}PR1" not in window.panes and "PR1" not in window.choosing
+        # A review started or connected from the offer is shown in its place, as for one with none.
+        ask("row", id="PR1", tab="claude", start="start")
+        asking(window.view().page(), qt)("row", id="PR1", tab="claude", session=NEWER)
+        assert window.current == f"claude:{NEWER}" and f"{START}PR1" not in window.panes
+
+        # Closed with the offer on show, the pull request comes back with its session.
+        ask("row", id="PR1", tab="claude", start="start")
+        window.close_row()
+        window.show_row("PR1", "claude")
+        assert window.current == f"claude:{NEWER}"
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_a_session_on_two_pull_requests_has_one_pane_that_goes_with_the_one_on_show(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        mine = window.view()
+        assert mine.property("row") == "PR1" and mine.page().requestedUrl().toString() == TERMINAL
+        # Its list says it is on PR2 too, and you choose that one: PR2 shows the same pane, as PR2's.
+        assert asking(mine.page(), qt)("row", id="PR2", tab="claude", session=SESSION) is False
+        assert (window.row, window.tab(), window.view()) == ("PR2", "claude", mine)
+        assert mine.property("row") == "PR2" and mine.url().toString() == f"{BASE}/session/{SESSION}/terminal?pr=PR2"
+        assert [key for key in window.panes if key.startswith("claude:")] == [CLAUDE]
+        # Back to PR1, by its row: the pane comes back to it.
+        window.show_row("PR1", "claude")
+        assert window.view() is mine and mine.property("row") == "PR1" and mine.url().toString() == TERMINAL
+        # Closing PR1 closes the pane it has; PR2 makes it again when it is shown.
+        window.close_row()
+        assert CLAUDE not in window.panes
+        window.show_row("PR2", "claude")
+        assert window.view().url().toString() == f"{BASE}/session/{SESSION}/terminal?pr=PR2"
+    finally:
+        window.release()
+
+
+@needs_qt
 def test_a_claude_panel_in_view_when_its_pull_request_comes_back_shows_the_review_it_has_now(qt, tmp_path):
     import PySide6QtAds as ads
 
@@ -2069,7 +2137,9 @@ def test_a_page_beside_the_list_stays_put_and_asks_the_window_for_what_it_wants(
 
         assert page.acceptNavigationRequest(QUrl(TERMINAL), clicked, True) is True                 # a reload
         assert page.acceptNavigationRequest(QUrl(BASE + "/"), clicked, True) is False              # it is not a browser
-        assert page.acceptNavigationRequest(QUrl(TERMINAL + "/socket"), clicked, True) is False
+        assert page.acceptNavigationRequest(QUrl(f"{BASE}/session/{SESSION}/terminal/socket"), clicked, True) is False
+        # The same page for another pull request that has the session: a session on two moves between them.
+        assert page.acceptNavigationRequest(QUrl(f"{BASE}/session/{SESSION}/terminal?pr=PR2"), clicked, True) is True
         # A link Claude printed goes to the pane for odds and ends, and the terminal is left as it was.
         assert page.acceptNavigationRequest(QUrl("https://example.invalid/docs"), clicked, True) is False
         assert window.current == "(other)" and CLAUDE in window.panes

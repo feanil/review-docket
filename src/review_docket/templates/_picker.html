@@ -1,0 +1,47 @@
+{# A pull request's Claude panel: which of its sessions it shows, and a list to switch to another, or to start a review
+   or connect a session you have. A session that is on other pull requests too is flagged, with a way to go to each.
+   picker.js keeps it current and makes its choices work, in the desktop window and in a browser alike. #}
+{% set pr = picker.pr %}
+{% set current = picker.current %}
+{% set count = picker.sessions | length %}
+<div class="picker" id="picker" data-pr="{{ pr }}" data-session="{{ current.id if current else '' }}">
+  <details class="session-picker">
+    <summary class="picker-now{% if picker.others_need_you %} others-need-you{% endif %}" title="{% if picker.others_need_you %}Another of this pull request's sessions is waiting on you. {% endif %}Switch to another of its sessions, or start or connect one">
+      {%- if current -%}
+      <span class="claude-mark claude-{{ current.kind }}{% if current.in_terminal %} in-terminal{% endif %}">{{ current.label }}</span><span class="picker-how">{{ current.how }}</span>
+      {%- else -%}
+      <span class="picker-how">Start or connect a session</span>
+      {%- endif -%}
+      <span class="picker-count" aria-label="{{ count }} session{{ '' if count == 1 else 's' }}">{{ count }}</span>
+    </summary>
+    <div class="picker-menu">
+      {% if picker.sessions %}
+      <ol class="plain" aria-label="This pull request's Claude sessions, newest first">
+        {% for session in picker.sessions %}
+        {% set here = current and session.id == current.id %}
+        <li><a class="choice{% if here %} is-current{% endif %}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" data-pick="{{ session.id }}" data-pick-pr="{{ pr }}"{% if here %} aria-current="true"{% endif %} title="{{ session.sentence }}">
+          <span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>
+          <span class="choice-how">{{ session.how }} · {{ session.started }} ago · {{ session.id[:8] }}</span>
+        </a></li>
+        {% endfor %}
+      </ol>
+      {% endif %}
+      <a class="choice choice-more" href="/pr/{{ pr }}/claude#start" data-pick-new="start">+ Start a new review…</a>
+      <a class="choice" href="/pr/{{ pr }}/claude#connect" data-pick-new="connect">⇄ Connect a session you have…</a>
+    </div>
+  </details>
+  {% if current and picker.shared %}
+  {% set others = picker.shared | length %}
+  <details class="shared-flag">
+    <summary title="This session is on {{ others }} other pull request{{ '' if others == 1 else 's' }} too, and it is the same session, in the same terminal, in each">⚠ Also on {{ others }} other PR{{ '' if others == 1 else 's' }}</summary>
+    <div class="picker-menu">
+      <p class="picker-note">It is the same session in each, in the same terminal. Choose one to carry it on there.</p>
+      <ul class="plain" aria-label="The other pull requests this session is on">
+        {% for other in picker.shared %}
+        <li><a class="choice" href="/session/{{ current.id }}/terminal?pr={{ other.id | urlencode }}" data-pick="{{ current.id }}" data-pick-pr="{{ other.id }}"><span class="choice-name">{{ other.ref }}</span>{% if other.title %}<span class="choice-how">{{ other.title }}</span>{% endif %}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </details>
+  {% endif %}
+</div>

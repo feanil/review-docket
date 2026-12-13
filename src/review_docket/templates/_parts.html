@@ -74,16 +74,17 @@
 </form>
 {%- endmacro %}
 
-{# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser. #}
-{% macro terminal_link(session, classes, text, title) -%}
-<a class="{{ classes }}" href="/session/{{ session.id }}/terminal" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
+{# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser.
+   `pr` is the pull request whose session it is there: a session can be on several. #}
+{% macro terminal_link(session, classes, text, title, pr) -%}
+<a class="{{ classes }}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
 {%- endmacro %}
 
 {# The row's way into Claude: start a review, watch one, or open the session. #}
 {% macro session_control(row, launch) -%}
 {% set session = row.session %}
 {% if session and session.can_show %}
-{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list." if session.can_open else " Shows it beside the list as Claude works.")) }}
+{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list." if session.can_open else " Shows it beside the list as Claude works."), row.id) }}
 {% elif session %}
 <a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="details" title="{{ session.sentence }}">{{ session.label }}</a>
 {% elif launch.enabled %}
@@ -152,7 +153,7 @@
 {%- endmacro %}
 
 {% macro pr_row(row, link, launch) %}
-<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}>
+<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if row.tab_session %} data-tab-session="{{ row.tab_session }}"{% endif %}>
   {{ move_menu(row) }}
   <div class="what">
     <p class="headline">

@@ -116,7 +116,8 @@ def test_starting_a_review_moves_the_pull_request_to_your_turn(site):
     assert "Review ready" in html and "$1.50" in html
     assert "Claude: 1 ready for you" in html
     # The row's button is now the way to the session's terminal, beside the list.
-    assert f'href="/session/{session.id}/terminal"' in html and f'data-terminal="{session.id}"' in html
+    # It says which pull request's session it is there: a session can be on several.
+    assert f'href="/session/{session.id}/terminal?pr=PR2"' in html and f'data-terminal="{session.id}"' in html
     assert f'action="/session/{session.id}/open"' not in html
     assert "1 of 2 pull requests" in client.get("/?session=1").text
 
@@ -379,6 +380,127 @@ def test_only_a_session_on_this_machine_can_be_connected_to_a_tracked_pull_reque
     refused = client.post("/pr/PR2/connect", data={"session": ELSEWHERE}, headers=FETCH)
     assert refused.status_code == 409 and "not on this machine" in refused.text
     assert client.post("/pr/NOPE/connect", data={"session": ELSEWHERE}, headers=FETCH).status_code == 404
+
+
+# ------------------------------------------ a pull request's several sessions, in its Claude tab
+
+
+def two_reviews(client, world):
+    """Two reviews of PR2, both finished, the older first."""
+    client.post("/pr/PR2/session", headers=FETCH)
+    first = only_session(world)
+    world.finish(first.id)
+    world.now = "2030-01-01T12:01:00Z"
+    client.post("/pr/PR2/session", data={"profile": "quick"}, headers=FETCH)
+    second = next(session for session in world.manager.store.all() if session.id != first.id)
+    world.finish(second.id)
+    return first, second
+
+
+def picker_of(html):
+    return html.split('<div class="picker" id="picker"')[1].split("\n</div>")[0]
+
+
+def test_the_claude_tab_shows_the_session_you_last_had_in_front_of_you(site):
+    client, world = site
+    first, second = two_reviews(client, world)
+    # The one started last is the one asked for last: the tab shows it.
+    assert client.get("/pr/PR2/status").json()["review"] == second.id
+    # The tab's page says it has the first in front of you now.
+    assert client.post("/pr/PR2/used", data={"session": first.id}, headers=FETCH).json() == {"changed": True}
+    assert client.post("/pr/PR2/used", data={"session": first.id}, headers=FETCH).json() == {"changed": False}
+    assert client.get("/pr/PR2/status").json()["review"] == first.id
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert f'data-tab-session="{first.id}"' in row
+    # The row's own button still shows the session that matters most, which may be another.
+    assert f'data-terminal="{second.id}"' in row
+    # Only a session of the pull request's own, by its ID.
+    assert client.post("/pr/PR4/used", data={"session": first.id}, headers=FETCH).status_code == 409
+    assert client.post("/pr/PR2/used", data={"session": "nonsense"}, headers=FETCH).status_code == 404
+
+
+def test_the_claude_tab_lists_its_sessions_and_the_ways_to_start_or_connect_another(site):
+    client, world = site
+    first, second = two_reviews(client, world)
+    page = client.get(f"/session/{first.id}/terminal", params={"pr": "PR2"}).text
+    assert "/static/picker.js?v=" in page
+    picker = picker_of(page)
+    assert f'data-pr="PR2" data-session="{first.id}"' in picker
+    # The one on show is named on the button, with how it was started; the list has both, newest first.
+    summary = picker.split("<summary")[1].split("</summary>")[0]
+    assert "Full review, with opus at high effort" in summary and '<span class="picker-count" aria-label="2 sessions">2</span>' in summary
+    listed = re.findall(r'data-pick="([0-9a-f-]+)" data-pick-pr="PR2"', picker)
+    assert listed == [second.id, first.id]
+    assert f'href="/session/{second.id}/terminal?pr=PR2"' in picker
+    assert picker.count('aria-current="true"') == 1 and f'data-pick="{first.id}" data-pick-pr="PR2" aria-current="true"' in picker
+    assert 'href="/pr/PR2/claude#start" data-pick-new="start">+ Start a new review…' in picker
+    assert 'href="/pr/PR2/claude#connect" data-pick-new="connect">⇄ Connect a session you have…' in picker
+    assert "shared-flag" not in picker                     # on no other pull request
+
+    # The page that starts or connects one has the list too, to go back to one.
+    start = client.get("/pr/PR2/claude").text
+    assert "No Claude session for this pull request yet." not in start
+    assert "Start another review" in start and 'id="start-review"' in start and 'id="connect-session"' in start
+    # Neither part is named as the list asks for it: the browser would take the keyboard from the box it goes to.
+    assert 'id="start"' not in start and 'id="connect"' not in start
+    assert 'data-session=""' in picker_of(start) and "Start or connect a session" in picker_of(start)
+    # And the list alone, for the pages to keep it current.
+    alone = client.get("/pr/PR2/claude/picker", params={"session": second.id}).text
+    assert f'data-session="{second.id}"' in alone and alone.count("data-pick=") == 2
+    assert client.get("/pr/NOPE/claude/picker").status_code == 404
+
+
+def test_a_session_waiting_on_you_shows_on_the_list_while_another_is_in_front(site, tmp_path):
+    client, world = site
+    first, _ = two_reviews(client, world)
+    picker = picker_of(client.get(f"/session/{first.id}/terminal", params={"pr": "PR2"}).text)
+    # The newer review is ready and you have not opened it: the list's button says another needs you.
+    assert 'class="picker-now others-need-you"' in picker
+
+
+def test_a_session_on_several_pull_requests_is_flagged_with_a_way_to_each(site, tmp_path):
+    from .test_sessions import MINE, a_transcript
+
+    client, world = site
+    a_transcript(world, tmp_path, MINE)
+    client.post("/pr/PR2/connect", data={"session": MINE}, headers=FETCH)
+    client.post("/pr/PR4/connect", data={"session": MINE}, headers=FETCH)
+    page = client.get(f"/session/{MINE}/terminal", params={"pr": "PR2"}).text
+    flag = page.split('<details class="shared-flag">')[1].split("</details>")[0]
+    assert "⚠ Also on 1 other PR</summary>" in flag
+    assert f'href="/session/{MINE}/terminal?pr=PR4" data-pick="{MINE}" data-pick-pr="PR4"' in flag
+    # The other is sensitive, and masked like everywhere else.
+    assert "A sensitive pull request" in flag and "ghsa" not in flag.lower() and "Secret fix" not in flag
+    client.cookies.set("show_sensitive", "1")
+    flag = client.get(f"/session/{MINE}/terminal", params={"pr": "PR2"}).text.split('<details class="shared-flag">')[1]
+    assert f"{ADVISORY}#1" in flag and "Secret fix for the parser" in flag
+    client.cookies.clear()
+
+    # Shown for the other, it is that one's: its name, its list, its GitHub tab, and the flag points back.
+    there = client.get(f"/session/{MINE}/terminal", params={"pr": "PR4"}).text
+    assert 'data-pr="PR4"' in there and "<title>Claude: Sensitive pull request</title>" in there
+    assert f"{CORE}#2" in there.split('<details class="shared-flag">')[1]
+    # Asked for as a pull request whose session it is not, it is shown as the one it was connected to first.
+    assert 'data-pr="PR2"' in client.get(f"/session/{MINE}/terminal", params={"pr": "NOPE"}).text
+    assert 'data-pr="PR2"' in client.get(f"/session/{MINE}/terminal").text
+
+
+def test_removing_a_session_from_one_pull_requests_list_leaves_it_on_the_others(site, tmp_path):
+    from .test_sessions import MINE, a_transcript
+
+    client, world = site
+    a_transcript(world, tmp_path, MINE)
+    client.post("/pr/PR2/connect", data={"session": MINE}, headers=FETCH)
+    client.post("/pr/PR4/connect", data={"session": MINE}, headers=FETCH)
+    detail = client.get("/pr/PR2").text
+    assert f'action="/session/{MINE}/remove" data-async><input type="hidden" name="pr" value="PR2">' in detail
+    assert client.post(f"/session/{MINE}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
+    assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [MINE]
+    assert client.get("/pr/PR2/status").json()["review"] == "" and client.get("/pr/PR4/status").json()["review"] == MINE
+    assert "shared-flag" not in client.get(f"/session/{MINE}/terminal", params={"pr": "PR4"}).text
+    # From the last list it is on, it is gone.
+    assert client.post(f"/session/{MINE}/remove", data={"pr": "PR4"}, headers=FETCH).status_code == 204
+    assert world.manager.store.get(MINE) is None
 
 
 def test_a_search_looks_through_all_your_sessions_for_every_word_but_not_inside_masked_ones(site):

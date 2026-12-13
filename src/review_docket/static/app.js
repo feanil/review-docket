@@ -166,8 +166,9 @@
   }
 
   const rowOf = (id) => (id ? document.querySelector(`.row[data-id="${CSS.escape(id)}"]`) : null);
-  // The review a row has to show in a terminal, if it has one.
-  const reviewOf = (row) => row?.querySelector("a[data-terminal]")?.dataset.terminal || "";
+  // The session a row's Claude tab shows, if it has one to show: the one you had in front of you there last,
+  // else the one the row's button shows. The button can show another, one that needs you: clicking it shows that.
+  const reviewOf = (row) => row?.dataset.tabSession || "";
 
   // Ask the desktop window for something. It answers the address itself and never lets the page go there.
   function askWindow(what, details = {}) {
@@ -654,15 +655,17 @@
       // Snooze the row, or wake it if it is snoozed: the one button every row has for both.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
-      // Show the row's Claude review in its terminal. With none to show, the ways to start one: in the
-      // desktop window, its Claude panel, which offers to connect a session you have as well.
+      // Show the row's Claude panel. In the desktop window, with the session it showed you last, or with
+      // none to show, the ways to start one or connect a session you have. In a browser, the row's review in
+      // its terminal, or with none, the ways to start one.
       const control = current.querySelector(".claude:not(.claude-start)");
       const menu = current.querySelector(".review-menu");
-      if (control) {
-        control.click();
-      } else if (inDesktop) {
+      if (inDesktop) {
         event.preventDefault();
         showRow(current.dataset.id, "claude");
+        setTimeout(checkSessions, 1500);      // by then its terminal has started, and the row can say so
+      } else if (control) {
+        control.click();
       } else if (menu) {
         event.preventDefault();
         closeReviewMenus(menu);
@@ -703,8 +706,19 @@
 
     const showSession = (session) => {
       if (inDesktop) askWindow("row", { id: prId, tab: "claude", session });
-      else location.assign(`/session/${encodeURIComponent(session)}/terminal`);
+      else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr: prId })}`);
     };
+
+    // The panel's list of sessions asks for this page at one of its two parts, #start or #connect: starting a
+    // review, or connecting a session. The keyboard goes there.
+    function focusAsked() {
+      const part = { "#start": "start-review", "#connect": "connect-session" }[location.hash];
+      if (!part) return;
+      document.getElementById(part)?.scrollIntoView({ block: "start" });
+      if (part === "connect-session") finder?.focus();
+      else document.querySelector("#start-review select, #start-review button")?.focus();
+    }
+    window.addEventListener("hashchange", focusAsked);
 
     // Send a form's worth, and return the session the server answers with. Says why on the page if it refuses.
     async function send(action, body) {
@@ -813,6 +827,7 @@
       refreshLocal();
     });
     refreshLocal();
+    focusAsked();
     setInterval(refreshLocal, 4000);
     document.addEventListener("visibilitychange", refreshLocal);
   }

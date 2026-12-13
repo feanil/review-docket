@@ -12,7 +12,7 @@ from review_docket.config import parse_config
 from review_docket.github import GitHubError
 from review_docket.pending import Comment, Draft, Outcome
 from review_docket.sessions import (
-    PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, foremost, render_prompt, review_file,
+    PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, for_tab, foremost, render_prompt, review_file,
 )
 
 PR = PullRequest(
@@ -604,6 +604,22 @@ def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
     assert SessionStore(path).get("s1").seen_at == "2030-01-02T00:00:00Z"       # and a second opening changes nothing
 
 
+def test_a_session_file_from_before_sessions_could_come_off_one_list_gains_what_that_needs(tmp_path):
+    import sqlite3
+
+    from review_docket import sessions as module
+
+    path = tmp_path / "sessions.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(module.SCHEMA.split("-- Sessions you took off one pull request's list")[0])
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+    store = SessionStore(path)
+    assert store.used() == {} and store.unlinked() == set()
+    assert store.use("PR1", "s1", "2030-01-01T00:00:00Z") is True and store.used() == {"PR1": "s1"}
+
+
 def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path):
     session = world.manager.start(PR)
     world.finish(session.id)
@@ -970,6 +986,77 @@ def test_only_a_session_on_this_machine_can_be_connected(world):
     a_transcript_file.parent.mkdir(parents=True, exist_ok=True)
     a_transcript_file.write_text(json.dumps({"type": "user", "cwd": "/tmp", "timestamp": "2029-12-31T09:00:00Z"}) + "\n")
     assert world.manager.connect(PR, ELSEWHERE).found_in == "connected"
+
+
+def test_a_session_on_several_pull_requests_comes_off_one_list_and_stays_on_the_others(world, tmp_path):
+    a_transcript(world, tmp_path, MINE)
+    world.manager.connect(PR, MINE)
+    world.manager.connect(SECRET, MINE)
+    # Off the list of the one it was connected to first: the other keeps it, and so does the record.
+    assert world.manager.remove(MINE, "PR1") is False
+    by_pr = world.manager.store.by_pr()
+    assert "PR1" not in by_pr and [s.id for s in by_pr["PR9"]] == [MINE]
+    assert world.get(MINE) is not None and MINE not in world.manager.store.forgotten()
+    assert world.manager.store.unlinked() == {(MINE, "PR1")}
+    # Nothing that finds sessions puts it back there: not GitHub naming it, and not a match.
+    assert world.manager.store.link(MINE, "PR1", "description") is False
+    with pytest.raises(SessionError, match="took it off"):
+        world.manager.connect(PR, MINE, found_in="matched")
+    assert "PR1" not in world.manager.store.by_pr()
+    # You connecting it there by hand does.
+    world.manager.connect(PR, MINE)
+    assert [s.id for s in world.manager.store.for_pr("PR1")] == [MINE] and world.manager.store.unlinked() == set()
+
+    # Off the last list it is on, it is forgotten, as before.
+    assert world.manager.remove(MINE, "PR1") is False
+    assert world.manager.remove(MINE, "PR9") is True
+    assert world.get(MINE) is None and MINE in world.manager.store.forgotten()
+    assert world.manager.store.unlinked() == set() and world.manager.store.by_pr() == {}
+
+
+def test_a_review_started_here_can_come_off_its_own_pull_requests_list_and_stay_on_another(world, tmp_path):
+    started = world.manager.start(PR)
+    world.finish(started.id)
+    world.manager.store.link(started.id, "PR14", "review")
+    assert world.manager.remove(started.id, "PR1") is False
+    assert [pr_id for pr_id, listed in world.manager.store.by_pr().items() if listed] == ["PR14"]
+    # Its log is kept while a list has it: it is the same session.
+    assert (world.config.session_logs_dir / f"{started.id}.jsonl").exists()
+
+
+def test_a_pull_requests_claude_tab_remembers_the_session_you_had_in_front_of_you(world, tmp_path):
+    first = world.manager.start(PR)
+    world.finish(first.id)
+    world.now = "2030-01-01T12:30:00Z"
+    second = world.manager.start(PR)
+    world.finish(second.id)
+
+    def views():
+        return [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+
+    # With none remembered, the tab shows what the row shows.
+    assert for_tab(views(), None).id == foremost(views()).id == second.id
+    assert world.manager.use("PR1", first.id) is True
+    assert world.manager.use("PR1", first.id) is False           # the same again is no news
+    assert world.manager.store.used() == {"PR1": first.id}
+    assert for_tab(views(), first.id).id == first.id
+    # Only one of its own sessions can be remembered for a pull request.
+    a_transcript(world, tmp_path, MINE)
+    world.manager.connect(SECRET, MINE)
+    with pytest.raises(SessionError, match="not one of this pull request's"):
+        world.manager.use("PR1", MINE)
+    # Taken off its list, it is forgotten there too, and the tab goes back to what the row shows.
+    world.manager.remove(first.id, "PR1")
+    assert world.manager.store.used() == {}
+    assert for_tab(views(), first.id).id == second.id
+
+
+def test_a_tab_has_nothing_to_show_for_a_review_that_never_started(world):
+    session = world.manager.start(PR)
+    world.manager.store.update(session.id, state="failed", started_at=None, error="No checkout.")
+    view = world.view(session.id)
+    assert not view.can_show
+    assert for_tab([view], session.id) is None and for_tab([view], None) is None and for_tab([], None) is None
 
 
 def test_the_sessions_you_could_connect_are_claude_codes_own_list(world):

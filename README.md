@@ -55,7 +55,7 @@ begin with, in this order, with GitHub in front:
 | Panel | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. |
-| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another: see [Several sessions on one pull request](#several-sessions-on-one-pull-request). |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 No panel can be closed, and every pull request has all three. To read the code and talk to
@@ -118,7 +118,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 
 - **The keys bring a panel to the front.** With the list in focus, `g` shows the selected row
   with its GitHub panel in front, `c` with its Claude panel in front (and the keyboard in it:
-  its terminal, or the offer to start or connect a session), and `d` with its details in front.
+  the terminal of the session it showed you last, or the offer to start or connect a session),
+  and `d` with its details in front.
   Moving up and down the list with `j` and `k` does not change what is on the right; `Enter`
   does, with the panel you were last in at the front.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
@@ -423,7 +424,8 @@ use slash commands and skills.
   until you bring it to the front. Keep it among the tabs if you do not want that.
 - **A second review of the same pull request** takes the first one's place on the row and
   in the Claude panel, unless the first has a terminal open: then the panel stays with the
-  one you are in. The details list every review, each with its own way into a terminal.
+  one you are in. The panel's list of sessions has both, and so do the details, each with its
+  own way into a terminal. See [Several sessions on one pull request](#several-sessions-on-one-pull-request).
 - **One place at a time.** **Move to desktop app** ends the terminal and hands the session
   to the Claude desktop app, where it carries on. The pull request's details have the same
   button, and can also open a session in the desktop app without a terminal first. Do not have a
@@ -441,6 +443,35 @@ use slash commands and skills.
 - **Dark by default.** Claude Code colors its text for a dark or a light terminal, by its
   own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
   `[sessions]`.
+
+### Several sessions on one pull request
+
+A pull request can have as many Claude sessions as you like: reviews started here, sessions
+GitHub names, and sessions you connect. Its Claude panel shows one at a time, and the bar
+over the terminal lists the rest.
+
+- **The bar's button names the session on show**: what it is doing, how it was started, and
+  how many sessions the pull request has. Choose it for the list of them, newest first, each
+  with what it is doing, how it was started, how long ago, and the start of its ID. Choose one
+  and the panel shows it instead. In a browser, the terminal's window does the same. While
+  another of the sessions is waiting on you, the count is in your theme's highlight color.
+- **The panel remembers the session you last had in front of you**, and shows it again when
+  you come back to the pull request, the next day included. A review you start, or a session
+  you connect, counts as one you had in front of you. The row's button in the list still shows
+  the session that matters most (see the table above), which can be another: click it and the
+  panel shows that one, and remembers it.
+- **Start or connect another from the panel.** The list ends with **Start a new review…** and
+  **Connect a session you have…**. Either shows the page a pull request with no session has
+  (see [Connecting a session you have](#connecting-a-session-you-have)), with the keyboard in
+  the part you chose, and the same list at its top, to go back to a session.
+- **A session on other pull requests too is flagged.** Beside the button, an amber **⚠ Also on
+  2 other PRs** opens the list of them. Choose one to carry the same session on in that pull
+  request's Claude panel. It is one session in one terminal: what you type in one is in all.
+- **Remove from this list**, in the details, takes a session off that pull request's list only.
+  Every other pull request it is on keeps it. Nothing that finds sessions brings it back to
+  the one you took it off, neither GitHub naming it there nor `review-docket match`; connecting
+  it there by hand does. A session taken off the last list it is on is forgotten, and its
+  terminal ended.
 
 ### Sessions found on GitHub
 
@@ -466,18 +497,20 @@ ran before, with the model its transcript names. A name copied from someone else
 request, or one for a session on another machine, finds nothing.
 
 - **One session can belong to several pull requests.** A session that opened a whole stack
-  is listed under each of them, as is a review started here that a later review names.
+  is listed under each of them, as is a review started here that a later review names. Its
+  Claude panel flags it: see [Several sessions on one pull request](#several-sessions-on-one-pull-request).
 - **A found session is a session in hand**, as a review started here is, wherever it was
   named: in your own pull request's description, or in a review of yours, submitted or
   pending.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
-- **Removing it from the list** keeps it off, though the pull request still names it.
+- **Removing it from a pull request's list** keeps it off that one, though the pull request
+  still names it.
 
 ### Connecting a session you have
 
 In the desktop window, a pull request with no review to show still has a **Claude** panel.
-It offers two things: the same form as the details, to start a review, and a list of your
+It offers two things, as does any pull request's Claude panel from its list of sessions: the same form as the details, to start a review, and a list of your
 Claude Code sessions on this machine, the most recently worked in first, to connect one.
 The list keeps itself current while you look at it: a session you start or work in
 elsewhere comes to the top within a few seconds. The search box above it narrows the list as
@@ -534,8 +567,8 @@ A matched session is marked **Your session** in the pull request's details, whic
 "matched to this pull request from what the session says". Like one you connect yourself, it
 counts as a review in hand, so the pull request moves from Not started or Stalled to Your turn
 while the session has been worked in lately. To undo a wrong match, choose **Remove from this
-list** there: a session you took off the list is not matched again, by this or anything else
-but your connecting it by hand.
+list** there: a session you took off a pull request's list is not matched to it again, by this
+or anything else but your connecting it there by hand.
 
 ### Profiles
 

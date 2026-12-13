@@ -3,19 +3,27 @@
 {% set view = detail.view %}
 {% block title %}Claude | {{ view.ref }} | Review Docket{% endblock %}
 {% block body_attributes %} class="solo"{% endblock %}
+{% block scripts %}<script src="/static/picker.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block body %}
-{# A pull request's Claude panel in the desktop window, while it has no review to show: start one, or
-   connect a Claude Code session you already have. Once it has one, the panel shows that instead. #}
+{# A pull request's Claude panel in the desktop window while it has no review to show, or when you ask its list of
+   sessions for this: start one, or connect a Claude Code session you already have. Once it has one, the panel
+   shows that instead. A pull request with sessions has the list here too, to go back to one. #}
 <p id="notice" class="notice" role="alert" hidden></p>
 <main class="page claude-start" id="claude-start" data-id="{{ view.id }}">
   <header class="detail-head">
     <p class="ref">{{ view.ref }}</p>
     <h1>{{ view.title }}</h1>
   </header>
+  {% if picker.sessions %}
+  {% include "_picker.html" %}
+  {% else %}
   <p>No Claude session for this pull request yet.</p>
+  {% endif %}
 
-  <section aria-labelledby="start-heading">
-    <h2 id="start-heading">Start a review</h2>
+  {# Not called "start" and "connect", the parts the list of sessions asks for: a section that an address names gets
+     the keyboard from the browser, which takes it away from the box the page's script gives it to. #}
+  <section id="start-review" aria-labelledby="start-heading">
+    <h2 id="start-heading">{{ "Start another review" if picker.sessions else "Start a review" }}</h2>
     {% if detail.launch.enabled %}
     {{ start_form(view.id, detail.launch, mark="data-start") }}
     <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. This panel shows it as Claude works, then carries the session on in a terminal.</p>
@@ -24,7 +32,7 @@
     {% endif %}
   </section>
 
-  <section aria-labelledby="connect-heading">
+  <section id="connect-session" aria-labelledby="connect-heading">
     <h2 id="connect-heading">Or connect a session you already have</h2>
     <p class="fine">Your Claude Code sessions on this machine, the most recently worked in first. The list keeps itself up to date, and a search looks through all of them as you type. Connect one and this panel carries it on in a terminal, and the pull request counts it as a review in hand.</p>
     {# The list's own search box goes by "q" too, so "/" finds this one the same way. #}

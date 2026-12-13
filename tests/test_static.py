@@ -13,15 +13,33 @@ GIVEN = {
 }
 
 
-def test_every_function_the_script_calls_is_defined_in_it():
-    """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
-    code = re.sub(r"//[^\n]*", "", SCRIPT)
+def calls_not_defined(script: str) -> set[str]:
+    """The functions a script calls that it does not define, leaving out what the language and the browser give it."""
+    code = re.sub(r"//[^\n]*", "", script)
     code = re.sub(r"`(?:[^`\\]|\\.)*`|\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', code)
     defined = set(re.findall(r"\bfunction\s+(\w+)", code))
     defined |= set(re.findall(r"\b(?:const|let)\s+(\w+)\s*=", code))
     defined |= {name for group in re.findall(r"\(([\w\s,=]*)\)\s*=>", code) for name in re.findall(r"[A-Za-z_]\w*", group)}
     called = set(re.findall(r"(?<![.\w])([a-z_]\w*)\s*\(", code))
-    assert called - defined - GIVEN == set()
+    return called - defined - GIVEN
+
+
+def test_every_function_the_script_calls_is_defined_in_it():
+    """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
+    assert calls_not_defined(SCRIPT) == set()
+    assert calls_not_defined((STATIC / "picker.js").read_text()) == set()
+
+
+def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_in_front():
+    picker = (STATIC / "picker.js").read_text()
+    # In the desktop window a choice is the window's to carry out: a session, or the offer at one of its parts.
+    assert 'askWindow("row", { id: where, tab: "claude", session: link.dataset.pick })' in picker
+    assert 'askWindow("row", { id: pr, tab: "claude", start: link.dataset.pickNew })' in picker
+    # The app hears which session the tab has in front of you, only while it is on show; the window, only of news.
+    assert "if (!session || document.hidden) return;" in picker
+    assert 'if (answer.changed && inDesktop) askWindow("changed", {});' in picker
+    # What the app sends back is drawn from a template, never run.
+    assert 'document.createElement("template")' in picker and "eval(" not in picker
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
@@ -83,7 +101,8 @@ def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_las
 def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
     """The Review tab is there only while there is a review, and the list is what can see that."""
     assert 'askWindow("tabs", { id: showing.row, session })' in BESIDE
-    assert 'row?.querySelector("a[data-terminal]")?.dataset.terminal || ""' in BESIDE
+    # The session its Claude tab shows, which the server puts on the row: not always the one its button shows.
+    assert 'const reviewOf = (row) => row?.dataset.tabSession || "";' in BESIDE
     assert "tellReview(state.review || \"\")" in BESIDE                 # checked against what the window believes
     assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
 

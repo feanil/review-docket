@@ -232,6 +232,8 @@ def run_match(
     yours = [session for session in manager.local_sessions(most=1_000_000) if session.id not in forgotten]
     print(f"Looking through {len(yours)} Claude sessions on this machine for {len(without)} pull requests that have none.")
     found = matching.find(pulls, without, yours, read or matching.transcript_reader())
+    unlinked = manager.store.unlinked()             # taken off one pull request's list: they stay off that one
+    found = [match for match in found if (match.session.id, match.pull.id) not in unlinked]
     connected: list[matching.Match] = []
     for match in found:
         if not dry_run:

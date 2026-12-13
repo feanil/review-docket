@@ -44,7 +44,7 @@ from . import claude, db, pending
 from .config import EFFORTS, MODEL_NAME, Config, Profile
 from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -98,6 +98,19 @@ CREATE TABLE IF NOT EXISTS session_prs (
 -- Sessions you took off the list. A pull request that names one does not bring it back.
 CREATE TABLE IF NOT EXISTS forgotten_sessions (
     id                TEXT PRIMARY KEY
+);
+-- Sessions you took off one pull request's list while they stay on others. Neither GitHub naming
+-- one there nor a match brings it back to that pull request; connecting it there by hand does.
+CREATE TABLE IF NOT EXISTS unlinked_sessions (
+    session_id        TEXT NOT NULL,
+    pr_id             TEXT NOT NULL,
+    PRIMARY KEY (session_id, pr_id)
+);
+-- The session each pull request's Claude tab showed you last, to show again when you come back.
+CREATE TABLE IF NOT EXISTS used_sessions (
+    pr_id             TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL,
+    used_at           TEXT NOT NULL
 );
 """
 # Columns added since the first version, for a file made before them.
@@ -254,23 +267,67 @@ class SessionStore:
         with self._db() as conn:
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             conn.execute("DELETE FROM session_prs WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM unlinked_sessions WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM used_sessions WHERE session_id = ?", (session_id,))
             conn.execute("INSERT OR IGNORE INTO forgotten_sessions (id) VALUES (?)", (session_id,))
 
     def link(self, session_id: str, pr_id: str, found_in: str) -> bool:
-        """Record that a pull request names a session. Says whether that is news."""
+        """Record that a pull request names a session. Says whether that is news.
+
+        One you took off that pull request's list stays off it: see `unlink`.
+        """
         with self._db() as conn:
             added = conn.execute(
-                "INSERT OR IGNORE INTO session_prs (session_id, pr_id, found_in) VALUES (?, ?, ?)",
-                (session_id, pr_id, found_in),
+                "INSERT OR IGNORE INTO session_prs (session_id, pr_id, found_in) SELECT ?, ?, ? "
+                "WHERE NOT EXISTS (SELECT 1 FROM unlinked_sessions WHERE session_id = ? AND pr_id = ?)",
+                (session_id, pr_id, found_in, session_id, pr_id),
             ).rowcount
             if added:
                 conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
         return bool(added)
 
-    def unforget(self, session_id: str) -> None:
-        """Let a session you took off the list come back, because you asked for it by name."""
+    def unlink(self, session_id: str, pr_id: str) -> bool:
+        """Take a session off one pull request's list, and keep it off. Says whether it is on any other's.
+
+        A session left on no list at all is the caller's to remove for good.
+        """
+        with self._db() as conn:
+            conn.execute("DELETE FROM session_prs WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+            conn.execute("INSERT OR IGNORE INTO unlinked_sessions (session_id, pr_id) VALUES (?, ?)", (session_id, pr_id))
+            conn.execute("DELETE FROM used_sessions WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+            conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
+        return any(session_id in (session.id for session in listed) for listed in self.by_pr().values())
+
+    def unforget(self, session_id: str, pr_id: str | None = None) -> None:
+        """Let a session you took off the list come back, because you asked for it by name.
+
+        With `pr_id`, the one pull request whose list you asked for it on, if you had taken it off that one alone.
+        """
         with self._db() as conn:
             conn.execute("DELETE FROM forgotten_sessions WHERE id = ?", (session_id,))
+            if pr_id is not None:
+                conn.execute("DELETE FROM unlinked_sessions WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+
+    def unlinked(self) -> set[tuple[str, str]]:
+        """Each session and the pull request whose list you took it off, while it stays on others."""
+        with self._db() as conn:
+            return {(row[0], row[1]) for row in conn.execute("SELECT session_id, pr_id FROM unlinked_sessions")}
+
+    def use(self, pr_id: str, session_id: str, at: str) -> bool:
+        """Record that a pull request's Claude tab is showing a session. Says whether it showed another before."""
+        with self._db() as conn:
+            before = conn.execute("SELECT session_id FROM used_sessions WHERE pr_id = ?", (pr_id,)).fetchone()
+            conn.execute(
+                "INSERT INTO used_sessions (pr_id, session_id, used_at) VALUES (?, ?, ?) "
+                "ON CONFLICT (pr_id) DO UPDATE SET session_id = excluded.session_id, used_at = excluded.used_at",
+                (pr_id, session_id, at),
+            )
+        return before is None or before[0] != session_id
+
+    def used(self) -> dict[str, str]:
+        """The session each pull request's Claude tab showed last, by pull request."""
+        with self._db() as conn:
+            return {row[0]: row[1] for row in conn.execute("SELECT pr_id, session_id FROM used_sessions")}
 
     def forgotten(self) -> set[str]:
         with self._db() as conn:
@@ -290,18 +347,21 @@ class SessionStore:
         """Every session, newest first, keyed by the pull request it reviews.
 
         A session that other pull requests name is listed under each of them too, saying
-        where that one names it.
+        where that one names it. One you took off a pull request's list is not under it,
+        even the one it was started for.
         """
         with self._db() as conn:
             links = conn.execute("SELECT session_id, pr_id, found_in FROM session_prs").fetchall()
+        unlinked = self.unlinked()
         elsewhere: dict[str, list[tuple[str, str]]] = {}
         for session_id, pr_id, found_in in links:
             elsewhere.setdefault(session_id, []).append((pr_id, found_in))
         found: dict[str, list[Session]] = {}
         for session in self.all():
-            found.setdefault(session.pr_id, []).append(session)
+            if (session.id, session.pr_id) not in unlinked:
+                found.setdefault(session.pr_id, []).append(session)
             for pr_id, found_in in elsewhere.get(session.id, ()):
-                if pr_id != session.pr_id:
+                if pr_id != session.pr_id and (session.id, pr_id) not in unlinked:
                     found.setdefault(pr_id, []).append(replace(session, found_in=found_in))
         return found
 
@@ -580,16 +640,23 @@ class SessionManager:
         if session.state == "running":
             self._signal(session, signal.SIGTERM)
 
-    def remove(self, session_id: str) -> None:
-        """Forget a session here. The Claude session itself, and its notes, are left alone."""
+    def remove(self, session_id: str, pr_id: str | None = None) -> bool:
+        """Forget a session here. The Claude session itself, and its notes, are left alone.
+
+        With `pr_id`, only take it off that pull request's list: one that is on others stays
+        on them, and is forgotten only once it is on none. Says whether it was forgotten.
+        """
         session = self._require(session_id)
         if session.is_active:
             raise SessionError("Stop the review before removing it.")
+        if pr_id is not None and self.store.unlink(session_id, pr_id):
+            return False
         self.store.remove(session_id)
         for kept in (self._runs, self._later, self._transcripts, self._handles):
             kept.pop(session_id, None)
         for suffix in (".jsonl", ".err", ".prompt.txt"):
             (self.config.session_logs_dir / f"{session_id}{suffix}").unlink(missing_ok=True)
+        return True
 
     def _signal(self, session: Session, signum: int) -> None:
         if not session.pid or not self._alive(session):
@@ -675,6 +742,16 @@ class SessionManager:
         if session is not None and not session.opened_at:
             self.store.update(session_id, opened_at=self._now())
 
+    def use(self, pr_id: str, session_id: str) -> bool:
+        """Record that a pull request's Claude tab is showing one of its sessions, to show it again next time.
+
+        Says whether that is news: whether the tab last showed another. A session not on the
+        pull request's list is refused.
+        """
+        if session_id not in {session.id for session in self.store.for_pr(pr_id)}:
+            raise SessionError("That session is not one of this pull request's.")
+        return self.store.use(pr_id, session_id, self._now())
+
     def also_in_desktop(self, session_id: str) -> bool:
         """Say whether the Claude desktop app lists this session, and so may have it open."""
         return bool(self._desktop_knows(session_id))
@@ -756,12 +833,15 @@ class SessionManager:
 
         It is added to the list as GitHub's sessions are, from what its transcript says, and
         carries on in a terminal the same way. One you took off the list comes back: you asked
-        for it by name. One already on the list is linked to this pull request too. `found_in`
-        says how: CONNECTED by you, or MATCHED from what the session says.
+        for it by name, even one you took off this pull request's list alone. One already on the
+        list is linked to this pull request too. `found_in` says how: CONNECTED by you, or MATCHED
+        from what the session says. A match does not bring back one you took off this list.
         """
         if not claude.SESSION_FILE.fullmatch(session_id):
             raise SessionError("That is not a Claude Code session.")
-        self.store.unforget(session_id)
+        if found_in != CONNECTED and (session_id, pr.id) in self.store.unlinked():
+            raise SessionError("You took it off that pull request's list.")
+        self.store.unforget(session_id, pr.id)
         if self.store.get(session_id) is None:
             self._elsewhere.discard(session_id)
             place = _Named(session_id, pr.id, pr.repo, pr.number, pr.is_sensitive, found_in)
@@ -1237,3 +1317,14 @@ def foremost(views: list[SessionView]) -> SessionView | None:
             if view.kind in wanted:
                 return view
     return views[0] if views else None
+
+
+def for_tab(views: list[SessionView], used: str | None) -> SessionView | None:
+    """The session a pull request's Claude tab shows: the one it showed you last, else the one its row shows.
+
+    Only one with something to show counts: a review that never started has no terminal.
+    """
+    for chosen in (next((view for view in views if view.id == used), None), foremost(views)):
+        if chosen is not None and chosen.can_show:
+            return chosen
+    return None

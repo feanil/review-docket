@@ -351,6 +351,22 @@ def test_removing_a_session_ends_its_terminal(site):
     assert terminals.live() == frozenset()
 
 
+def test_removing_a_session_from_one_list_keeps_its_terminal_while_another_has_it(site):
+    client, world, terminals, session = site
+    world.manager.store.link(session.id, "PR4", "review")
+    with socket(client, session.id) as ws:
+        ws.send_json({"type": "start", "cols": 100, "rows": 30})
+        ws.receive_json()
+        read_until(ws, b"ready at")
+        process = terminals.get(session.id).process
+        assert client.post(f"/session/{session.id}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
+        assert process.poll() is None and terminals.live() == frozenset({session.id})
+        assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [session.id]
+        assert client.post(f"/session/{session.id}/remove", data={"pr": "PR4"}, headers=FETCH).status_code == 204
+        assert process.poll() is not None and world.manager.store.get(session.id) is None
+    assert terminals.live() == frozenset()
+
+
 def test_the_app_ends_its_terminals_when_it_stops(site):
     client, _, terminals, session = site
     with client:                                                # starts the app, and stops it on the way out
