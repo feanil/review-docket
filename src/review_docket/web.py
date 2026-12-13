@@ -239,7 +239,6 @@ def create_app(
     manager = sync_manager or SyncManager(config)
     sessions = session_manager or SessionManager(config)
     terminals = terminal_manager or TerminalManager(sessions)
-    sessions.in_view = terminals.in_view       # a turn that ends in a terminal you are watching is not news
     store = StateStore(config.state_dir, config.local_state_dir)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
@@ -828,7 +827,6 @@ def create_app(
 
         loop = asyncio.get_running_loop()
         heard: asyncio.Queue = asyncio.Queue()
-        viewer = object()                          # stands for this page, among those showing the terminal
 
         def tell(data: bytes | None) -> None:      # called on the terminal's own thread
             try:
@@ -858,9 +856,6 @@ def create_app(
                     continue
                 if isinstance(said, dict) and said.get("type") == "resize":
                     await run_in_threadpool(terminal.resize, said.get("cols"), said.get("rows"))
-                elif isinstance(said, dict) and said.get("type") == "view":
-                    # The page is on show, or has been put away: how the app knows what you have seen.
-                    await run_in_threadpool(terminals.view, session_id, viewer, said.get("visible") is True)
 
         backlog, alive = terminal.watch(tell)
         try:
@@ -890,9 +885,6 @@ def create_app(
             pass                                   # the page went away mid-sentence
         finally:
             terminal.unwatch(tell)
-            # Not awaited: this has to happen even when the page went away mid-sentence and the
-            # handler is being torn down around it.
-            terminals.view(session_id, viewer, False)
             try:
                 await websocket.close()
             except (WebSocketDisconnect, RuntimeError):

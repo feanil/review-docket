@@ -282,6 +282,13 @@ class Activity:
     text: str
 
 
+# The tools with which Claude asks you something and waits for the answer: a question of its own, and a plan for you
+# to approve. Until the answer comes back as the tool's result, Claude is waiting on you.
+QUESTION_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
+# The Claude desktop app's tool for ending a turn. Called with `blocked`, it says Claude's work stops until you answer.
+WRAP_UP_TOOL = "mcp__ccd_turn__wrap_up"
+
+
 @dataclass
 class Reading:
     """What has been learned so far from a stream of Claude Code messages.
@@ -300,6 +307,17 @@ class Reading:
     _open_id: str | None = None
     _open_model: str | None = None
     _open_usage: dict | None = None
+    _questions: set = field(default_factory=set)    # the questions asked of you that have no answer yet, by tool call
+    _blocked: bool = False                           # whether this turn's wrap-up said its work waits on your answer
+
+    @property
+    def asking(self) -> bool:
+        """Whether Claude is waiting on you to answer something it asked.
+
+        It is when it asked with one of its tools for asking, or when it ended its turn saying its work cannot go
+        on until you answer. A turn that only ends on a question, or on an offer to do more, is not asking.
+        """
+        return bool(self._questions) or (self.last_kind == "ended" and self._blocked)
 
     def feed(self, line: bytes | str, seen_at: str | None = None) -> None:
         """Take in one line. `seen_at` dates messages that carry no time of their own."""
@@ -354,6 +372,7 @@ class Reading:
                 text = _describe(block)
                 if text:
                     self.activity.append(Activity(at, text))
+                self._note_asked(block)
             stop = message.get("stop_reason")
             if any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks) or stop == "tool_use":
                 self.last_kind = "tool"
@@ -361,11 +380,28 @@ class Reading:
                 self.last_kind = "ended"
             self.last_at = at or self.last_at
         elif not sidechain:
+            answered = [block.get("tool_use_id") for block in blocks if isinstance(block, dict) and block.get("type") == "tool_result"]
+            if answered:
+                self._questions.difference_update(answered)
+            else:
+                # Something you typed, or Claude Code wrote for you: whatever was asked is answered, or set aside.
+                self._questions.clear()
+                self._blocked = False
             text = " ".join(
                 block.get("text", "") for block in blocks if isinstance(block, dict) and block.get("type") == "text"
             )
             self.last_kind = "ended" if "[Request interrupted" in text else "prompt"
             self.last_at = at or self.last_at
+
+    def _note_asked(self, block) -> None:
+        """Note a tool call in Claude's reply that asks something of you."""
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            return
+        given = block.get("input") if isinstance(block.get("input"), dict) else {}
+        if block.get("name") in QUESTION_TOOLS:
+            self._questions.add(block.get("id"))
+        elif block.get("name") == WRAP_UP_TOOL and given.get("blocked") is True:
+            self._blocked = True
 
     def _close(self) -> None:
         if self._open_usage is not None and self._open_model:

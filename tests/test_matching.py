@@ -208,7 +208,7 @@ def test_the_command_connects_the_sessions_that_match_and_says_why(tmp_path, mon
     assert by_pr["PR3"][0].cwd == "/work/core"
     when = datetime(2030, 1, 1, tzinfo=timezone.utc)
     review, work = describe(by_pr["PR3"][0], when), describe(by_pr["PR5"][0], when)
-    assert review.label == work.label == "Your session" and review.reviews and not work.reviews
+    assert review.label == work.label == "Idle" and review.reviews and not work.reviews
     assert review.sentence.startswith("Matched to this pull request from what the session says.")
     assert work.sentence.startswith("Matched to this pull request from what the session says, as work on it, not a review of it.")
 

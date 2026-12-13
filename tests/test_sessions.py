@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from review_docket.checkout import Checkout, CheckoutError
-from review_docket.claude import Opened
+from review_docket.claude import WRAP_UP_TOOL, Opened
 from review_docket.config import parse_config
 from review_docket.github import GitHubError
 from review_docket.pending import Comment, Draft, Outcome
@@ -385,7 +385,7 @@ def test_a_blank_session_gets_a_checkout_and_begins_in_a_terminal_with_nothing_a
     assert session.cwd == str(notes) and session.checkout.endswith("acme/widgets/pr-7") and session.head_sha == "abc123"
     assert world.launched == []                            # no first pass
     view = world.view(session.id)
-    assert (view.kind, view.label) == ("open", "Blank session") and view.can_open and not view.can_post
+    assert (view.kind, view.label) == ("open", "Idle") and view.can_open and not view.can_post
     assert view.sentence == "You started it here under a minute ago, as work on the pull request, not a review of it."
     assert not view.reviews                                # work, not a review in hand
     assert view.how == "Blank session, with opus at high effort"
@@ -514,7 +514,7 @@ def test_opening_in_a_terminal_counts_as_opening_and_says_so(world):
 
     running = describe(world.get(session.id), datetime(2030, 1, 1, 13, tzinfo=timezone.utc), in_terminal=True)
     assert running.in_terminal and running.sentence.endswith("It is running in a terminal here.")
-    assert running.label == "Opened"                         # the label is its standing, as before
+    assert running.label == "Idle"                           # the label is its standing, as before
 
     assert world.manager.also_in_desktop(session.id) is False
     world.known_to_desktop.add(session.id)
@@ -573,8 +573,8 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
         handle.write(transcript_line("assistant", later.replace("00.000", "40.000"), stop="end_turn", usage={"output_tokens": 50_000}))
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("waiting", "Input needed", True)
-    assert "you have not seen it yet" in view.sentence
+    assert (view.kind, view.label, view.needs_you) == ("open", "Idle", False)      # a turn that ends asks nothing of you
+    assert view.sentence.startswith("Claude finished its turn")
     assert view.cost == "~$4.00"
 
 
@@ -593,65 +593,82 @@ def a_turn_ended_at(world, tmp_path, at="2030-01-01T13:00:40.000Z"):
     return session, transcript
 
 
-def test_input_is_needed_only_for_a_turn_you_have_not_seen(world, tmp_path):
-    """It used to say "Your move" after every turn Claude finished, for ever: replying never cleared it."""
+def tool_line(at, tool_id, name="AskUserQuestion", **given):
+    """Claude calling a tool: by default, asking you a question."""
+    content = [{"type": "tool_use", "id": tool_id, "name": name, "input": given}]
+    message = {"id": at, "model": "claude-opus-5-5", "stop_reason": "tool_use", "usage": {}, "content": content}
+    return json.dumps({"type": "assistant", "timestamp": at, "message": message}) + "\n"
+
+
+def result_line(at, tool_id):
+    """What came back from a tool call: for a question, your answer."""
+    content = [{"type": "tool_result", "tool_use_id": tool_id, "content": "The first one."}]
+    return json.dumps({"type": "user", "timestamp": at, "message": {"content": content}}) + "\n"
+
+
+def test_input_is_needed_only_while_claude_waits_for_your_answer(world, tmp_path):
+    """It used to say so after every turn Claude finished that you had not looked at, asked or not."""
     session, transcript = a_turn_ended_at(world, tmp_path)
-    assert world.view(session.id).label == "Input needed" and not world.get(session.id).is_seen
-
-    # Its terminal comes in front of you. What Claude said, you have now seen.
-    world.now = "2030-01-01T13:05:00Z"
-    world.manager.note_seen(session.id)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("open", "Opened", False)
-    assert "you have seen it" in view.sentence
-    world.manager.note_seen("no-such-session")              # harmless
+    assert (view.kind, view.label, view.needs_you) == ("open", "Idle", False)
 
-    # You reply, and Claude answers while you are elsewhere: that turn you have not seen.
     with transcript.open("a") as handle:
         handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
-    world.now = "2030-01-01T13:06:05Z"
+        handle.write(tool_line("2030-01-01T13:06:20.000Z", "toolu_1"))
+    world.now = "2030-01-01T13:06:22Z"
+    world.manager.tick(transcripts=True)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("asking", "Input needed", True)
+    assert view.sentence.startswith("Claude asked you something")
+
+    # However long it waits, it is waiting on your answer, not silent mid-task.
+    world.now = "2030-01-01T14:00:00Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Input needed"
+
+    # You answer, and Claude carries on, then finishes.
+    with transcript.open("a") as handle:
+        handle.write(result_line("2030-01-01T14:00:05.000Z", "toolu_1"))
+    world.now = "2030-01-01T14:00:06Z"
     world.manager.tick(transcripts=True)
     assert world.view(session.id).label == "Claude working"
     with transcript.open("a") as handle:
-        handle.write(transcript_line("assistant", "2030-01-01T13:09:00.000Z", stop="end_turn"))
-    world.now = "2030-01-01T13:09:03Z"
+        handle.write(transcript_line("assistant", "2030-01-01T14:01:00.000Z", stop="end_turn"))
+    world.now = "2030-01-01T14:01:02Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Idle"
+
+
+def test_a_turn_the_desktop_app_ends_waiting_on_your_answer_needs_input(world, tmp_path):
+    session, transcript = a_turn_ended_at(world, tmp_path)
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Fix it."))
+        handle.write(tool_line("2030-01-01T13:06:20.000Z", "toolu_1", name=WRAP_UP_TOOL, ask="Which fix first?", blocked=True))
+        handle.write(result_line("2030-01-01T13:06:21.000Z", "toolu_1"))
+        handle.write(transcript_line("assistant", "2030-01-01T13:06:30.000Z", stop="end_turn", words="There are two ways."))
+    world.now = "2030-01-01T13:06:32Z"
     world.manager.tick(transcripts=True)
     assert world.view(session.id).label == "Input needed"
 
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T13:08:00.000Z", words="The first."))
+    world.now = "2030-01-01T13:08:02Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Claude working"
 
-def test_a_whole_turn_between_two_looks_at_the_transcript_still_redraws_the_row(world, tmp_path):
-    """You reply and Claude answers at once. The watcher sees "waiting" both times; the row must change all the same."""
+
+def test_a_question_asked_and_answered_between_two_looks_leaves_the_row_as_it_was(world, tmp_path):
     session, transcript = a_turn_ended_at(world, tmp_path)
-    world.now = "2030-01-01T13:05:00Z"
-    world.manager.note_seen(session.id)
-    assert world.view(session.id).label == "Opened"
     with transcript.open("a") as handle:
         handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
-        handle.write(transcript_line("assistant", "2030-01-01T13:06:02.000Z", stop="end_turn"))
-    world.now = "2030-01-01T13:06:04Z"
+        handle.write(tool_line("2030-01-01T13:06:02.000Z", "toolu_1", name="ExitPlanMode"))
+        handle.write(result_line("2030-01-01T13:06:30.000Z", "toolu_1"))
+        handle.write(transcript_line("assistant", "2030-01-01T13:07:00.000Z", stop="end_turn"))
+    world.now = "2030-01-01T13:07:02Z"
     before = world.manager.store.version()
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Input needed"
-    assert world.manager.store.version() != before                       # the pages are told
-    # Looking again with nothing new written changes nothing, and says so.
-    before = world.manager.store.version()
-    world.manager.tick(transcripts=True)
-    assert world.manager.store.version() == before
-
-
-def test_a_turn_that_ends_while_you_are_watching_never_asks_for_you(world, tmp_path):
-    session, transcript = a_turn_ended_at(world, tmp_path)
-    world.manager.in_view = lambda session_id: session_id == session.id      # its terminal is on show
-    with transcript.open("a") as handle:
-        handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
-        handle.write(transcript_line("assistant", "2030-01-01T13:06:20.000Z", stop="end_turn"))
-    world.now = "2030-01-01T13:06:22Z"
-    before = world.manager.store.version()
-    world.manager.tick(transcripts=True)
-    # In the same breath as learning the turn ended: the row never shows "Input needed" in between.
-    assert world.get(session.id).seen_at == "2030-01-01T13:06:22Z" and world.get(session.id).is_seen
-    assert world.view(session.id).label == "Opened"
-    assert world.manager.store.version() != before          # and the pages are told to redraw
+    assert world.view(session.id).label == "Idle"
+    assert world.manager.store.version() == before          # nothing the row shows has changed: the pages are not told
 
 
 def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
@@ -677,9 +694,26 @@ def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
 
     store = SessionStore(path)
     kept = store.get("s1")
-    assert (kept.state, kept.seen_at, kept.posted_at, kept.post_note) == ("finished", None, None, None)
-    store.update("s1", seen_at="2030-01-02T00:00:00Z")
-    assert SessionStore(path).get("s1").seen_at == "2030-01-02T00:00:00Z"       # and a second opening changes nothing
+    assert (kept.state, kept.posted_at, kept.post_note) == ("finished", None, None)
+    store.update("s1", post_note="Posted.")
+    assert SessionStore(path).get("s1").post_note == "Posted."       # and a second opening changes nothing
+
+
+def test_a_session_file_from_when_the_app_kept_track_of_what_you_had_seen_still_opens(tmp_path):
+    """Such a file has a seen_at column, which nothing reads now."""
+    import sqlite3
+
+    path = tmp_path / "sessions.db"
+    store = SessionStore(path)
+    store.add(id="s1", pr_id="PR1", repo="acme/widgets", number=7, is_sensitive=0, name="Review", profile="review",
+              profile_label="Review", model="opus", effort="high", permission_mode="auto", state="finished",
+              created_at="2030-01-01T00:00:00Z")
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE sessions ADD COLUMN seen_at TEXT")
+    conn.execute("UPDATE sessions SET seen_at = '2030-01-02T00:00:00Z'")
+    conn.commit()
+    conn.close()
+    assert SessionStore(path).get("s1").state == "finished"
 
 
 def test_a_session_file_from_before_sessions_could_come_off_one_list_gains_what_that_needs(tmp_path):
@@ -938,7 +972,7 @@ def test_a_session_that_your_pull_request_or_your_review_names_joins_its_list(wo
     assert (session.repo, session.number, session.found_in, session.state) == ("acme/widgets", 11, "description", "finished")
     assert (session.created_at, session.finished_at) == ("2029-12-30T09:00:00Z", "2029-12-30T10:00:00Z")
     view = world.view(MINE)
-    assert (view.kind, view.label, view.needs_you, view.found_in) == ("open", "Your session", False, "description")
+    assert (view.kind, view.label, view.needs_you, view.found_in) == ("open", "Idle", False, "description")
     assert view.sentence == "Named in this pull request's description. Claude last worked in it 2d ago."
     assert view.how == "A session of yours, with claude-opus-5-5"
     assert view.cost == "~$2.00"                    # 100K output tokens at $20 a million
@@ -1031,7 +1065,7 @@ def test_a_session_of_yours_on_this_machine_can_be_connected_to_a_pull_request(w
     assert (session.id, session.pr_id, session.repo, session.number, session.found_in) == (MINE, "PR1", "acme/widgets", 7, "connected")
     assert [found.id for found in world.manager.store.for_pr("PR1")] == [MINE]
     view = world.view(MINE)
-    assert (view.kind, view.label) == ("open", "Your session")
+    assert (view.kind, view.label) == ("open", "Idle")
     assert view.sentence == "You connected it here. Claude last worked in it 2d ago."
     assert view.can_open
     command, cwd = world.manager.terminal_command(MINE)

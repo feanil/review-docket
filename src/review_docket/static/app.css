@@ -327,14 +327,20 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .cost, .session-cost { color: var(--ink-3); font-weight: 400; }
 
 .claude-start { color: var(--ink-3); }
-.row:hover .claude-start, .row.is-cursor .claude-start { color: var(--ink); border-color: var(--rule); }
 
-/* Starting a review. The button opens a short list of the ways to start one, hung from its
-   right edge: the usual profile first, then the others, then the way to anything else. */
+/* Starting a review. Every other word in the column says how a session stands; this one does
+   something, and its caret says it opens a list. On the row you are pointing at or on, it is a
+   button like the app's others. The button opens a short list of the ways to start one, hung
+   from its right edge: the usual profile first, then the others, then the way to anything else. */
+.review-menu > summary::after { content: "▾"; }
+.row:hover .review-menu > summary, .row.is-cursor .review-menu > summary, .review-menu[open] > summary {
+  color: var(--ink); background: var(--surface); border-color: var(--rule);
+}
+.row .review-menu > summary:hover, .row .review-menu[open] > summary { border-color: var(--ink-3); }
+
 .review-menu { position: relative; }
 .review-menu > summary { list-style: none; }
 .review-menu > summary::-webkit-details-marker { display: none; }
-.review-menu[open] > summary { color: var(--ink); border-color: var(--ink-3); }
 .review-choices {
   position: absolute; right: 0; top: calc(100% + 0.25rem); z-index: 4;
   display: grid; min-width: 15rem; padding: 0.3rem;
@@ -376,8 +382,8 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .move-choices .is-current:hover { background: none; }
 .move-note { margin: 0.3rem 0.6rem 0.15rem; max-width: 14rem; color: var(--ink-3); font-size: 0.87rem; }
 
-.claude-ready, .claude-waiting { color: var(--iris); font-weight: 650; }
-.claude.claude-ready, .claude.claude-waiting { border-color: var(--iris); }
+.claude-ready, .claude-asking { color: var(--iris); font-weight: 650; }
+.claude.claude-ready, .claude.claude-asking { border-color: var(--iris); }
 .claude-quiet { color: var(--amber); }
 .claude.claude-quiet { border-color: color-mix(in srgb, var(--amber) 45%, transparent); border-style: dashed; }
 /* A session with a terminal running here: a steady dot, where one at work shows a pulsing one. */

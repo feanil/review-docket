@@ -96,6 +96,69 @@ def test_an_interrupted_turn_is_waiting_not_working():
     assert reading.last_kind == "ended"
 
 
+def asked(message_id, name="AskUserQuestion", tool_id="toolu_1", **given):
+    return assistant(message_id, [{**tool(name, **given), "id": tool_id}], stop="tool_use")
+
+
+def answered(tool_id="toolu_1"):
+    return user([{"type": "tool_result", "tool_use_id": tool_id, "content": "The first one."}])
+
+
+@pytest.mark.parametrize("name", ["AskUserQuestion", "ExitPlanMode"])
+def test_claude_is_asking_until_its_question_is_answered(name):
+    reading = Reading()
+    reading.feed(asked("m1", name))
+    assert reading.asking and reading.last_kind == "tool"
+    reading.feed(answered())
+    assert not reading.asking and reading.last_kind == "prompt"
+
+
+def test_a_question_asked_beside_another_tool_waits_for_its_own_answer():
+    reading = Reading()
+    reading.feed(assistant("m1", [{**tool("Bash", command="ls"), "id": "toolu_1"}, {**tool("AskUserQuestion"), "id": "toolu_2"}], stop="tool_use"))
+    reading.feed(answered("toolu_1"))                       # the other tool's result comes back first
+    assert reading.asking
+    reading.feed(answered("toolu_2"))
+    assert not reading.asking
+
+
+def test_a_question_set_aside_is_not_waiting():
+    reading = Reading()
+    reading.feed(asked("m1"))
+    reading.feed(user([text("[Request interrupted by user for tool use]")]))
+    assert not reading.asking and reading.last_kind == "ended"
+
+
+def test_a_helper_asking_something_is_not_claude_asking_you():
+    reading = Reading()
+    reading.feed(assistant("h1", [{**tool("AskUserQuestion"), "id": "toolu_1"}], stop="tool_use", isSidechain=True))
+    assert not reading.asking
+
+
+def test_a_turn_the_desktop_app_ends_waiting_on_you_is_asking_until_you_reply():
+    reading = Reading()
+    reading.feed(assistant("m1", [{**tool(claude.WRAP_UP_TOOL, ask="Which fix first?", blocked=True), "id": "toolu_1"}], stop="tool_use"))
+    assert not reading.asking                               # not until its turn is over
+    reading.feed(answered())
+    reading.feed(assistant("m2", [text("There are two ways to fix it.")], stop="end_turn"))
+    assert reading.asking
+    reading.feed(user([text("The first.")]))
+    assert not reading.asking and reading.last_kind == "prompt"
+    reading.feed(assistant("m3", [text("Done.")], stop="end_turn"))
+    assert not reading.asking                               # the next turn asked nothing
+
+
+def test_an_offer_or_a_question_at_the_end_of_a_turn_is_not_asking():
+    reading = Reading()
+    reading.feed(assistant("m1", [{**tool(claude.WRAP_UP_TOOL, ask="Commit this?"), "id": "toolu_1"}], stop="tool_use"))
+    reading.feed(answered())
+    reading.feed(assistant("m2", [text("It is fixed.")], stop="end_turn"))
+    assert not reading.asking
+    reading.feed(user([text("Thanks.")]))
+    reading.feed(assistant("m3", [text("Shall I write the tests too?")], stop="end_turn"))
+    assert not reading.asking and reading.last_kind == "ended"
+
+
 def test_helpers_add_to_the_cost_but_not_to_the_state():
     reading = Reading()
     reading.feed(assistant("m1", [text("Done.")], stop="end_turn", usage={"output_tokens": 10}))

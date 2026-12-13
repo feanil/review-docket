@@ -38,9 +38,6 @@ class ShellInstead:
     def note_opened(self, session_id):
         self.manager.note_opened(session_id)
 
-    def note_seen(self, session_id):
-        self.manager.note_seen(session_id)
-
 
 @pytest.fixture
 def site(plain_site, tmp_path):  # noqa: F811
@@ -186,30 +183,6 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
     assert world.manager.store.get(session.id) is not None
     assert "in-terminal" not in client.get("/").text
     assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204     # nothing to end: no error
-
-
-def test_the_page_says_when_it_is_on_show_and_that_is_what_you_have_seen(site):
-    client, world, terminals, session = site
-    with socket(client, session.id) as ws:
-        ws.send_json({"type": "start", "cols": 80, "rows": 24})
-        assert ws.receive_json() == {"type": "live", "fresh": True}
-        read_until(ws, b"ready at")
-        assert world.manager.store.get(session.id).seen_at is None and not terminals.in_view(session.id)
-
-        ws.send_json({"type": "view", "visible": True})
-        assert wait_for(lambda: terminals.in_view(session.id))
-        assert wait_for(lambda: world.manager.store.get(session.id).seen_at == world.now)
-        assert world.manager.in_view(session.id)                 # the watcher of transcripts is told the same
-        ws.send_json({"type": "view", "visible": False})         # you go to another tab
-        assert wait_for(lambda: not terminals.in_view(session.id))
-        ws.send_json({"type": "view", "visible": "yes"})         # only a plain true counts
-        ws.send_bytes(b"ping\n")
-        read_until(ws, b"got:ping")
-        assert not terminals.in_view(session.id)
-        ws.send_json({"type": "view", "visible": True})
-        assert wait_for(lambda: terminals.in_view(session.id))
-    # The page goes away without a word, as when its pane is closed: it is not on show any more.
-    assert wait_for(lambda: not terminals.in_view(session.id))
 
 
 def test_a_page_that_comes_back_joins_the_same_terminal(site):

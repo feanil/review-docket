@@ -324,8 +324,10 @@ so the most a hostile comment can do is misplace its own pull request.
 
 ## Claude reviews
 
-Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Review**
-button. It opens a short list of the ways to start a review: your default profile first,
+Set `notes_dir` under `[sessions]` in `config.toml` and every row with no session gains a
+**Review ▾** button. It is faint until you point at the row or move onto it, and its caret
+sets it apart from the words beside it in other rows, which say how a session stands. It
+opens a short list of the ways to start a review: your default profile first,
 then your other profiles, then **Another model or effort**, which leads to the pull
 request's Claude panel, where you can choose a model and effort yourself. Choosing one:
 
@@ -390,9 +392,10 @@ to, and submit or discard.
 | Checking out, Reviewing | The first pass is under way. Click it to watch, and to stop it if you want. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
-| Input needed | Claude finished a turn while you were not looking at its terminal. It clears once you have the terminal in front of you. |
+| Input needed | Claude asked you something and is waiting for your answer: a question, a plan to approve, or, in the Claude desktop app, a turn it ended saying its work cannot go on until you answer. A turn that ends on an offer, such as "Commit this?", is not one. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Opened, Stopped, Failed | Nothing is waiting. Click a failed one for why. |
+| Idle | The session is there to carry on, and nothing is going on in it: Claude finished its turn, you opened its first pass, it is a blank session, or it is a session of yours from elsewhere. Point at it to see which. |
+| Stopped, Failed | Nothing is waiting. Click a failed one for why. |
 
 A dot before the label means the session is running in a terminal here now. Beside the button
 is what all the pull request's sessions have cost together: "$3.20" as Claude Code reported it,
@@ -411,12 +414,10 @@ use slash commands and skills.
   read, change and run what is in the checkout. It does not load skills, commands or
   agents that the pull request brings in a `.claude` folder, so Claude Code has no need to
   ask whether you trust the checkout, and does not. See "Things to know" below.
-- **The row tells you what you have not seen.** A turn Claude finishes while its terminal
-  is in front of you leaves the row at "Opened": you are looking at it. One it finishes
-  while its panel is behind another tab or you are on another pull request turns the row to **Input needed**,
-  and that clears as soon as you have the terminal in front of you again. A session
-  carried on in the Claude desktop app cannot say what you have seen there, so it shows
-  Input needed after every turn Claude finishes.
+- **The row says when Claude is waiting on your answer.** While Claude waits for you to
+  answer something it asked, the row says **Input needed**, wherever you carried the
+  session on: in a terminal here or in the Claude desktop app. It stays so until you
+  answer. A turn that simply ends turns the row from Claude working to **Idle**.
 - **The session keeps running when you look elsewhere.** Switching to another row, or
   bringing another tab in front of the terminal, hides it and nothing more. Reloading it, or
   its pane being closed to make room, joins the same process again. It ends when you choose
@@ -460,8 +461,8 @@ then what the session on show has cost, and its ⋯ menu.
   the terminal's window does the same. While another of the sessions is waiting on you, the
   count is in your theme's highlight color.
 - **A session's state is named only when there is something to say**: Reviewing, Checking
-  out, Claude working, Input needed, Review ready, Check on Claude, Failed or Stopped. One
-  with nothing waiting says nothing; a dot before it means its terminal is running here.
+  out, Claude working, Input needed, Review ready, Check on Claude, Failed or Stopped. An
+  idle one says nothing; a dot before it means its terminal is running here.
 - **What a session is**: for a review started here, how it was started ("Full review, with
   claude-fable-5-2 at high effort"). For a blank session, the name you gave it. For a session
   of yours from elsewhere, found on GitHub, connected or matched, the name Claude Code gives
@@ -541,7 +542,7 @@ whose code a later session changes gets that session's ID in place of the old on
 About every 30 seconds the app looks for that line in two places: the description of
 each pull request you opened, and each review of yours, whether you have submitted it or
 it is still pending. A session it names whose
-transcript is on this machine joins that pull request's list, marked **Your session**, so
+transcript is on this machine joins that pull request's list, so
 that you can carry it on in a terminal or the desktop app like any other. It runs where it
 ran before, with the model its transcript names. A name copied from someone else's pull
 request, or one for a session on another machine, finds nothing.
@@ -574,8 +575,8 @@ with `/rename`, else Claude's summary of it, else the first thing you asked), th
 and git branch it works in, and when it was last worked in. One on the pull request's own
 branch is marked, and so is one that is already another pull request's.
 
-**Connect** makes the session one of this pull request's, marked **Your session** ("You
-connected it here"), just as if its description named it: it counts as a review in hand,
+**Connect** makes the session one of this pull request's ("You connected it here", its
+row's button says when you point at it), just as if its description named it: it counts as a review in hand,
 and the panel carries it on in a terminal where it ran before, with the model it used.
 
 - **It is read from Claude Code's own files**, the transcripts under `~/.claude/projects`

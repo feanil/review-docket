@@ -565,7 +565,7 @@ def test_a_blank_session_is_work_and_leaves_the_pull_request_in_its_lane(site):
     html = client.get("/").text
     assert "/pr/PR2" in lane(html, "not_started", "snoozed")           # no review in hand: Not started, as before
     row = html.split('data-id="PR2"')[1].split("</article>")[0]
-    assert "Blank session" in row and "as work on the pull request, not a review of it" in row
+    assert ">Idle<" in row and "as work on the pull request, not a review of it" in row
     # A review started beside it is a review in hand, and moves the pull request to Your turn.
     client.post("/pr/PR2/session", headers=FETCH)
     assert "/pr/PR2" in lane(client.get("/").text, "your_turn", "ready")
