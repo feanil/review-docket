@@ -70,8 +70,9 @@ place, or in among its tabs, and at the edges of the panels, to give it a whole 
 on one. Put the details under Claude, say, beside GitHub. A place holds as many tabs as you
 drop on it, and each place keeps the one in front that you chose, underlined in your
 theme's highlight color. Choosing a tab whose place has the keyboard gives the keyboard to
-it, as in a browser. Drag the tab in front out of its place and the tab beside it comes to the
-front there; the one you dragged is still the panel you are in.
+it, as in a browser. Drag a tab out of its place and the tab you were in before it comes back to
+the front there: drag Claude's out from GitHub's tabs, and GitHub is beside it. Among tabs you
+have not been in yet, GitHub's comes first. The one you dragged is still the panel you are in.
 
 **To put them back as they started**, choose **Reset tabs**, the button at the right end of the
 strip: a window with three tabs along its top and an arrow going round. The pull request's panels

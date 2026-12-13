@@ -623,11 +623,11 @@ def test_each_pull_request_keeps_its_own_arrangement_of_the_panels(qt, tmp_path)
         qt.processEvents()
         assert together(window, "github", "details") and in_front(window) == ["details"]     # tabs, to begin with
 
-        # Put below GitHub, as a drag would. The place it left shows the tab that was beside it, Claude's;
-        # the details are still the panel you are in.
+        # Put below GitHub, as a drag would. The place it left shows GitHub, as it started, not Claude's tab
+        # beside it; the details are still the panel you are in.
         window.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
         qt.processEvents()
-        assert under(window, "github", "details") and in_front(window) == ["claude", "details"]
+        assert under(window, "github", "details") and in_front(window) == ["github", "details"]
         assert window.tab() == "details" and list(window.panes)[-1] == "details:PR1"
         assert window.arrangement_of("PR1")                                    # noted as it moved
         window.show_row("PR1", "github")
@@ -874,6 +874,43 @@ def test_a_panel_dragged_by_its_tab_goes_beside_below_or_in_with_another_and_sta
         drop(window, "details", ads.DockWidgetArea.CenterDockWidgetArea, onto="claude")
         assert together(window, "claude", "details") and window.tab() == "details"     # in front of its new place
         assert not any(dock.isFloating() for dock in window.docks.values()) and on_show(window) == ["github", "claude", "details"]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_tab_dragged_out_of_its_place_leaves_the_one_you_were_in_before_it_in_front_there(qt, tmp_path):
+    """ADS would bring forward the tab beside the one dragged: the details after Claude, or Claude before them."""
+    import PySide6QtAds as ads
+
+    def fronts(panel: str) -> bool:
+        """Whether a panel's tab is the one marked as in front of its place."""
+        return window.docks[panel].tabWidget().isActiveTab()
+
+    side = ads.DockWidgetArea
+    window = a_shown_window(qt, tmp_path)
+    try:
+        # GitHub in front, and Claude's tab dragged out beside it. Pressed, Claude came to the front before it went.
+        window.show_row("PR1")
+        drop(window, "claude", side.RightDockWidgetArea, onto="github")
+        assert beside(window, "github", "claude") and together(window, "github", "details")
+        assert in_front(window) == ["github", "claude"] and fronts("github") and not fronts("details")
+        assert window.tab() == "claude"                                   # still the panel you are in
+        assert "details:PR1" not in window.panes                         # not made for its moment in front
+
+        # The last tab, whose neighbor is Claude's: the one you were in before it comes back instead.
+        window.show_row("PR2", "claude")
+        window.show_row("PR2", "github")
+        drop(window, "details", side.RightDockWidgetArea, onto="github")
+        assert beside(window, "github", "details") and in_front(window) == ["github", "details"]
+        assert window.tab() == "details"
+
+        # Opened with Claude in front, none of the others yet seen: GitHub's tab, as they start.
+        window.show_row("PR3", "claude")
+        drop(window, "claude", side.RightDockWidgetArea, onto="github")
+        assert beside(window, "github", "claude") and in_front(window) == ["github", "claude"]
+        assert window.tab() == "claude" and "details:PR3" not in window.panes
     finally:
         window.close()
         window.release()
@@ -1380,7 +1417,7 @@ def test_the_list_is_told_what_is_on_show_and_what_is_kept_behind_it(qt, tmp_pat
         assert last()["tab"] == "details" and last()["panels"] == ["details"]
         assert last()["terminals"] == [SESSION]                              # behind another tab, still running
         # Moved out from among the tabs, a panel is in view beside the others, and the list is told. The place
-        # it left shows the tab that was beside it.
+        # it left shows the tab you were in before it.
         window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
         qt.processEvents()
         assert last()["panels"] == ["claude", "details"] and last()["tab"] == "details"

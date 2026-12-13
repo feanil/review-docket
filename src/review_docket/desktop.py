@@ -873,7 +873,7 @@ class DocketWindow(QMainWindow):
             return
         going = area.currentDockWidget()
         # Gone already: the tab in front was dragged out of its place. The one that comes forward in its
-        # stead is shown, but it is not the one you are in: the one you dragged is.
+        # stead is shown, but it is not the one you are in: the one you dragged is. See _bring_back.
         self._left = area if going is None else None
         focused = QApplication.focusWidget()
         if going is not None and focused is not None and going.isAncestorOf(focused):
@@ -883,14 +883,16 @@ class DocketWindow(QMainWindow):
     def _tab_chosen(self, area) -> None:
         """A tab came to the front of its place: its pane is the one in front now, and the keyboard goes with it.
 
-        A tab that comes to the front for the first time has its pane made now. One that comes
-        forward because the tab in front of it was dragged away is shown, and the one dragged stays
-        the one in front.
+        A tab that comes to the front for the first time has its pane made now. When the tab in
+        front is dragged away, the one you were in before it comes forward in its place: it is
+        shown, and the one dragged stays the one in front.
         """
         follows, self._keyboard_follows = self._keyboard_follows, False
         left, self._left = self._left is area, None
         if self._arranging or not isValid(area):
             return
+        if left:
+            self._bring_back(area)
         dock = area.currentDockWidget()
         panel = dock.property("panel") if dock is not None else None
         if self.row is not None and panel in self.shown():
@@ -907,6 +909,35 @@ class DocketWindow(QMainWindow):
             self._capture()
         if follows:
             self.view().setFocus()
+
+    def _bring_back(self, area) -> None:
+        """Bring to the front of a place whose tab in front was dragged away the tab you were in most recently of those left.
+
+        ADS brings forward the tab beside the one dragged, whichever that is. A tab is pressed before
+        it is dragged, which brings it to the front, so the one you were in before is the one you were
+        looking at. Of tabs not yet seen for this pull request, GitHub's comes first, then Claude's,
+        as they start. What is brought back is not a tab you chose: the one dragged stays the one you
+        are in, and a pane is not made for the tab that was in front only for a moment.
+        """
+        if self.row is None:
+            return
+        recent = list(self.panes)                                   # least recently shown first
+        order = list(PANELS)
+
+        def last_seen(dock) -> tuple[int, int]:
+            panel = dock.property("panel")
+            key = self._pane_of(self.row, panel)[0]
+            return (recent.index(key) if key in self.panes else -1, -order.index(panel))
+
+        left = [dock for dock in area.openedDockWidgets() if dock.property("panel") in self.shown()]
+        wanted = max(left, key=last_seen, default=None)
+        if wanted is None or wanted is area.currentDockWidget():
+            return
+        self._arranging = True
+        try:
+            wanted.setAsCurrentTab()
+        finally:
+            self._arranging = False
 
     def _watch_area(self, area) -> None:
         """Follow a place the panels can be in: which of its tabs is in front, and drags of the whole place by its strip.
