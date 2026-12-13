@@ -160,3 +160,5 @@ def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_i
     assert "innerHTML" not in part and "textContent" in part
     assert 'askWindow("row", { id: prId, tab: "claude", session })' in part
     assert "setInterval(refreshLocal, 4000)" in part
+    # A search as you type asks with its words, and shows only the answer to the last question asked.
+    assert "q: words" in part and "if (mine !== localAsked) return;" in part

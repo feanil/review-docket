@@ -620,6 +620,7 @@ kbd {
 /* ------------------------------------------- a Claude panel with no review */
 
 .claude-start section { margin-top: 1.5rem; }
+.local-search { margin-top: 0.75rem; max-width: 32rem; }
 .local-sessions { margin-top: 0.75rem; }
 .local-session {
   display: flex; align-items: center; gap: 1rem;

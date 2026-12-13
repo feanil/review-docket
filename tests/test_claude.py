@@ -494,3 +494,11 @@ def test_a_long_transcript_is_read_at_its_start_and_its_end(tmp_path):
     ], written=1_000)
     (session,) = claude.recent_sessions(tmp_path)
     assert (session.title, session.cwd, session.branch) == ("Begin here", "/end", "two")
+
+
+def test_what_began_a_session_is_looked_for_further_in_when_it_is_not_at_the_very_start(tmp_path):
+    """Most transcripts say what began them in their first few lines. One that opens with a lot else is read further."""
+    filler = [{"type": "system", "cwd": "/w", "content": "z" * 1_000}] * 60
+    a_session_file(tmp_path, "-w", FIRST, [*filler, {"type": "user", "cwd": "/w", "message": {"content": "At last"}},
+                                           *filler], written=1_000)
+    assert claude.recent_sessions(tmp_path)[0].title == "At last"

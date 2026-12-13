@@ -48,7 +48,8 @@ that pull request opens on the right, and its row is selected. Drag the divider 
 either side more room; the window remembers its size and the divider's place.
 
 **Each pull request has panels of its own** on the right, as tabs of one place to begin
-with. The **Panels** menu at the right end of the strip above them turns each on or off:
+with. The **Panels** button above them, a picture of four panes just right of the list's
+button, opens a menu that turns each on or off:
 
 | Panel | What it shows |
 |---|---|
@@ -66,7 +67,8 @@ to share out the room.
 and arrows appear: on the place under the pointer, to put it beside, above or below that
 place, or in among its tabs, and at the edges of the panels, to give it a whole side. Let go
 on one. Put the details under Claude, say, beside GitHub. A place holds as many tabs as you
-drop on it, and each place keeps the one in front that you chose. A tab's close button, or
+drop on it, and each place keeps the one in front that you chose, underlined in your
+theme's highlight color. A tab's close button, or
 the middle button on its tab, is the same as that panel's switch. Choosing a tab whose place
 has the keyboard gives the keyboard to it, as in a browser.
 
@@ -451,7 +453,10 @@ In the desktop window, a pull request with no review to show still has a **Claud
 It offers two things: the same form as the details, to start a review, and a list of your
 Claude Code sessions on this machine, the most recently worked in first, to connect one.
 The list keeps itself current while you look at it: a session you start or work in
-elsewhere comes to the top within a few seconds. Each shows its name (the one you gave it
+elsewhere comes to the top within a few seconds. The search box above it narrows the list as
+you type, to the sessions with every word you give in their name, folder, branch or ID, and
+it looks through all of your sessions, not only the 30 listed without a search; `/` puts
+the keyboard in it, and `Esc` clears it. Each shows its name (the one you gave it
 with `/rename`, else Claude's summary of it, else the first thing you asked), the folder
 and git branch it works in, and when it was last worked in. One on the pull request's own
 branch is marked, and so is one that is already another pull request's.
@@ -465,7 +470,7 @@ and the panel carries it on in a terminal where it ran before, with the model it
   transcript is not listed, and nor are the app's own readings, which keep no transcript.
 - **Sensitive ones are masked.** While sensitive pull requests are masked, a session on one,
   or one whose folder, branch or name mentions a security advisory (`ghsa`), shows only when
-  it was last worked in.
+  it was last worked in, and a search finds it by its ID alone.
 - **A session you removed** from a pull request's list comes back if you connect it: you
   asked for it by name.
 - **Do not carry one session on in two places.** A session still open in another terminal

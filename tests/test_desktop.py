@@ -732,6 +732,15 @@ def test_each_panel_has_a_tab_with_its_name_readable_whatever_the_theme(qt, tmp_
         window.show_row("PR1", "details")
         for panel, name in (("github", "GitHub"), ("claude", "Claude"), ("details", "Details")):
             assert window.docks[panel].tabWidget().text() == name
+        # A size up from ADS's own: taller, the names larger and heavier, and the one in front underlined.
+        sheet = window.dock_manager.styleSheet()
+        assert 'activeTab="true"] {' in sheet and "border-bottom-color: palette(highlight)" in sheet
+        for panel, name in (("github", "GitHub"), ("details", "Details")):
+            tab = window.docks[panel].tabWidget()
+            label = next(child for child in tab.children() if type(child).__name__ == "CElidingLabel")
+            assert tab.height() >= 30 and label.font().pointSizeF() > qt.font().pointSizeF() and label.font().weight() >= 600
+            # The whole name shows: its words fit the room it is given, which a padding on it would take some of.
+            assert label.text() == name and label.fontMetrics().horizontalAdvance(name) <= label.contentsRect().width()
         # ADS dims the names on tabs behind others to the theme's "light", all but the background in a dark
         # theme. They are the words' own colour, a little faded, and laid over ADS's again when it reloads.
         for around, words in (("#202020", "#e0e0e0"), ("#f0f0f0", "#101010")):
@@ -1769,7 +1778,13 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
 def test_the_panels_menu_turns_panels_on_and_off_and_the_list_button_stays_beside_it(qt, tmp_path):
     window = a_window(tmp_path)
     try:
-        # No row of switches: a menu, and the list's own button.
+        # No row of switches: a menu under a picture, between the list's own button and the words of the strip.
+        strip = window.panels_button.parentWidget().layout()
+        order = [strip.itemAt(index).widget() for index in range(strip.count()) if strip.itemAt(index).widget()]
+        at = order.index
+        assert at(window.list_toggle) + 1 == at(window.panels_button) < at(window.reason) < at(window.times)
+        assert window.panels_button.text() == "" and not window.panels_button.icon().isNull()
+        assert window.panels_button.accessibleName() == "Panels" and "Panels" in window.panels_button.toolTip()
         assert window.panels_button.menu() is window.panels_menu
         assert [action.text() for action in window.panels_menu.actions()] == ["GitHub", "Claude", "Details"]
         assert list(window.toggles.values()) == window.panels_menu.actions()

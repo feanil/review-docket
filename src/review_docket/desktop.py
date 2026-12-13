@@ -1062,8 +1062,8 @@ class DocketWindow(QMainWindow):
         QTimer.singleShot(0, self._style_docks)
 
     def _style_strip(self) -> None:
-        """The buttons in the strip are pictures and words in rounded squares, the list's filled in while the
-        list is on show. The times are a step quieter than the words before them, as on the row."""
+        """The buttons in the strip are pictures in rounded squares, the list's filled in while the list is on
+        show. The times are a step quieter than the words before them, as on the row."""
         around = QApplication.palette().color(QPalette.ColorRole.Window)
         words = QApplication.palette().color(QPalette.ColorRole.WindowText)
         dark = around.lightness() < 128
@@ -1074,11 +1074,13 @@ class DocketWindow(QMainWindow):
             f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
         )
         self.list_toggle.setIcon(_sidebar(words))
+        # The Panels button is the same rounded square, with room for the small arrow that says it opens a menu.
         self.panels_button.setStyleSheet(
-            "QToolButton { padding: 4px 8px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
+            "QToolButton { padding: 4px 14px 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
             f"QToolButton:hover, QToolButton:pressed {{ background: {over.name()}; }}"
-            "QToolButton::menu-indicator { subcontrol-position: right center; }"
+            "QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 3px; }"
         )
+        self.panels_button.setIcon(_panes(words))
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
 
     def _ask_status(self) -> None:
@@ -1224,6 +1226,27 @@ class DocketWindow(QMainWindow):
         self.list_toggle.toggled.connect(self.toggle_list)
         row.addWidget(self.list_toggle)
         self.list_key = QShortcut(QKeySequence(Qt.Key.Key_F9), self, self.list_toggle.click)
+
+        # The panels' switches, in a menu under a picture of panes, beside the list's button: each tab has its
+        # own close button besides, so a row of switches is not needed.
+        self.panels_menu = QMenu(self)
+        self.toggles: dict[str, QAction] = {}
+        for panel, name in PANELS.items():
+            action = self.panels_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(f"Show or hide {name} for this pull request")
+            action.triggered.connect(lambda on, panel=panel: self.toggle(panel, on))
+            self.toggles[panel] = action
+        self.panels_button = QToolButton()
+        self.panels_button.setMenu(self.panels_menu)
+        self.panels_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.panels_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.panels_button.setAutoRaise(True)
+        self.panels_button.setIconSize(QSize(18, 18))
+        self.panels_button.setToolTip("Panels: turn this pull request's GitHub, Claude and Details on or off")
+        self.panels_button.setAccessibleName("Panels")
+        row.addWidget(self.panels_button)
+
         rule = QFrame()
         rule.setFrameShape(QFrame.Shape.VLine)
         rule.setFrameShadow(QFrame.Shadow.Sunken)
@@ -1244,25 +1267,6 @@ class DocketWindow(QMainWindow):
         self.times.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         row.addWidget(self.times)
         row.addSpacing(8)
-
-        # The panels' switches, in a menu: each tab has its own close button besides, so a row of them is not needed.
-        self.panels_menu = QMenu(self)
-        self.toggles: dict[str, QAction] = {}
-        for panel, name in PANELS.items():
-            action = self.panels_menu.addAction(name)
-            action.setCheckable(True)
-            action.setToolTip(f"Show or hide {name} for this pull request")
-            action.triggered.connect(lambda on, panel=panel: self.toggle(panel, on))
-            self.toggles[panel] = action
-        self.panels_button = QToolButton()
-        self.panels_button.setText("Panels")
-        self.panels_button.setMenu(self.panels_menu)
-        self.panels_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.panels_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.panels_button.setAutoRaise(True)
-        self.panels_button.setToolTip("Turn this pull request's panels on or off")
-        self.panels_button.setAccessibleName("Panels")
-        row.addWidget(self.panels_button)
         self._style_strip()
 
         # The panels are tabs of ADS's, in a dock manager of their own, so that arranging them cannot move
@@ -1317,17 +1321,30 @@ class DocketWindow(QMainWindow):
         return side
 
     def _style_docks(self) -> None:
-        """ADS's own look, with the names on the tabs behind others readable.
+        """ADS's own look, with tabs a size up and the one in front of each place plain to see.
 
-        ADS dims those names to the theme's "light" colour, which in a dark theme is all but the
-        background. This is laid over its style sheet, and laid over again whenever ADS loads it anew.
+        Each tab is taller, its name larger and a little heavier, with room either side of it.
+        The one in front stands a step apart from the strip it is in and is underlined in the
+        theme's highlight, as the switches once were. ADS dims the names behind it to the
+        theme's "light" colour, which in a dark theme is all but the background; here they are
+        the words' own colour, a little faded. This is laid over ADS's style sheet, and laid over
+        again whenever ADS loads it anew.
         """
-        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        palette = QApplication.palette()
+        words = palette.color(QPalette.ColorRole.WindowText)
+        around = palette.color(QPalette.ColorRole.Window)
+        front = around.lighter(135) if around.lightness() < 128 else around.darker(106)
+        size = round(QApplication.font().pointSizeF() * 1.12, 1)
         own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
         self.dock_manager.setStyleSheet(
             own
             + OWN_STYLE
-            + f"ads--CDockWidgetTab QLabel {{ color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.68); }}"
+            + "ads--CDockWidgetTab { min-height: 30px; padding: 0 6px 0 14px;"
+            " border-style: solid; border-color: palette(dark); border-width: 0 1px 2px 0; border-bottom-color: transparent; }"
+            + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: palette(highlight); }}'
+            # No padding on the name itself: ADS sizes it by its words alone, and padding would cut them off.
+            + f" ads--CDockWidgetTab QLabel {{ font-size: {size}pt; font-weight: 600;"
+            f" color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.68); }}"
             + ' ads--CDockWidgetTab[activeTab="true"] QLabel { color: palette(window-text); }'
         )
 
@@ -1587,6 +1604,24 @@ def _house(colour: QColor) -> QIcon:
         [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
     ):
         painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
+    painter.end()
+    return QIcon(picture)
+
+
+def _panes(colour: QColor) -> QIcon:
+    """Four panes in a square, the first filled in: the picture for the menu of a pull request's panels.
+    Drawn here, in the colour of the words around it, to sit beside the list's own picture."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    shade = QColor(colour)
+    shade.setAlpha(110)
+    painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    for column, line in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        painter.setBrush(shade if (column, line) == (0, 0) else Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRect(8 + column * 26, 8 + line * 26, 22, 22), 5, 5)
     painter.end()
     return QIcon(picture)
 

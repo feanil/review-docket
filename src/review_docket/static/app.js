@@ -667,7 +667,10 @@
     const prId = claudeStart.dataset.id;
     const list = document.getElementById("local-sessions");
     const empty = document.getElementById("local-empty");
+    const finder = document.getElementById("q");
     let listed = null;
+    let localAsked = 0;
+    let finding = null;
 
     const showSession = (session) => {
       if (inDesktop) askWindow("row", { id: prId, tab: "claude", session });
@@ -749,22 +752,37 @@
     }
 
     // Keep the list as it is on this machine: a session you start or work in elsewhere comes to the top.
+    // With words in the search box, only the sessions that have all of them, from all of yours.
     async function refreshLocal() {
       if (document.hidden) return;
+      const words = finder ? finder.value.trim() : "";
+      const mine = ++localAsked;
       let answer;
       try {
-        answer = await (await fetch(`/claude/sessions?${new URLSearchParams({ pr: prId })}`)).json();
+        answer = await (await fetch(`/claude/sessions?${new URLSearchParams({ pr: prId, q: words })}`)).json();
       } catch {
         return;      // the next look will try again
       }
-      const text = JSON.stringify(answer.sessions);
+      if (mine !== localAsked) return;          // asked again since, as you typed: that answer is the one to show
+      const text = JSON.stringify([words, answer.sessions]);
       if (text === listed) return;
       listed = text;
       const focused = document.activeElement?.closest?.("[data-connect]")?.dataset.connect;
       list.replaceChildren(...answer.sessions.map(localItem));
+      empty.textContent = words ? `No session of yours has “${words}” in its name, folder, branch or ID.` : "No Claude Code sessions on this machine yet.";
       empty.hidden = answer.sessions.length > 0;
       if (focused) list.querySelector(`[data-connect="${CSS.escape(focused)}"]`)?.focus();
     }
+    finder?.addEventListener("input", () => {
+      clearTimeout(finding);
+      finding = setTimeout(refreshLocal, 150);  // a moment after the last key, not at every one
+    });
+    finder?.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !finder.value) return;
+      event.preventDefault();
+      finder.value = "";
+      refreshLocal();
+    });
     refreshLocal();
     setInterval(refreshLocal, 4000);
     document.addEventListener("visibilitychange", refreshLocal);

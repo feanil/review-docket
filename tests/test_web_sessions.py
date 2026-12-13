@@ -376,3 +376,31 @@ def test_only_a_session_on_this_machine_can_be_connected_to_a_tracked_pull_reque
     refused = client.post("/pr/PR2/connect", data={"session": ELSEWHERE}, headers=FETCH)
     assert refused.status_code == 409 and "not on this machine" in refused.text
     assert client.post("/pr/NOPE/connect", data={"session": ELSEWHERE}, headers=FETCH).status_code == 404
+
+
+def test_a_search_looks_through_all_your_sessions_for_every_word_but_not_inside_masked_ones(site):
+    from review_docket.claude import LocalSession
+
+    from .test_sessions import MINE, THEIRS
+
+    client, world = site
+    old = [LocalSession(f"{index:08x}-0000-4000-8000-000000000000", "/work/old", "main", f"Old session {index}", "2029-01-01T00:00:00Z")
+           for index in range(40)]
+    world.local = [
+        LocalSession(MINE, "/work/core", "feature-2", "Look at the Cache", "2030-01-01T12:00:00Z"),
+        LocalSession(THEIRS, "/srv/openedx-core-ghsa-1234-abcd", "fix", "Fix the cache injection", "2029-12-31T12:05:00Z"),
+        *old,
+    ]
+
+    def found(words: str) -> list[str]:
+        return [session["id"] for session in client.get("/claude/sessions", params={"pr": "PR2", "q": words}).json()["sessions"]]
+
+    assert len(found("")) == 30                                  # the latest, without a search
+    assert found("cache") == [MINE]                              # in any case; the masked one keeps its words to itself
+    assert found("CACHE feature-2") == [MINE] and found("cache main") == []     # every word, anywhere in it
+    assert found("core") == [MINE]                               # its folder
+    assert found("session 39") == [old[39].id]                   # older than the 30 listed without a search
+    assert len(found("old session")) == 30                       # and no more than those at once
+    assert found(THEIRS[:8]) == [THEIRS]                         # a masked one is found by its ID alone
+    client.cookies.set("show_sensitive", "1")
+    assert found("injection") == [THEIRS]

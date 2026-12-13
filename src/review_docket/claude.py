@@ -479,8 +479,9 @@ def read_transcript(path: Path) -> Transcript:
 # ------------------------------------------------------------ your sessions on this machine
 
 SESSION_FILE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-HEAD_BYTES = 256_000      # how much of the start of a transcript is read for what began it
-TAIL_BYTES = 64_000       # and of its end, for where it is now
+HEAD_FIRST = 32_000       # how much of the start of a transcript is read for what began it: nearly always enough
+HEAD_BYTES = 256_000      # how far it is read when that was not
+TAIL_BYTES = 64_000       # and how much of its end, for where it is now
 TITLE_WIDTH = 160
 # What Claude Code writes as though you said it: a slash command, its output, or a note about them.
 NOT_ASKED = ("<command-", "<local-command", "Caveat:", "<system-reminder>")
@@ -521,43 +522,62 @@ def recent_sessions(home: Path | None = None, most: int = 30) -> list[LocalSessi
     return [_local_session(str(path), mtime, size) for mtime, size, path in found[:most]]
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=2048)
 def _local_session(path: str, mtime_ns: int, size: int) -> LocalSession:
-    """What a transcript says of its session. The time and size it had are part of the key, so a change is read afresh."""
-    head, tail = _ends(Path(path), size)
-    cwd = branch = asked = summary = named = None
-    for entry in _entries(head):
-        cwd = _text_field(entry, "cwd") or cwd              # later entries say where it is now
-        branch = _text_field(entry, "gitBranch") or branch
-        kind = entry.get("type")
-        if kind == "summary":
-            summary = summary or _text_field(entry, "summary")
-        elif kind == "custom-title":
-            named = _text_field(entry, "customTitle") or named
-        elif kind == "user" and asked is None and not entry.get("isMeta"):
-            asked = _asked(entry.get("message"))
-    for entry in _entries(tail):              # a long one's end, where the start does not reach
-        cwd = _text_field(entry, "cwd") or cwd
-        branch = _text_field(entry, "gitBranch") or branch
-        if entry.get("type") == "custom-title":
-            named = _text_field(entry, "customTitle") or named
-    title = named or summary or asked
+    """What a transcript says of its session. The time and size it had are part of the key, so a change is read afresh.
+
+    Only its start and its end are read: a long session's transcript runs to megabytes, and a
+    search looks through every one. The start says what began it, and its end where it is now.
+    """
+    file = Path(path)
+    said, read = _Said(), HEAD_FIRST
+    said.take(_entries(_read(file, 0, read)))
+    if not said.title and size > read:
+        said, read = _Said(), HEAD_BYTES
+        said.take(_entries(_read(file, 0, read)))
+    if size > read:
+        tail = _read(file, max(size - TAIL_BYTES, read), TAIL_BYTES)
+        said.take(_entries(tail.split(b"\n", 1)[-1]), start=False)     # its first line is likely cut short
     when = datetime.fromtimestamp(mtime_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return LocalSession(Path(path).stem, cwd, branch, _cut(" ".join(title.split()), TITLE_WIDTH) if title else None, when)
+    title = _cut(" ".join(said.title.split()), TITLE_WIDTH) if said.title else None
+    return LocalSession(file.stem, said.cwd, said.branch, title, when)
 
 
-def _ends(path: Path, size: int) -> tuple[bytes, bytes]:
-    """The start of a file, and its end if that is somewhere else."""
+@dataclass
+class _Said:
+    """What a transcript has said of its session so far, read in order."""
+
+    cwd: str | None = None
+    branch: str | None = None
+    asked: str | None = None
+    summary: str | None = None
+    named: str | None = None
+
+    @property
+    def title(self) -> str | None:
+        return self.named or self.summary or self.asked
+
+    def take(self, entries, *, start: bool = True) -> None:
+        """Take what entries say. Later ones say where it is now. What began it is only at its start."""
+        for entry in entries:
+            self.cwd = _text_field(entry, "cwd") or self.cwd
+            self.branch = _text_field(entry, "gitBranch") or self.branch
+            kind = entry.get("type")
+            if kind == "custom-title":
+                self.named = _text_field(entry, "customTitle") or self.named
+            elif kind == "summary" and start:
+                self.summary = self.summary or _text_field(entry, "summary")
+            elif kind == "user" and start and self.asked is None and not entry.get("isMeta"):
+                self.asked = _asked(entry.get("message"))
+
+
+def _read(path: Path, at: int, most: int) -> bytes:
     try:
         with path.open("rb") as handle:
-            head = handle.read(HEAD_BYTES)
-            if size <= HEAD_BYTES:
-                return head, b""
-            handle.seek(max(size - TAIL_BYTES, HEAD_BYTES))
-            tail = handle.read(TAIL_BYTES)
+            handle.seek(at)
+            return handle.read(most)
     except OSError:
-        return b"", b""
-    return head, tail.split(b"\n", 1)[-1]       # the first line of the tail is likely cut short
+        return b""
 
 
 def _entries(chunk: bytes):

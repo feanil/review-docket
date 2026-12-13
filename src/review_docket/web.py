@@ -40,6 +40,10 @@ from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_ur
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# How many of your Claude Code sessions a Claude panel lists, and how many a search there looks through:
+# the latest that many, which on most machines is all of them.
+SHOWN = 30
+SEARCHED = 2000
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -476,11 +480,14 @@ def create_app(
         """Your Claude Code sessions on this machine, newest first, for a Claude panel to offer to connect.
 
         `pr` is the pull request asking: those already its own say so, and those on its branch
-        are marked. One on a sensitive pull request, or working where a security advisory's
-        name is, keeps its title, folder and branch to itself while sensitive pull requests are
-        masked.
+        are marked. `q` narrows them to those whose name, folder, branch or ID has every one of
+        its words, looking through all of them and not only the latest. One on a sensitive pull
+        request, or working where a security advisory's name is, keeps its title, folder and
+        branch to itself while sensitive pull requests are masked, and a search finds it by its
+        ID alone, so that what is hidden cannot be guessed at.
         """
         pr_id = request.query_params.get("pr", "")
+        words = (request.query_params.get("q") or "").casefold().split()[:12]
         show_sensitive = wants_sensitive(request)
         pull = tracked_pull(pr_id) if pr_id else None
         records = {session.id: session for session in sessions.store.all()}
@@ -490,10 +497,15 @@ def create_app(
                 theirs.setdefault(session.id, set()).add(listed_for)
         now = clock() if clock else datetime.now(timezone.utc)
         found = []
-        for local in sessions.local_sessions():
+        for local in sessions.local_sessions(most=SEARCHED if words else SHOWN):
             record = records.get(local.id)
-            said = " ".join(part for part in (local.cwd, local.branch, local.title) if part).lower()
+            said = " ".join(part for part in (local.cwd, local.branch, local.title) if part).casefold()
             hidden = not show_sensitive and ((record is not None and record.is_sensitive) or "ghsa" in said)
+            searched = local.id if hidden else f"{said} {local.id}"
+            if not all(word in searched for word in words):
+                continue
+            if len(found) == SHOWN:
+                break
             here = pull is not None and pull.id in theirs.get(local.id, ())
             elsewhere = None
             if record is not None and not here:

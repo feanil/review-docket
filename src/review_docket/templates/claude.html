@@ -26,7 +26,13 @@
 
   <section aria-labelledby="connect-heading">
     <h2 id="connect-heading">Or connect a session you already have</h2>
-    <p class="fine">Your Claude Code sessions on this machine, the most recently worked in first. The list keeps itself up to date. Connect one and this panel carries it on in a terminal, and the pull request counts it as a review in hand.</p>
+    <p class="fine">Your Claude Code sessions on this machine, the most recently worked in first. The list keeps itself up to date, and a search looks through all of them as you type. Connect one and this panel carries it on in a terminal, and the pull request counts it as a review in hand.</p>
+    {# The list's own search box goes by "q" too, so "/" finds this one the same way. #}
+    <div class="search local-search" role="search">
+      <label class="visually-hidden" for="q">Search your sessions</label>
+      <svg class="search-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.75" cy="6.75" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <input type="search" id="q" placeholder="Search by name, folder, branch or ID" autocomplete="off" spellcheck="false">
+    </div>
     <p id="local-empty" class="fine" hidden>No Claude Code sessions on this machine yet.</p>
     <ol id="local-sessions" class="plain local-sessions" aria-label="Your Claude Code sessions"></ol>
   </section>
