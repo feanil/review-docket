@@ -682,6 +682,98 @@ def test_a_panel_an_older_arrangement_had_turned_off_comes_back_with_a_fair_shar
         window.release()
 
 
+def move_divider(window, panel: str, by: int) -> None:
+    """Drag the divider after a panel's place `by` pixels along its row or column, with the mouse."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QCursor, QMouseEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    area = window.docks[panel].dockAreaWidget()
+    splitter = area.parentWidget()
+    handle = splitter.handle(splitter.indexOf(area) + 1)
+    start = handle.mapToGlobal(handle.rect().center())
+    end = start + (QPoint(by, 0) if splitter.orientation() == Qt.Orientation.Horizontal else QPoint(0, by))
+
+    def send(kind, at, button, buttons) -> None:
+        QCursor.setPos(at)
+        event = QMouseEvent(kind, QPointF(handle.mapFromGlobal(at)), QPointF(at), button, buttons, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(handle, event)
+        QTest.qWait(15)
+
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    send(QEvent.Type.MouseButtonPress, start, left, left)
+    send(QEvent.Type.MouseMove, end, none, left)
+    send(QEvent.Type.MouseButtonRelease, end, left, none)
+
+
+def even(*sizes: int) -> bool:
+    return max(sizes) - min(sizes) <= 2
+
+
+@needs_qt
+def test_a_panel_dropped_beside_another_shares_the_room_evenly_with_it(qt, tmp_path):
+    """Qt shares the room out by the sizes the places had last, and the place every pull request starts
+    with was sized before the window was on show: the panel dropped beside it would take nearly all of it."""
+    import PySide6QtAds as ads
+
+    side = ads.DockWidgetArea
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1")
+        drop(window, "claude", side.RightDockWidgetArea, onto="github")
+        assert beside(window, "github", "claude")
+        assert even(place(window, "github").width(), place(window, "claude").width())
+        # A third beside them: three even columns.
+        drop(window, "details", side.RightDockWidgetArea, onto="claude")
+        assert beside(window, "github", "claude") and beside(window, "claude", "details")
+        assert even(*(place(window, panel).width() for panel in ALL))
+        # A panel alone in its place takes the whole place with it, and that place shares evenly as well.
+        drop(window, "claude", side.LeftDockWidgetArea, onto="github")
+        assert beside(window, "claude", "github") and beside(window, "github", "details")
+        assert even(*(place(window, panel).width() for panel in ALL))
+
+        # One over the other, from the place they start in.
+        window.reset_arrangement()
+        qt.processEvents()
+        drop(window, "details", side.BottomDockWidgetArea, onto="github")
+        assert under(window, "github", "details")
+        assert even(place(window, "github").height(), place(window, "details").height())
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_drop_shares_out_only_the_room_it_lands_in(qt, tmp_path):
+    """The places an arrangement put back were not dropped: a drop afterwards leaves the sizes you gave them."""
+    import PySide6QtAds as ads
+
+    side = ads.DockWidgetArea
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1")
+        drop(window, "claude", side.RightDockWidgetArea, onto="github")
+        move_divider(window, "github", 300)
+        wide, narrow = place(window, "github").width(), place(window, "claude").width()
+        assert wide - narrow > 500
+        window.show_row("PR2")
+        qt.processEvents()
+        window.show_row("PR1")
+        qt.processEvents()
+        assert (place(window, "github").width(), place(window, "claude").width()) == (wide, narrow)
+        # The details go under Claude: the two share Claude's column, which keeps its width.
+        drop(window, "details", side.BottomDockWidgetArea, onto="claude")
+        assert under(window, "claude", "details")
+        assert (place(window, "github").width(), place(window, "claude").width()) == (wide, narrow)
+        assert even(place(window, "claude").height(), place(window, "details").height())
+    finally:
+        window.close()
+        window.release()
+
+
 @needs_qt
 def test_a_panel_is_never_floated_out_of_the_window(qt, tmp_path):
     from PySide6.QtTest import QTest

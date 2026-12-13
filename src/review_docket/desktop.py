@@ -44,6 +44,7 @@ the app imports it.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -415,6 +416,10 @@ class DocketWindow(QMainWindow):
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
         self._left = None                  # a place whose tab in front has just been dragged away
+        # The places the panels were in when last looked at, by the number each was given when it was made,
+        # to tell one a drag has just made or moved: see _note_places.
+        self._places: set[int] = set()
+        self._place_numbers = itertools.count(1)
         # The list's top bar, as its page last said it is: its height in the page's own pixels, and its colours.
         # The strip over the panels matches it, at the list's zoom. None until the page has said.
         self._list_bar: dict | None = None
@@ -715,6 +720,7 @@ class DocketWindow(QMainWindow):
         finally:
             self.dock_manager.setUpdatesEnabled(True)
             self._arranging = False
+            self._note_places()                     # put back, not dropped: ADS does not say it added them
         self.reset_tabs.setEnabled(self.row is not None)     # a page that is no pull request's has only GitHub's tab
         if handing:
             self.view().setFocus()
@@ -790,6 +796,42 @@ class DocketWindow(QMainWindow):
                     splitter.setSizes(sizes)
                 widget = splitter
 
+    def _note_places(self) -> list:
+        """The places the panels are in that were not in them when this was last asked: made or moved there by a drag.
+
+        A place is made when a tab is dragged out of its place. One dragged by its strip, or by its
+        only tab, is taken out of the panels and put back in elsewhere.
+        """
+        places = {
+            area.property("place"): area
+            for area in (self.dock_manager.dockArea(index) for index in range(self.dock_manager.dockAreaCount()))
+        }
+        arrived = [area for number, area in places.items() if number not in self._places]
+        self._places = set(places)
+        return arrived
+
+    def _share_room(self, places: list) -> None:
+        """Share the room evenly between each place just dropped and the others in its row or column.
+
+        ADS leaves the sharing to Qt, which goes by the sizes the places had last, and a place dropped
+        beside another could take nearly all of the room. The place every pull request starts with has
+        the size it was given before the window was on show, a fraction of what it has now. ADS's
+        EqualSplitOnInsertion does not cover a panel dragged out of its place to one side of it.
+        """
+        for place in places:
+            splitter = place.parentWidget()
+            if not isinstance(splitter, QSplitter):
+                continue
+            showing = [index for index in range(splitter.count()) if not splitter.widget(index).isHidden()]
+            if len(showing) < 2:
+                continue
+            across = splitter.width() if splitter.orientation() == Qt.Orientation.Horizontal else splitter.height()
+            share = max((across - splitter.handleWidth() * (len(showing) - 1)) // len(showing), 1)
+            sizes = splitter.sizes()
+            for index in showing:
+                sizes[index] = share
+            splitter.setSizes(sizes)
+
     def _capture(self) -> None:
         """Note how the panels of the pull request on show are arranged, for when it is next shown.
 
@@ -807,11 +849,14 @@ class DocketWindow(QMainWindow):
     def _dock_moved(self, *_) -> None:
         """A panel was dropped somewhere new, or a divider moved: that is how this pull request is now arranged.
 
-        A panel that comes into view by it has its pane made, and the list hears what you can see now.
+        A place dropped beside others shares the room evenly with them. A panel that comes into view
+        by it has its pane made, and the list hears what you can see now.
         """
         self._watch_splitters()
+        arrived = self._note_places()
         if self._arranging:
             return
+        self._share_room(arrived)
         self._fill()
         self._capture()
         if self.row is not None and self.visible() != self._told_panels:
@@ -868,6 +913,7 @@ class DocketWindow(QMainWindow):
         pull request's arrangement, can still say its front tab changed after Qt has let go of it. What it
         says then is ignored: asking it anything would fail.
         """
+        area.setProperty("place", next(self._place_numbers))
         area.currentChanging.connect(lambda _index, area=area: self._tab_choosing(area))
         area.currentChanged.connect(lambda _index, area=area: self._tab_chosen(area))
         strip = area.titleBar()
@@ -907,6 +953,7 @@ class DocketWindow(QMainWindow):
                         self.dock_manager.addDockWidgetTabToArea(dock, home)
         finally:
             self._arranging = False
+            self._note_places()
         self._capture()
 
     def _set_arrangement(self, row: str, arrangement: str) -> None:
