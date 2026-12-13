@@ -2056,11 +2056,13 @@ def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_
                 window.release()
 
 
-# A list page with nothing but a top bar: 50 of its pixels tall, the page's colours, and two halves that
-# sit side by side in a list 800 wide or more and wrap onto a second line in a narrower one.
+# A list page with nothing but a top bar: 50 of its pixels tall, the page's colours, its "Synced" line in words
+# 15 of its pixels tall, and two halves that sit side by side in a list 800 wide or more and wrap onto a second
+# line in a narrower one.
 BAR_PAGE = b"""<!doctype html><html><body style="margin:0; background:#1a1f26; color:#e7ecf2">
 <header class="bar" style="display:flex; flex-wrap:wrap; border-bottom:1px solid #353f4c; box-sizing:border-box">
-<span style="display:inline-block; width:400px; height:49px"></span><span style="display:inline-block; width:400px; height:49px"></span>
+<span style="display:inline-block; width:400px; height:49px"></span><span style="display:inline-block; width:400px; height:49px; overflow:hidden">
+<span id="sync-text" style="font-size:15px">Synced 3m ago</span></span>
 </header></body></html>"""
 
 
@@ -2104,11 +2106,15 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         sheet = window.strip.styleSheet()
         assert "background: #1a1f26" in sheet and "border-bottom: 1px solid #353f4c" in sheet
         assert window.reason.styleSheet() == "color: #e7ecf2;" and "rgba(231, 236, 242, 0.7)" in window.times.styleSheet()
+        # Its words are as big as the bar's "Synced" line, the reason still in bold.
+        assert window.reason.font().pixelSize() == window.times.font().pixelSize() == 15
+        assert window.reason.font().bold() and not window.times.font().bold()
         assert window.list_toggle.iconSize().height() < 50 and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
 
         # The list's words made bigger or smaller: its bar is too, and the strip follows.
         window._set_zoom("list", 1.5)
         assert wait_for(lambda: window.strip.height() == 75)
+        assert window.reason.font().pixelSize() == window.times.font().pixelSize() == round(15 * 1.5)
         window._set_zoom("list", 0.25)
         assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its button
         assert window.list_toggle.iconSize().height() <= STRIP_LEAST and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
@@ -2141,5 +2147,12 @@ def test_what_the_list_says_of_its_bar_is_checked_before_the_strip_takes_it(qt, 
         # A line under the bar that cannot be seen is drawn in the background's colour.
         window._list_bar_said('{"height": 40, "background": "rgb(1, 2, 3)", "rule": "rgba(0, 0, 0, 0)"}')
         assert window._list_bar["rule"].name() == "#010203" and window.strip.maximumHeight() == 40
+        # A size for its words that makes no sense leaves the strip's words at the desktop's own size.
+        own = window.reason.font().pixelSize(), window.reason.font().pointSizeF()
+        for font in ('"15"', "true", "0", "-3", "900", "null"):
+            window._list_bar_said(f'{{"height": 40, "background": "rgb(1, 2, 3)", "font": {font}}}')
+            assert window._list_bar["font"] is None and (window.reason.font().pixelSize(), window.reason.font().pointSizeF()) == own
+        window._list_bar_said('{"height": 40, "background": "rgb(1, 2, 3)", "font": 13.5}')
+        assert window.reason.font().pixelSize() == 14 and window.times.font().pixelSize() == 14
     finally:
         window.release()

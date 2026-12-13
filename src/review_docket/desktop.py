@@ -123,9 +123,9 @@ START = "claude-start:"    # a pull request's Claude pane while it has no review
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
 STRIP_LEAST = 24           # the strip is never shorter than this, however far the list is zoomed out
 # Put in the list's page by this window: it tells the window how tall the page's top bar is, in the page's own
-# pixels, and the colours of the page, its words and the line under the bar, for the strip over the panels to
-# match. It says so once the page has loaded, and again only when one of those changes: when the bar wraps onto
-# another line as the list narrows, or the page goes from light to dark.
+# pixels, the colours of the page, its words and the line under the bar, and how big the bar's words are (its
+# "Synced" line), for the strip over the panels to match. It says so once the page has loaded, and again only when
+# one of those changes: when the bar wraps onto another line as the list narrows, or the page goes from light to dark.
 BAR_WATCH = """(() => {
   const bar = document.querySelector("header.bar");
   if (!bar) return;
@@ -137,6 +137,7 @@ BAR_WATCH = """(() => {
       background: page.backgroundColor,
       ink: page.color,
       rule: getComputedStyle(bar).borderBottomColor,
+      font: parseFloat(getComputedStyle(document.getElementById("sync-text") || bar).fontSize),
     });
     if (now === told) return;
     told = now;
@@ -318,6 +319,12 @@ class Elided(QLabel):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._fit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self.updateGeometry()               # it asks for room for the whole of it at its new size
+            self._fit()
 
     def _fit(self) -> None:
         shown = self.fontMetrics().elidedText(self._whole, Qt.TextElideMode.ElideRight, max(self.width(), 0))
@@ -1113,19 +1120,31 @@ class DocketWindow(QMainWindow):
         height, background, rule = bar.get("height"), _css_colour(bar.get("background")), _css_colour(bar.get("rule"))
         if isinstance(height, bool) or not isinstance(height, (int, float)) or not 0 < height < 1000 or background is None:
             return
-        self._list_bar = {"height": height, "background": background, "rule": rule or background, "ink": _css_colour(bar.get("ink"))}
+        font = bar.get("font")
+        font = font if isinstance(font, (int, float)) and not isinstance(font, bool) and 4 <= font <= 200 else None
+        self._list_bar = {
+            "height": height, "background": background, "rule": rule or background, "ink": _css_colour(bar.get("ink")), "font": font,
+        }
         self._fit_strip()
 
     def _fit_strip(self) -> None:
-        """Make the strip as tall on the screen as the list's top bar is, and its colours the list's.
+        """Make the strip as tall on the screen as the list's top bar is, its words as big as the bar's, and its
+        colours the list's.
 
-        The page measures its bar in its own pixels, which the list's zoom makes bigger or smaller on
-        the screen. Its buttons are sized to the height it is given, so they fit it however small.
+        The page measures its bar and its words in its own pixels, which the list's zoom makes bigger or
+        smaller on the screen. Its buttons are sized to the height it is given, so they fit it however small.
+        A page that did not say how big its words are leaves the strip's at the desktop's own size.
         """
         if self._list_bar is None:
             return
         height = max(round(self._list_bar["height"] * self.zoom["list"]), STRIP_LEAST)
         self.strip.setFixedHeight(height)
+        if self._list_bar["font"]:
+            pixels = max(round(self._list_bar["font"] * self.zoom["list"]), 6)
+            for label in (self.reason, self.times):
+                font = label.font()               # the reason keeps its bold
+                font.setPixelSize(pixels)
+                label.setFont(font)
         picture = max(12, min(round(height * 0.36), 26))
         for button in (self.list_toggle, self.reset_tabs):
             button.setIconSize(QSize(picture, picture))
