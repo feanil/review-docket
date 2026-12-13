@@ -41,9 +41,9 @@ from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, launch_
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-# How many of your Claude Code sessions a Claude panel lists, and how many a search there looks through:
-# the latest that many, which on most machines is all of them.
-SHOWN = 30
+# How many of your Claude Code sessions a Claude panel lists, with or without a search, and how many a search
+# there looks through: the latest that many, which on most machines is all of them.
+SHOWN = 20
 SEARCHED = 2000
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -561,14 +561,17 @@ def create_app(
 
     @app.get("/pr/{pr_id}/claude", response_class=HTMLResponse)
     def claude_panel(request: Request, pr_id: str):
-        """The Claude panel of a pull request with no review to show: start one, or connect a session you have.
+        """The Claude panel of a pull request with no session to show: start a review or a blank session, or
+        connect a session you have.
 
         Once it has one, the panel's list of sessions offers the same, in dialogs of its own.
         """
         data = load_detail(request, pr_id)
         if data is None:
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
-        return templates.TemplateResponse(request, "claude.html", {"detail": data})
+        # The name a blank session started here goes by unless given one, which names the pull request.
+        blank_name = "" if data.view.hidden else claude.blank_name(data.row["repo"], data.row["number"])
+        return templates.TemplateResponse(request, "claude.html", {"detail": data, "blank_name": blank_name})
 
     @app.get("/pr/{pr_id}/claude/picker", response_class=HTMLResponse)
     def claude_picker(request: Request, pr_id: str):
@@ -582,7 +585,8 @@ def create_app(
 
     @app.get("/claude/sessions")
     def local_sessions(request: Request):
-        """Your Claude Code sessions on this machine, newest first, for a Claude panel to offer to connect.
+        """Your Claude Code sessions on this machine, newest first, for a Claude panel to offer to connect:
+        the latest 20 (SHOWN), with a search or without one.
 
         `pr` is the pull request asking: those already its own say so, and those on its branch
         are marked. `q` narrows them to those whose name, folder, branch or ID has every one of

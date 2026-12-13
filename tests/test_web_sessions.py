@@ -339,17 +339,49 @@ def test_a_pull_requests_standing_is_there_for_the_strip_over_its_panels(site):
     assert client.get("/pr/NOPE/status").status_code == 404
 
 
-def test_a_claude_panel_with_no_review_offers_to_start_one_or_connect_a_session(site):
-    client, _ = site
+def test_a_claude_panel_with_no_review_offers_to_start_one_or_a_blank_session_or_connect_one(site, tmp_path):
+    from review_docket.config import parse_config
+
+    client, world = site
     page = client.get("/pr/PR2/claude").text
     assert 'id="claude-start" data-id="PR2"' in page and "No Claude session for this pull request yet." in page
     assert '<form method="post" action="/pr/PR2/session" data-start class="start">' in page
     assert '<option value="review" selected>Full review (opus, high)</option>' in page
     assert "Or connect a session you already have" in page and 'id="local-sessions"' in page
-    # A masked pull request's panel names nothing of it.
+    # A blank session comes between the two, in the same dialog as the terminal's page opens from its list.
+    order = [page.index(mark) for mark in ('id="start-heading"', 'id="blank-heading"', 'id="connect-heading"')]
+    assert order == sorted(order)
+    blank_section = page.split('id="blank-heading"')[1].split("</section>")[0]
+    assert '<button type="button" data-open-dialog="blank-dialog">Blank session…</button>' in blank_section
+    dialog = page.split('<dialog id="blank-dialog"')[1].split("</dialog>")[0]
+    assert '<form method="post" action="/pr/PR2/blank" data-start class="start">' in dialog
+    assert 'placeholder="Work on openedx-core#2"' in dialog
+    assert '<option value="opus" selected>opus</option>' in dialog and '<option value="high" selected>high</option>' in dialog
+    first, second = two_reviews(client, world)
+    terminal = client.get(f"/session/{first.id}/terminal", params={"pr": "PR2"}).text
+    assert terminal.split('<dialog id="blank-dialog"')[1].split("</dialog>")[0] == dialog
+    # What each section is for is its heading's tooltip, not words on the page.
+    headings = dict(re.findall(r'<h2 id="(\w+)-heading" class="has-about" title="([^"]+)">', page))
+    assert list(headings) == ["start", "blank", "connect"]
+    assert headings["start"].startswith("The first pass runs in the background on this machine")
+    assert headings["blank"].startswith("Claude Code starts in a terminal here with nothing asked of it")
+    assert headings["connect"].startswith("Your Claude Code sessions on this machine: the 20 most recently worked in")
+    main = page.split('<main class="page claude-start"')[1].split("</main>")[0]
+    assert '<p class="fine">' not in main.replace('<p id="local-empty" class="fine" hidden>', "")
+    for about in headings.values():
+        assert main.count(about[:40]) == 1 and '<svg class="icon icon-about"' in main
+    # A masked pull request's panel names nothing of it, and its blank session goes by no name until given one.
     masked = client.get("/pr/PR4/claude").text
-    assert "Secret fix" not in masked and "ghsa" not in masked.lower()
+    assert "Secret fix" not in masked and "ghsa" not in masked.lower() and "openedx-core-" not in masked
+    assert 'placeholder="Optional"' in masked.split('<dialog id="blank-dialog"')[1]
     assert client.get("/pr/NOPE/claude").status_code == 404
+
+    # With nowhere for notes, nothing can be started here: it says how to change that, and offers only to connect.
+    unset = TestClient(create_app(parse_config({}, base_dir=tmp_path), background_sync=False, watch_sessions=False,
+                                  allowed_hosts=("testserver",)))
+    page = unset.get("/pr/PR2/claude").text
+    assert "set <code>notes_dir</code> under <code>[sessions]</code>" in page and "action=\"/pr/PR2/session\"" not in page
+    assert "blank-dialog" not in page and "blank-heading" not in page and 'id="local-sessions"' in page
 
 
 def test_a_review_started_from_a_page_that_asks_says_which_it_was(site):
@@ -623,7 +655,10 @@ def test_removing_a_session_from_one_pull_requests_list_leaves_it_on_the_others(
     assert f'data-remove="{MINE}"' in menu and ">Remove from this PR's list<" in menu
     assert client.post(f"/session/{MINE}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
     assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [MINE]
+    # PR2 has none left: what its Claude tab shows now, which its page asks for, is the offer to start or connect one.
     assert client.get("/pr/PR2/status").json()["review"] == "" and client.get("/pr/PR4/status").json()["review"] == MINE
+    assert "No Claude session for this pull request yet." in client.get("/pr/PR2/claude").text
+    assert 'data-session=""' in bar(client, "PR2", MINE) and "data-pick=" not in bar(client, "PR2", MINE)
     assert "shared-flag" not in client.get(f"/session/{MINE}/terminal", params={"pr": "PR4"}).text
     # From the last list it is on, it is gone.
     assert client.post(f"/session/{MINE}/remove", data={"pr": "PR4"}, headers=FETCH).status_code == 204
@@ -647,12 +682,12 @@ def test_a_search_looks_through_all_your_sessions_for_every_word_but_not_inside_
     def found(words: str) -> list[str]:
         return [session["id"] for session in client.get("/claude/sessions", params={"pr": "PR2", "q": words}).json()["sessions"]]
 
-    assert len(found("")) == 30                                  # the latest, without a search
+    assert found("") == [MINE, THEIRS, *(session.id for session in old[:18])]     # the latest 20, without a search
     assert found("cache") == [MINE]                              # in any case; the masked one keeps its words to itself
     assert found("CACHE feature-2") == [MINE] and found("cache main") == []     # every word, anywhere in it
     assert found("core") == [MINE]                               # its folder
-    assert found("session 39") == [old[39].id]                   # older than the 30 listed without a search
-    assert len(found("old session")) == 30                       # and no more than those at once
+    assert found("session 39") == [old[39].id]                   # older than the 20 listed without a search
+    assert found("old session") == [session.id for session in old[:20]]         # and no more than 20 at once, the latest
     assert found(THEIRS[:8]) == [THEIRS]                         # a masked one is found by its ID alone
     client.cookies.set("show_sensitive", "1")
     assert found("injection") == [THEIRS]

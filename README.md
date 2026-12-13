@@ -55,7 +55,7 @@ begin with, in this order, with GitHub in front:
 | Panel | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. |
-| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](#several-sessions-on-one-pull-request) and [Blank sessions](#blank-sessions). |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start a review or a blank session, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](#several-sessions-on-one-pull-request) and [Blank sessions](#blank-sessions). |
 | Details | Where it stands and why, Claude's reading, and its recent activity. Its Claude sessions are the Claude panel's. |
 
 No panel can be closed, and every pull request has all three. To read the code and talk to
@@ -494,14 +494,16 @@ then what the session on show has cost, and its ⋯ menu.
   Every other pull request it is on keeps it. Nothing that finds sessions brings it back to
   the one you took it off, neither GitHub naming it there nor `review-docket match`; connecting
   it there by hand does. A session taken off the last list it is on is forgotten, and its
-  terminal ended.
+  terminal ended. Take off a pull request's last session and its Claude panel is as it was
+  before it had one, offering to start or connect one.
 
 ### Blank sessions
 
 A blank session is Claude Code for a pull request with nothing asked of it: no profile, no
 prompt, no first pass. Use one for anything that is not a review, such as having Claude draft
 changes to a pull request you are reviewing. Start one from the Claude panel's list of
-sessions, with **Blank session…**.
+sessions, with **Blank session…**, or with the button of that name in the panel of a pull
+request that has no session yet.
 
 - **It has what a review has to work with.** The app checks the pull request out as it does for
   a review, and Claude Code starts in your notes folder with the checkout's files to read,
@@ -557,14 +559,17 @@ request, or one for a session on another machine, finds nothing.
 
 ### Connecting a session you have
 
-In the desktop window, a pull request with no review to show still has a **Claude** panel.
-It offers two things, as any pull request's Claude panel does in dialogs from its list of sessions: a form to start a review with any profile, model and effort, and a list of your
-Claude Code sessions on this machine, the most recently worked in first, to connect one.
-The list keeps itself current while you look at it: a session you start or work in
-elsewhere comes to the top within a few seconds. The search box above it narrows the list as
-you type, to the sessions with every word you give in their name, folder, branch or ID, and
-it looks through all of your sessions, not only the 30 listed without a search; `/` puts
-the keyboard in it, and `Esc` clears it. Each shows its name (the one you gave it
+In the desktop window, a pull request with no session to show still has a **Claude** panel.
+It offers three things, as any pull request's Claude panel does in dialogs from its list of
+sessions: a form to start a review with any profile, model and effort; **Blank session…**,
+which opens the same dialog as the list's to start a [blank session](#blank-sessions); and a
+list of your Claude Code sessions on this machine, the 20 most recently worked in, newest
+first, to connect one. What each is for shows when the pointer rests on its heading. The
+list keeps itself current while you look at it: a session you start or work in elsewhere
+comes to the top within a few seconds. The search box above it narrows the list as you type,
+to the sessions with every word you give in their name, folder, branch or ID, and it looks
+through all of your sessions, not only the 20 listed without a search, for the 20 latest
+that match; `/` puts the keyboard in it, and `Esc` clears it. Each shows its name (the one you gave it
 with `/rename`, else Claude's summary of it, else the first thing you asked), the folder
 and git branch it works in, and when it was last worked in. One on the pull request's own
 branch is marked, and so is one that is already another pull request's.

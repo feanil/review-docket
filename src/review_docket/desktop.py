@@ -1049,19 +1049,39 @@ class DocketWindow(QMainWindow):
             panel = asked.get("tab") or None
             session = asked.get("session")
             news = False
+            gone = None
             if panel == "claude" and session and SESSION_ID.fullmatch(session):
                 news = self.review.get(row) != session
                 self.review[row] = session        # a review asked for by name is the one to show
             elif panel == "claude" and session == "":
-                news = self.review.pop(row, None) is not None     # none to show, said by one that knows: the offer to start one
+                gone = self.review.pop(row, None)   # none to show, said by one that knows: the offer to start one
+                news = gone is not None
             elif session is not None:
                 self.learn(row, session)
             github = asked.get("github", "")
             self.show_row(
                 row, panel, address=github if may_show(github, self.base) else None, exact=asked.get("exact") == "1"
             )
+            if gone:
+                self._drop_session_pane(row, gone)
             if news and asker is not None:
                 self._pass_on(asker)              # a review started, or a session connected, from a pane: the list should know
+
+    def _drop_session_pane(self, row: str, session: str) -> None:
+        """Close the pane of a session that a pull request's Claude panel showed, now that the pull request has none.
+
+        It was taken off the pull request's list: the panel offers to start or connect one instead, as it did at
+        first, and nothing of the session is kept behind it. A pane that has moved on to another pull request that
+        has the session is that one's, and is left alone.
+        """
+        key = f"claude:{session}"
+        view = self.panes.get(key)
+        if view is None or view.property("row") != row or key == self.current:
+            return
+        typing_there = self._has_keyboard(view)
+        del self.panes[key]
+        self._discard(view, typing_there)
+        self._tell_list()                         # its terminal is no longer open here
 
     def follow_link(self, row: str, address: str) -> None:
         """Follow a link clicked in a pull request's Claude terminal.

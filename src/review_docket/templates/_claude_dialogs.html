@@ -2,9 +2,8 @@
    or connect a session you have. Each ends by showing in the panel the session it started or connected, and says on
    itself why if it could not. They are not part of the list, which is drawn again as it changes: a dialog you are
    filling in is left as it is. claude-panel.js runs them. #}
-{% from "_parts.html" import start_form %}
+{% from "_parts.html" import blank_dialog, start_form %}
 {% if picker.can_start %}
-{% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
 <dialog id="review-dialog" class="dialog" aria-labelledby="review-dialog-title">
   <h2 id="review-dialog-title">New review</h2>
   {{ start_form(pr_id, launch, again=True, mark="data-start") }}
@@ -12,24 +11,7 @@
   <p class="dialog-error" role="alert" hidden></p>
   <form method="dialog" class="dialog-acts"><button type="submit" class="quiet">Cancel</button></form>
 </dialog>
-<dialog id="blank-dialog" class="dialog" aria-labelledby="blank-dialog-title">
-  <h2 id="blank-dialog-title">Blank session</h2>
-  <form method="post" action="/pr/{{ pr_id }}/blank" data-start class="start">
-    <label class="start-name">Name
-      <input type="text" name="name" maxlength="110" placeholder="{{ blank_name or 'Optional' }}" autocomplete="off" spellcheck="false">
-    </label>
-    <label>Model
-      <select name="model">{% for model in launch.models %}<option value="{{ model }}"{% if model == default.model %} selected{% endif %}>{{ model }}</option>{% endfor %}</select>
-    </label>
-    <label>Effort
-      <select name="effort">{% for effort in launch.efforts %}<option value="{{ effort }}"{% if effort == default.effort %} selected{% endif %}>{{ effort }}</option>{% endfor %}</select>
-    </label>
-    <button type="submit" class="primary">Start session</button>
-  </form>
-  <p class="fine">Claude Code starts in a terminal here, waiting for you, with a fresh checkout of the pull request to read and change. As a review does, it starts in your notes folder and takes nothing from the checkout but its files. It asks before anything that needs your permission. The name is what it goes by here and in Claude's own lists.</p>
-  <p class="dialog-error" role="alert" hidden></p>
-  <form method="dialog" class="dialog-acts"><button type="submit" class="quiet">Cancel</button></form>
-</dialog>
+{{ blank_dialog(pr_id, launch, blank_name) }}
 {% endif %}
 <dialog id="connect-dialog" class="dialog dialog-wide" aria-labelledby="connect-dialog-title">
   <h2 id="connect-dialog-title">Connect a session you have</h2>

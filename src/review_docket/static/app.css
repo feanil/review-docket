@@ -650,6 +650,10 @@ kbd {
 /* ------------------------------------------- a Claude panel with no review */
 
 .claude-start section { margin-top: 1.5rem; }
+/* What a section is for is its heading's tooltip, marked by the sign after the heading's words. */
+.claude-start h2.has-about { display: flex; align-items: center; gap: 0.4rem; width: fit-content; cursor: help; }
+.has-about .icon-about { width: 0.95em; height: 0.95em; color: var(--ink-3); }
+.has-about:hover .icon-about { color: var(--ink); }
 .local-search { margin-top: 0.75rem; max-width: 32rem; }
 .local-sessions { margin-top: 0.75rem; }
 .local-session {

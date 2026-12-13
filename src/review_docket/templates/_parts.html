@@ -36,7 +36,8 @@
 </details>
 {%- endmacro %}
 
-{# Small pictures for the buttons that have no words. Each takes the colour of the button it is in. #}
+{# Small pictures for the buttons that have no words, and the mark on a heading whose explanation shows when the
+   pointer rests on it ("about"). Each takes the colour of what it is in. #}
 {% macro icon(name) -%}
 <svg class="icon icon-{{ name }}" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 {%- if name == "pin" -%}
@@ -51,6 +52,8 @@
 <path d="M1.5 8A7 7 0 0 1 14.5 8A7 7 0 0 1 1.5 8z"/><circle cx="8" cy="8" r="2"/>
 {%- elif name == "eye-off" -%}
 <path d="M3.26 5.45A7 7 0 0 0 1.5 8A7 7 0 0 0 9.93 12.13M6.07 3.87A7 7 0 0 1 14.5 8A7 7 0 0 1 12.74 10.55M2.5 2.5l11 11"/>
+{%- elif name == "about" -%}
+<circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6M8 4.9v.05"/>
 {%- endif -%}
 </svg>
 {%- endmacro %}
@@ -135,6 +138,31 @@
   </label>
   <button type="submit" class="primary">{{ "Start another review" if again else "Start review" }}</button>
 </form>
+{%- endmacro %}
+
+{# The dialog that starts a blank session for a pull request: a name, model and effort, the default profile's
+   unless chosen. Both of a Claude panel's pages have it: the terminal's, from its list of sessions, and the page a
+   pull request with no session has. `blank_name` is the name it goes by unless given one: none while masked. #}
+{% macro blank_dialog(pr_id, launch, blank_name) -%}
+{% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
+<dialog id="blank-dialog" class="dialog" aria-labelledby="blank-dialog-title">
+  <h2 id="blank-dialog-title">Blank session</h2>
+  <form method="post" action="/pr/{{ pr_id }}/blank" data-start class="start">
+    <label class="start-name">Name
+      <input type="text" name="name" maxlength="110" placeholder="{{ blank_name or 'Optional' }}" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Model
+      <select name="model">{% for model in launch.models %}<option value="{{ model }}"{% if model == default.model %} selected{% endif %}>{{ model }}</option>{% endfor %}</select>
+    </label>
+    <label>Effort
+      <select name="effort">{% for effort in launch.efforts %}<option value="{{ effort }}"{% if effort == default.effort %} selected{% endif %}>{{ effort }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit" class="primary">Start session</button>
+  </form>
+  <p class="fine">Claude Code starts in a terminal here, waiting for you, with a fresh checkout of the pull request to read and change. As a review does, it starts in your notes folder and takes nothing from the checkout but its files. It asks before anything that needs your permission. The name is what it goes by here and in Claude's own lists.</p>
+  <p class="dialog-error" role="alert" hidden></p>
+  <form method="dialog" class="dialog-acts"><button type="submit" class="quiet">Cancel</button></form>
+</dialog>
 {%- endmacro %}
 
 {# Set a row aside, whatever lane it is in, or bring a snoozed one back. Both use the same lane-moving form. #}

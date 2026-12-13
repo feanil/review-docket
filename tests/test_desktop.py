@@ -1885,6 +1885,50 @@ def test_a_review_started_or_a_session_connected_in_the_claude_panel_is_shown_th
 
 
 @needs_qt
+def test_a_claude_panel_whose_last_session_is_taken_off_offers_to_start_one_again(qt, tmp_path):
+    from PySide6.QtTest import QTest
+    from shiboken6 import isValid
+
+    from review_docket.desktop import START
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        terminal = window.view()
+        assert window.current == CLAUDE
+        told = []
+        window.list.page().runJavaScript = lambda script, *rest: told.append(script)
+        # Its menu took the session off PR1's list, which has none left. Its page says so, and the panel goes back
+        # to what it showed at first: the offer to start or connect one.
+        assert not asking(terminal.page(), qt)("row", id="PR1", tab="claude", session="")
+        assert window.current == f"{START}PR1" and "PR1" not in window.review and window.tab() == "claude"
+        assert window.stacks["claude"].currentWidget() is window.view()
+        assert window.view().page().requestedUrl().toString() == f"{BASE}/pr/PR1/claude"
+        # Nothing of the session is kept behind it: its pane is closed, and the list hears that its terminal is not open here.
+        assert CLAUDE not in window.panes
+        QTest.qWait(50)                                  # closed for good once the event loop turns
+        assert not isValid(terminal)
+        said = [json.loads(script.split("window.reviewDocketPanes(", 1)[1][:-1]) for script in told if "reviewDocketPanes(" in script]
+        assert said[-1]["terminals"] == [] and said[-1]["review"] is None and said[-1]["row"] == "PR1"
+        assert any("reviewDocketChanged" in script for script in told)
+        # Back to the pull request later, the offer is what its Claude panel has.
+        window.show_row("PR2")
+        window.show_row("PR1", "claude")
+        assert window.current == f"{START}PR1"
+
+        # A pane that has moved on to another pull request that has the session is that one's, and stays.
+        window.learn("PR2", SESSION)
+        window.show_row("PR2", "claude")
+        window.review["PR1"] = SESSION
+        assert not asking(window.panes[f"{START}PR1"].page(), qt)("row", id="PR1", tab="claude", session="")
+        assert window.panes[CLAUDE].property("row") == "PR2" and window.current == f"{START}PR1"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_a_claude_panel_is_a_terminal_beside_github_started_only_once_it_is_seen(qt, tmp_path):
     from review_docket.desktop import AppPage, GitHubPage
 

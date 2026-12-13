@@ -185,10 +185,17 @@
   }
 
   // Tell the window which review the row on show has, when that is news to it: its Claude panel comes
-  // and goes with this. `known` is what the window has just said it believes.
+  // and goes with this. `known` is what the window has just said it believes. If that is not what this
+  // page last told it, a page that knows better has told it since: a Claude panel that started, connected
+  // or took off a session. The window is right, and the row here is out of date until the list is drawn
+  // again; told otherwise, the window would bring back a session just taken off the pull request.
   function tellReview(known) {
     const row = inDesktop ? rowOf(showing.row) : null;
     if (!row) return;
+    if (known !== undefined && Object.hasOwn(told, showing.row) && known !== told[showing.row]) {
+      told[showing.row] = known;
+      return;
+    }
     const session = reviewOf(row);
     const news = session !== (known === undefined ? told[showing.row] : known);
     told[showing.row] = session;

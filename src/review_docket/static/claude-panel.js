@@ -1,9 +1,10 @@
 // A pull request's Claude panel: the page that draws one of its sessions in a terminal, and the page a pull request
-// with no session has. Both can start a review or connect one of your Claude Code sessions, and then show that
-// session in the panel. The terminal's page does it in dialogs, opened from the list of the pull request's sessions
-// in its bar, which can also start a blank session; that list is for switching between them, too. A session that
-// is on other pull requests is flagged there, with a way to go to each. This makes all of that work, keeps the
-// list current, and tells the app which session the panel has in front of you, to show again when you come back.
+// with no session has. Both can start a review or a blank session, or connect one of your Claude Code sessions, and
+// then show that session in the panel. The terminal's page does it in dialogs, opened from the list of the pull
+// request's sessions in its bar; that list is for switching between them, too. The page with no session has the
+// blank session's dialog, and the rest on the page itself. A session that is on other pull requests is flagged in
+// the list, with a way to go to each. This makes all of that work, keeps the list current, and tells the app which
+// session the panel has in front of you, to show again when you come back.
 //
 // In the desktop window the panel is a pane the window owns: showing a session asks the window, by "going" to an
 // address it answers itself, and the window shows the session in the pane for it. In a browser, the page goes there.
@@ -181,7 +182,13 @@
     dialog.dispatchEvent(new Event("opened"));
   }
 
-  // A dialog shut without starting anything gives the keyboard back to the terminal.
+  // A button that opens one: in the list of the pull request's sessions, or on the page a pull request with none has.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button[data-open-dialog]");
+    if (button) openDialog(button.dataset.openDialog);
+  });
+
+  // A dialog shut without starting anything gives the keyboard back to the terminal, on the page that has one.
   for (const dialog of document.querySelectorAll("dialog.dialog")) {
     dialog.addEventListener("close", () => document.querySelector(".xterm-helper-textarea")?.focus());
   }
@@ -304,8 +311,7 @@
     }
     const button = event.target.closest("button");
     if (button?.dataset.openDialog) {
-      closeMenus();
-      openDialog(button.dataset.openDialog);
+      closeMenus();                       // the dialog it opens is opened above, as any is
       return;
     }
     if (button?.dataset.post) {

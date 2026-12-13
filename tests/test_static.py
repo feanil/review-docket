@@ -39,8 +39,12 @@ def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_i
     assert 'if (inDesktop) askWindow("row", { id: pr, tab: "claude", session });' in show
     assert "else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr })}`);" in show
     assert "showSession(link.dataset.pick, where);" in PANEL_SCRIPT
-    # Starting or connecting one is done in a dialog of the page's own, not on another page.
+    # Starting or connecting one is done in a dialog of the page's own, not on another page. The page a pull request
+    # with no session has opens the blank session's the same way, though it has no list of sessions.
     assert "openDialog(button.dataset.openDialog);" in PANEL_SCRIPT and "dialog.showModal();" in PANEL_SCRIPT
+    opener = 'const button = event.target.closest?.("button[data-open-dialog]");\n    if (button) openDialog(button.dataset.openDialog);'
+    assert PANEL_SCRIPT.count("openDialog(button.dataset.openDialog);") == 1
+    assert PANEL_SCRIPT.index(opener) < PANEL_SCRIPT.index("if (!picker) return;")
     # The session's menu posts its draft and takes it off this pull request's list; the terminal's page does the rest.
     assert "postDraft(button);" in PANEL_SCRIPT and "removeHere(button);" in PANEL_SCRIPT
     assert 'askWindow("row", { id: prId, tab: "claude", session: "" });' in PANEL_SCRIPT      # none left: the offer
@@ -117,6 +121,18 @@ def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
     assert 'const reviewOf = (row) => row?.dataset.tabSession || "";' in BESIDE
     assert "tellReview(state.review || \"\")" in BESIDE                 # checked against what the window believes
     assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
+
+
+def test_the_window_is_not_told_a_review_it_has_heard_is_gone_until_the_list_catches_up():
+    """A Claude panel that took its pull request's last session off tells the window there is none, before the list
+    is drawn again. The row still has the session then, and telling the window so brought the terminal back."""
+    tell = BESIDE.split("function tellReview(known) {")[1].split("\n  }\n")[0]
+    heard = "if (known !== undefined && Object.hasOwn(told, showing.row) && known !== told[showing.row]) {\n      told[showing.row] = known;\n      return;\n    }"
+    assert heard in tell
+    assert tell.index(heard) < tell.index("const session = reviewOf(row);")     # before the row is looked at
+    assert 'if (news) askWindow("tabs", { id: showing.row, session });' in tell
+    # A row the window shows that this page never told it of is still told, as when it goes to one unasked.
+    assert "known === undefined ? told[showing.row] : known" in tell
 
 
 def test_details_on_a_page_of_their_own_keep_themselves_current():
