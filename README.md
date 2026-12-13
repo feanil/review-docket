@@ -512,6 +512,9 @@ sessions, with **Blank session…**.
 - **Its name** is the one you give it in the dialog, or "Work on widgets#7". It goes by that
   here and in Claude's own lists. Rename it with `/rename` in the session and the list follows.
 - **Its model and effort** are the default profile's unless you choose others.
+- **It is work on the pull request, not a review of it**, like a session `review-docket match`
+  matched as work. It is no review in hand, and leaves the pull request in the lane the rules
+  put it in.
 - **It shares the review's checkout.** It cannot start while a review's first pass of the same
   pull request runs, and a later review leaves a checkout with changes in it as it found them,
   and says so. Changes Claude makes there are yours to commit and push, or to discard.

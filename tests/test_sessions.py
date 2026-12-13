@@ -374,7 +374,8 @@ def test_a_blank_session_gets_a_checkout_and_begins_in_a_terminal_with_nothing_a
     assert world.launched == []                            # no first pass
     view = world.view(session.id)
     assert (view.kind, view.label) == ("open", "Blank session") and view.can_open and not view.can_post
-    assert view.sentence == "You started it here under a minute ago, with nothing asked of it."
+    assert view.sentence == "You started it here under a minute ago, as work on the pull request, not a review of it."
+    assert not view.reviews                                # work, not a review in hand
     assert view.how == "Blank session, with opus at high effort"
 
     # Its terminal begins it, under its own ID and name, with the checkout's files to work on.

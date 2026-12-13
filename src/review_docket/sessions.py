@@ -1359,7 +1359,9 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         summary=session.run_summary,
         found_in=session.found_in,
         is_sensitive=session.is_sensitive,
-        reviews=session.found_in != WORKED,
+        # Work on the pull request is no review in hand: a session matched as work, and a blank session on the pull
+        # request it was started for. One that a review of yours names elsewhere is that pull request's review.
+        reviews=session.found_in != WORKED and not (session.profile == BLANK and session.found_in is None),
     )
 
 
@@ -1389,7 +1391,10 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
             return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
     if blank and session.found_in is None:
-        return "open", "Blank session", f"You started it here {age(session.started_at, now)} ago, with nothing asked of it."
+        return (
+            "open", "Blank session",
+            f"You started it here {age(session.started_at, now)} ago, as work on the pull request, not a review of it.",
+        )
     if session.found_in == CONNECTED:
         return "open", "Your session", f"You connected it here. Claude last worked in it {age(session.finished_at, now)} ago."
     if session.found_in == MATCHED:
