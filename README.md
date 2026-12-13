@@ -269,8 +269,10 @@ A pull request with a Claude session in hand counts as begun: it moves from Not 
 (or Stalled) to Your turn, and stays there for as long as the session has been touched
 within `stalled_after_days`. A session in hand is a review started here, a session of
 yours that GitHub names: in one of your reviews, or in the description of a pull request
-you opened (see "Sessions found on GitHub" below), or a session you connected to it
-yourself (see "Connecting a session you have").
+you opened (see "Sessions found on GitHub" below), a session you connected to it yourself
+(see "Connecting a session you have"), or one `review-docket match` matched to it as a
+review. One it matched as work on the pull request, such as the session that opened it, is
+not a review in hand, and leaves the lane as it was (see "Matching the sessions you have").
 
 ## Claude's readings
 
@@ -530,12 +532,22 @@ It connects what it matches at once, and says what it connected and why. `--dry-
 what it would connect and connects nothing. Sensitive pull requests are listed as
 `(sensitive)`, with their sessions' titles hidden, unless you add `--show-sensitive`.
 
+Each match is a review of the pull request or work on it, and the command says which:
+
+- **Work on it**: the session opened the pull request, or the pull request is yours (you do
+  not review your own). Work is not a review in hand: it leaves the pull request in the lane
+  the rules put it in.
+- **A review in hand**: any other match, a session about someone else's pull request. Like one
+  you connect yourself, it moves the pull request from Not started or Stalled to Your turn
+  while the session has been worked in lately. Being on the pull request's branch does not
+  make a session work: a reviewer checks the branch out to try it.
+
 A matched session is marked **Your session** in the pull request's details, which say it was
-"matched to this pull request from what the session says". Like one you connect yourself, it
-counts as a review in hand, so the pull request moves from Not started or Stalled to Your turn
-while the session has been worked in lately. To undo a wrong match, choose **Remove from this
-list** there: a session you took off the list is not matched again, by this or anything else
-but your connecting it by hand.
+"matched to this pull request from what the session says", and, for work, "as work on it, not
+a review of it". Each run judges the sessions it matched before again, and changes one whose
+kind it now judges otherwise. To undo a wrong match, choose **Remove from this list** there: a
+session you took off the list is not matched again, by this or anything else but your
+connecting it by hand.
 
 ### Profiles
 

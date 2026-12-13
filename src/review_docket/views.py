@@ -349,10 +349,13 @@ def _load_views(
         front = foremost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
-        # A session in hand, whether it started here or GitHub names it: in a review of yours, or
-        # in the description of a pull request of yours.
-        if front:
-            status = apply_session(status, front.kind, front.sentence, front.touched_at, config.status, now, front.began_at)
+        # A review in hand, whether it started here or GitHub names it: in a review of yours, or in the
+        # description of a pull request of yours. A session matched to it as work on it, not a review, is none.
+        reviewing = foremost([view for view in session_views if view.reviews])
+        if reviewing:
+            status = apply_session(
+                status, reviewing.kind, reviewing.sentence, reviewing.touched_at, config.status, now, reviewing.began_at
+            )
         status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)

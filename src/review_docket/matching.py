@@ -18,6 +18,11 @@ Claude Code also keeps in a transcript what it loaded into the session from else
 your instructions and memory files, and notes, summaries and helpers' work of its own. None of
 that counts as anything you typed or anything the session did.
 
+A match is either a review of the pull request or work on it. It is work when the session opened
+the pull request, or when the pull request is yours: you do not review your own. Work does not
+count as a review in hand, and so does not move a pull request into Your turn. Being on the
+pull request's branch makes it neither: a reviewer checks out the branch to try it.
+
 Every session on this machine is looked at, except those you took off the list in the app,
 which stay off. Each transcript is read once, a line at a time, whatever its size, and only
 the lines that could name a pull request are taken apart.
@@ -72,6 +77,11 @@ class Match:
     @property
     def why(self) -> str:
         return "; ".join(REASONS[reason] for reason in self.reasons)
+
+    def is_work(self, viewer: str) -> bool:
+        """Whether the session is work on the pull request and not a review of it: it opened the pull request, or
+        the pull request is `viewer`'s own."""
+        return "opened" in self.reasons or bool(viewer) and self.pull.author.lower() == viewer.lower()
 
 
 def names_in(text: str) -> set[tuple[str, int]]:

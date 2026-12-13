@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     seen_at           TEXT,                  -- when its terminal was last in front of you
     posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
     post_note         TEXT,                  -- how that went, or why it was not done
-    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, 'connected' by you, or 'matched' from what it says
+    found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, 'connected' by you, or 'matched' or 'worked' from what it says
 );
 CREATE INDEX IF NOT EXISTS sessions_pr ON sessions (pr_id);
 -- Every pull request that names a session, where it does. One session can write a whole stack.
@@ -107,7 +107,10 @@ NAMED_EVERY = 30
 # Where GitHub named a session, as the page says it. A session you connected yourself was named by you.
 FOUND_IN_WORDS = {"description": "this pull request's description", "review": "a review of yours"}
 CONNECTED = "connected"
-MATCHED = "matched"            # connected by `review-docket match`, from what the session says: see matching.py
+# Connected by `review-docket match`, from what the session says (see matching.py): as a review of someone else's pull
+# request, or as work on it, by the session that opened it or on a pull request of yours. Work is no review in hand.
+MATCHED = "matched"
+WORKED = "worked"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -255,6 +258,21 @@ class SessionStore:
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             conn.execute("DELETE FROM session_prs WHERE session_id = ?", (session_id,))
             conn.execute("INSERT OR IGNORE INTO forgotten_sessions (id) VALUES (?)", (session_id,))
+
+    def relink(self, session_id: str, pr_id: str, found_in: str) -> None:
+        """Say anew how a session came to be a pull request's, where it is one of its already: on the link, and on the
+        session's own record if this is the pull request it was first added for."""
+        with self._db() as conn:
+            changed = conn.execute(
+                "UPDATE session_prs SET found_in = ? WHERE session_id = ? AND pr_id = ? AND found_in != ?",
+                (found_in, session_id, pr_id, found_in),
+            ).rowcount
+            changed += conn.execute(
+                "UPDATE sessions SET found_in = ? WHERE id = ? AND pr_id = ? AND found_in != ?",
+                (found_in, session_id, pr_id, found_in),
+            ).rowcount
+            if changed:
+                conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
 
     def link(self, session_id: str, pr_id: str, found_in: str) -> bool:
         """Record that a pull request names a session. Says whether that is news."""
@@ -1091,6 +1109,7 @@ class SessionView:
     summary: str | None
     is_sensitive: bool
     found_in: str | None = None   # where GitHub named it, for a session not started here
+    reviews: bool = True           # whether it is a review of the pull request in hand, and not work on it
 
     @property
     def how(self) -> str:
@@ -1142,6 +1161,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         summary=session.run_summary,
         found_in=session.found_in,
         is_sensitive=session.is_sensitive,
+        reviews=session.found_in != WORKED,
     )
 
 
@@ -1175,6 +1195,12 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         return (
             "open", "Your session",
             f"Matched to this pull request from what the session says. Claude last worked in it {age(session.finished_at, now)} ago.",
+        )
+    if session.found_in == WORKED:
+        return (
+            "open", "Your session",
+            "Matched to this pull request from what the session says, as work on it, not a review of it. "
+            f"Claude last worked in it {age(session.finished_at, now)} ago.",
         )
     if session.found_in:
         where = FOUND_IN_WORDS.get(session.found_in, "GitHub")

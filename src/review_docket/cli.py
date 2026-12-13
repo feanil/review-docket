@@ -18,7 +18,7 @@ from . import ai, db, matching
 from . import launcher
 from .config import Config, ConfigError, find_config_path, load_config
 from .github import GitHubClient, GitHubError, find_token
-from .sessions import MATCHED, SessionError, SessionManager, SessionStore, describe
+from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStore, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer
@@ -218,49 +218,65 @@ def run_match(
     """Connect your Claude sessions on this machine to the tracked pull requests with none, where what they say shows
     they belong to them. See matching.py for how that is judged. With `dry_run`, say what would be connected and
     connect nothing. Sensitive pull requests, and their sessions' titles, are hidden unless `show_sensitive`.
+
+    Each is connected as a review of the pull request, or as work on it, which is no review in hand. One matched
+    before, still matched, is made the kind it is now judged to be.
     """
     pulls = matching.tracked_pulls(conn)
     if not pulls:
         print("Nothing synced yet. Run `review-docket sync` first.")
         return 1
     manager = manager or SessionManager(config)
-    without = {pull.id for pull in pulls} - set(manager.store.by_pr())
-    if not without:
+    viewer = db.get_meta(conn, "viewer") or ""
+    by_pr = manager.store.by_pr()
+    without = {pull.id for pull in pulls} - set(by_pr)
+    # Each session matched to a pull request before, and how: to be judged again.
+    earlier = {
+        (session.id, pr_id): session.found_in
+        for pr_id, sessions in by_pr.items() for session in sessions if session.found_in in (MATCHED, WORKED)
+    }
+    if not without and not earlier:
         print("Every tracked pull request has a Claude session already.")
         return 0
     forgotten = manager.store.forgotten()           # taken off the list in the app: they stay off
     yours = [session for session in manager.local_sessions(most=1_000_000) if session.id not in forgotten]
-    print(f"Looking through {len(yours)} Claude sessions on this machine for {len(without)} pull requests that have none.")
-    found = matching.find(pulls, without, yours, read or matching.transcript_reader())
+    again = f", and judging again the {len(earlier)} match{'' if len(earlier) == 1 else 'es'} made before" if earlier else ""
+    print(f"Looking through {len(yours)} Claude sessions on this machine for {len(without)} pull requests that have none{again}.")
+    judged = without | {pr_id for _, pr_id in earlier}
+    found = matching.find(pulls, judged, yours, read or matching.transcript_reader())
     connected: list[matching.Match] = []
+    changed: list[matching.Match] = []
     for match in found:
+        kind = WORKED if match.is_work(viewer) else MATCHED
+        if match.pull.id not in without:
+            # Matched before: only its kind can change. Another session is not added to a pull request that has one.
+            if earlier.get((match.session.id, match.pull.id), kind) != kind:
+                if not dry_run:
+                    manager.store.relink(match.session.id, match.pull.id, kind)
+                changed.append(match)
+            continue
         if not dry_run:
             try:
-                manager.connect(match.pull, match.session.id, found_in=MATCHED)
+                manager.connect(match.pull, match.session.id, found_in=kind)
             except SessionError as error:
                 print(f"Could not connect {match.session.id[:8]} to {_ref_of(match.pull, show_sensitive)}: {error}")
                 continue
         connected.append(match)
-    if not connected:
-        print("No session matched any of them.")
-        return 0
 
     now = datetime.now(timezone.utc)
+    if changed:
+        verb = "Would count" if dry_run else "Now counted"
+        print(f"{verb} differently, of the matches made before:")
+        _print_matches(changed, viewer, show_sensitive, now)
+    if not connected:
+        if without:
+            print(("\n" if changed else "") + "No session matched any of the pull requests that have none.")
+        return 0
     pulls_matched = {match.pull.id for match in connected}
     sessions_matched = {match.session.id for match in connected}
     verb = "Would connect" if dry_run else "Connected"
     print(f"{verb} {_count(len(sessions_matched), 'session')} to {_count(len(pulls_matched), 'pull request')}:")
-    shown = None
-    for match in connected:
-        if match.pull.id != shown:
-            shown = match.pull.id
-            masked = match.pull.is_sensitive and not show_sensitive
-            print(f"\n{_ref_of(match.pull, show_sensitive)}" + ("" if masked else f"  {_clip(match.pull.title, TITLE_WIDTH)}"))
-        session = match.session
-        said = " ".join(part for part in (session.cwd, session.branch, session.title) if part).casefold()
-        hidden = not show_sensitive and (match.pull.is_sensitive or "ghsa" in said)
-        title = "(its title is hidden while sensitive pull requests are masked)" if hidden else _clip(session.title or "(no title)", TITLE_WIDTH)
-        print(f"    {session.id[:8]}  {title}, last worked in {short_age(session.last_at, now)} ago: {match.why}")
+    _print_matches(connected, viewer, show_sensitive, now)
     left = len(without - pulls_matched)
     print(f"\n{_count(left, 'pull request')} without a session still {'has' if left == 1 else 'have'} none.")
     if dry_run:
@@ -271,6 +287,22 @@ def run_match(
             " a session taken off is not matched again."
         )
     return 0
+
+
+def _print_matches(matches: list, viewer: str, show_sensitive: bool, now: datetime) -> None:
+    """Each pull request, and under it each session matched to it: why, and whether it is a review or work on it."""
+    shown = None
+    for match in matches:
+        if match.pull.id != shown:
+            shown = match.pull.id
+            masked = match.pull.is_sensitive and not show_sensitive
+            print(f"\n{_ref_of(match.pull, show_sensitive)}" + ("" if masked else f"  {_clip(match.pull.title, TITLE_WIDTH)}"))
+        session = match.session
+        said = " ".join(part for part in (session.cwd, session.branch, session.title) if part).casefold()
+        hidden = not show_sensitive and (match.pull.is_sensitive or "ghsa" in said)
+        title = "(its title is hidden while sensitive pull requests are masked)" if hidden else _clip(session.title or "(no title)", TITLE_WIDTH)
+        kind = "work on it, not a review" if match.is_work(viewer) else "a review in hand"
+        print(f"    {session.id[:8]}  {title}, last worked in {short_age(session.last_at, now)} ago: {match.why}. As {kind}.")
 
 
 def _ref_of(pull, show_sensitive: bool) -> str:

@@ -4,11 +4,15 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dataclasses import replace
+
 from review_docket import cli, matching
 from review_docket.claude import LocalSession
 from review_docket.config import parse_config
-from review_docket.matching import Said, find, names_in, read_said
-from review_docket.sessions import MATCHED, PullRequest, SessionManager, describe
+from review_docket.matching import Match, Said, find, names_in, read_said
+from review_docket.sessions import MATCHED, WORKED, PullRequest, SessionManager, describe
+from review_docket.state import StateStore
+from review_docket.views import Filters, build_board
 
 from .fakes import pr_node
 from .test_sessions import a_cache
@@ -117,6 +121,16 @@ def test_a_session_matches_by_what_you_typed_what_it_opened_or_its_branch_and_by
     assert both[0].reasons == ("typed", "opened", "branch")
 
 
+def test_a_match_is_work_when_the_session_opened_the_pull_request_or_the_pull_request_is_yours():
+    theirs, mine = pull(1), replace(pull(2), author="Me")
+    found = session(ONE)
+    assert not Match(theirs, found, ("typed",)).is_work("me")                # a review of someone else's
+    assert not Match(theirs, found, ("branch",)).is_work("me")               # a reviewer checks out the branch to try it
+    assert Match(theirs, found, ("opened",)).is_work("me")                   # it opened it
+    assert Match(mine, found, ("typed",)).is_work("me") and Match(mine, found, ("branch",)).is_work("me")    # any case
+    assert not Match(mine, found, ("typed",)).is_work("")                    # with no viewer known, only opening it is
+
+
 # --------------------------------------------------------------- the command
 
 
@@ -138,12 +152,14 @@ def told(text: str, *, cwd: str = "/work/core", branch: str = "main", kind: str 
 
 
 def a_setup(tmp_path, monkeypatch):
-    """Three tracked pull requests, one of them sensitive, and four sessions of mine: two that belong to one each, one
-    in which Claude names two of them, and one in which Claude names one of them alone. Neither of those belongs to any."""
+    """Four tracked pull requests, one of them sensitive and one of them mine, and five sessions of mine: three that
+    belong to one each, one in which Claude names two of them, and one in which Claude names one of them alone. Neither
+    of those belongs to any."""
     conn = a_cache(
         (pr_node("PR2", CORE, 2, title="Add a cache", headRefName="add-cache"), "review-requested:@me"),
         (pr_node("PR3", CORE, 3, title="Fix the parser"), "review-requested:@me"),
         (pr_node("PR4", "openedx/openedx-core-ghsa-1234-abcd", 1, title="Secret fix", private=True), "review-requested:@me"),
+        (pr_node("PR5", CORE, 5, title="My own fix", author={"__typename": "User", "login": "me"}), "author:@me"),
     )
     a_claude_home(tmp_path, monkeypatch, {
         ONE: [told("Review https://github.com/openedx/openedx-core/pull/3 for me"), told("Done.", kind="assistant")],
@@ -154,6 +170,7 @@ def a_setup(tmp_path, monkeypatch):
         THREE: [told("Which of mine are still open?"),
                 told("openedx/openedx-core#2 and openedx/openedx-core#3 are open.", kind="assistant")],
         FOUR: [told("What is the cache work waiting on?"), told("openedx/openedx-core#2 waits on a review.", kind="assistant")],
+        FIVE: [told("Carry on with openedx/openedx-core#5: the tests still fail."), told("Fixed.", kind="assistant")],
     })
     config = parse_config({"paths": {"data_dir": str(tmp_path / "var")}}, base_dir=tmp_path)
     return config, conn
@@ -166,10 +183,12 @@ def test_the_command_connects_the_sessions_that_match_and_says_why(tmp_path, mon
     # Asked first only to say: nothing is connected.
     assert cli.run_match(config, conn, dry_run=True, show_sensitive=False, manager=manager) == 0
     said = capsys.readouterr().out
-    assert "Looking through 4 Claude sessions on this machine for 3 pull requests that have none." in said
-    assert "Would connect 2 sessions to 2 pull requests:" in said and "Nothing was connected (--dry-run)." in said
+    assert "Looking through 5 Claude sessions on this machine for 4 pull requests that have none." in said
+    assert "Would connect 3 sessions to 3 pull requests:" in said and "Nothing was connected (--dry-run)." in said
     assert f"openedx/openedx-core#3  Fix the parser\n    {ONE[:8]}  Review https://github.com/openedx/openedx-core/pull/3 for me" in said
-    assert ": you named it in a prompt" in said
+    assert ": you named it in a prompt. As a review in hand." in said
+    # Work on a pull request is said to be so: one the session opened, and one of mine.
+    assert f"openedx/openedx-core#5  My own fix\n    {FIVE[:8]}" in said and said.count("As work on it, not a review.") == 2
     # A sensitive one is neither named nor described, and nor is its session.
     assert f"(sensitive)\n    {TWO[:8]}  (its title is hidden while sensitive pull requests are masked)" in said
     assert "ghsa" not in said.lower() and "Secret fix" not in said and "Open a pull request" not in said
@@ -180,20 +199,48 @@ def test_the_command_connects_the_sessions_that_match_and_says_why(tmp_path, mon
     # Then for real: each is connected, and says in its details that it was matched.
     assert cli.run_match(config, conn, dry_run=False, show_sensitive=True, manager=manager) == 0
     said = capsys.readouterr().out
-    assert "Connected 2 sessions to 2 pull requests:" in said and "openedx/openedx-core-ghsa-1234-abcd#1  Secret fix" in said
+    assert "Connected 3 sessions to 3 pull requests:" in said and "openedx/openedx-core-ghsa-1234-abcd#1  Secret fix" in said
     assert 'Take a wrong one off with "Remove from this list" there' in said
     by_pr = manager.store.by_pr()
-    assert {pr_id: [found.id for found in found_for] for pr_id, found_for in by_pr.items()} == {"PR3": [ONE], "PR4": [TWO]}
-    assert by_pr["PR3"][0].found_in == MATCHED and by_pr["PR3"][0].cwd == "/work/core"
-    view = describe(by_pr["PR3"][0], datetime(2030, 1, 1, tzinfo=timezone.utc))
-    assert view.label == "Your session" and view.sentence.startswith("Matched to this pull request from what the session says.")
+    assert {pr_id: [found.id for found in found_for] for pr_id, found_for in by_pr.items()} == {"PR3": [ONE], "PR4": [TWO], "PR5": [FIVE]}
+    assert [by_pr[pr_id][0].found_in for pr_id in ("PR3", "PR4", "PR5")] == [MATCHED, WORKED, WORKED]
+    assert by_pr["PR3"][0].cwd == "/work/core"
+    when = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    review, work = describe(by_pr["PR3"][0], when), describe(by_pr["PR5"][0], when)
+    assert review.label == work.label == "Your session" and review.reviews and not work.reviews
+    assert review.sentence.startswith("Matched to this pull request from what the session says.")
+    assert work.sentence.startswith("Matched to this pull request from what the session says, as work on it, not a review of it.")
 
-    # Run again, there is nothing more to match. A session you took off the list is not matched again.
+    # One matched before, judged a review then and work now, is made work, and the other way about.
+    manager.store.relink(ONE, "PR3", WORKED)
+    manager.store.relink(FIVE, "PR5", MATCHED)
     assert cli.run_match(config, conn, dry_run=False, show_sensitive=False, manager=manager) == 0
-    assert "No session matched any of them." in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "and judging again the 3 matches made before." in said and "Now counted differently, of the matches made before:" in said
+    assert said.count(f"    {ONE[:8]}") == said.count(f"    {FIVE[:8]}") == 1 and TWO[:8] not in said
+    assert "No session matched any of the pull requests that have none." in said             # PR2 still has none
+    assert [manager.store.by_pr()[pr_id][0].found_in for pr_id in ("PR3", "PR5")] == [MATCHED, WORKED]
+    # A session you took off the list is not matched again.
     manager.remove(ONE)
     assert cli.run_match(config, conn, dry_run=False, show_sensitive=False, manager=manager) == 0
-    assert "Looking through 3 Claude sessions" in capsys.readouterr().out and "PR3" not in manager.store.by_pr()
+    assert "Looking through 4 Claude sessions" in capsys.readouterr().out and "PR3" not in manager.store.by_pr()
+
+
+def test_a_session_matched_as_work_does_not_move_a_pull_request_into_your_turn(tmp_path, monkeypatch, capsys):
+    """A review in hand is your turn. Work on a pull request, such as the session that opened it, is no review."""
+    config, conn = a_setup(tmp_path, monkeypatch)
+    manager = SessionManager(config)
+    manager.connect(matching.tracked_pulls(conn)[0], THREE, found_in=WORKED)        # PR2, which nobody has begun to review
+    state = StateStore(config.state_dir, config.local_state_dir)
+
+    def lane_of(pr_id: str) -> str:
+        board = build_board(conn, config, state, Filters(), sessions=manager.store.by_pr())
+        return next(lane.key for lane in board.lanes for group in lane.groups + lane.folded for row in group.rows if row.id == pr_id)
+
+    manager.store.update(THREE, finished_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))     # worked in just now
+    assert lane_of("PR2") == "not_started"
+    manager.store.relink(THREE, "PR2", MATCHED)
+    assert lane_of("PR2") == "your_turn"
 
 
 def test_the_command_says_so_when_there_is_nothing_to_match(tmp_path, monkeypatch, capsys):
@@ -202,7 +249,7 @@ def test_the_command_says_so_when_there_is_nothing_to_match(tmp_path, monkeypatc
     assert cli.run_match(config, empty, dry_run=False, show_sensitive=False) == 1
     assert "Nothing synced yet." in capsys.readouterr().out
     manager = SessionManager(config)
-    for pr_id, (repo, number) in {"PR2": (CORE, 2), "PR3": (CORE, 3), "PR4": ("openedx/openedx-core-ghsa-1234-abcd", 1)}.items():
+    for pr_id, (repo, number) in {"PR2": (CORE, 2), "PR3": (CORE, 3), "PR4": ("openedx/openedx-core-ghsa-1234-abcd", 1), "PR5": (CORE, 5)}.items():
         manager.store.add(id=f"{number}0000000-0000-4000-8000-00000000000{number}", pr_id=pr_id, repo=repo, number=number, is_sensitive=0,
                           name="x", profile="review", profile_label="Full review", model="opus", effort="high", permission_mode="auto",
                           state="finished", cwd="/work", created_at="2030-01-01T00:00:00Z")
