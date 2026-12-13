@@ -1,0 +1,300 @@
+// A pull request's Claude panel: the page that draws one of its sessions in a terminal, and the page a pull request
+// with no session has. Both can start a review or connect one of your Claude Code sessions, and then show that
+// session in the panel. The terminal's page does it in dialogs, opened from the list of the pull request's sessions
+// in its bar, which can also start a blank session; that list is for switching between them, too. A session that
+// is on other pull requests is flagged there, with a way to go to each. This makes all of that work, keeps the
+// list current, and tells the app which session the panel has in front of you, to show again when you come back.
+//
+// In the desktop window the panel is a pane the window owns: showing a session asks the window, by "going" to an
+// address it answers itself, and the window shows the session in the pane for it. In a browser, the page goes there.
+(() => {
+  "use strict";
+
+  const inDesktop = window.reviewDocketDesktop === true;
+  const FETCH = { "X-Requested-With": "fetch" };
+  const EVERY = 10000;       // how often, in milliseconds, the list of sessions asks again while it is shut and on show
+  const prId = document.body.dataset.pr || document.getElementById("claude-start")?.dataset.id || "";
+  if (!prId) return;
+
+  function askWindow(what, details) {
+    location.assign(`/shell/${what}?${new URLSearchParams(details)}`);
+  }
+
+  // Show a session in the panel of a pull request whose session it is: this one, unless another is named.
+  function showSession(session, pr = prId) {
+    if (inDesktop) askWindow("row", { id: pr, tab: "claude", session });
+    else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr })}`);
+  }
+
+  // Say why something could not be done: on the dialog it was asked from, or else in the page's notice.
+  function say(text, near) {
+    const line = near?.closest?.("dialog")?.querySelector(".dialog-error") || document.getElementById("notice");
+    if (!line) return;
+    line.textContent = text;
+    line.hidden = !text;
+  }
+
+  // Send a form's worth, and return the session the server answers with. Says why if it refuses.
+  async function send(action, body, near) {
+    let response;
+    try {
+      response = await fetch(action, {
+        method: "POST",
+        headers: { ...FETCH, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+    } catch {
+      say("Could not reach the app. Is it still running?", near);
+      return null;
+    }
+    if (!response.ok) {
+      say((await response.text()).slice(0, 600) || `The server answered ${response.status}.`, near);
+      return null;
+    }
+    say("", near);
+    return (await response.json()).session || null;
+  }
+
+  // ------------------------------------------------- starting a review or a blank session
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!form.matches("form[data-start]")) return;
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    if (button) button.disabled = true;           // getting the code ready takes a moment; one click is enough
+    const session = await send(form.action, new URLSearchParams(new FormData(form)), form);
+    if (button) button.disabled = false;
+    if (!session) return;
+    form.closest("dialog")?.close();
+    showSession(session);
+  });
+
+  // ------------------------------------------------------- connecting a session you have
+
+  const list = document.getElementById("local-sessions");
+  if (list) {
+    const empty = document.getElementById("local-empty");
+    const finder = document.getElementById("q");
+    const dialog = list.closest("dialog");          // on the terminal's page; the page with no session has it open
+    let listed = null;
+    let localAsked = 0;
+    let finding = null;
+
+    list.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-connect]");
+      if (!button) return;
+      button.disabled = true;
+      const session = await send(`/pr/${encodeURIComponent(prId)}/connect`, new URLSearchParams({ session: button.dataset.connect }), list);
+      button.disabled = false;
+      if (!session) return;
+      dialog?.close();
+      showSession(session);
+    });
+
+    // One session of yours, as a line of the list. Everything in it is set as text.
+    function localItem(found) {
+      const item = document.createElement("li");
+      item.className = "local-session";
+      item.classList.toggle("on-branch", found.on_branch);
+      const what = document.createElement("div");
+      const title = document.createElement("p");
+      title.className = "local-title";
+      title.textContent = found.hidden ? "Hidden while sensitive pull requests are masked" : found.title || "Nothing asked in it yet";
+      const where = document.createElement("p");
+      where.className = "fine";
+      where.textContent = [found.folder, found.branch && `on ${found.branch}`, `last worked in ${found.active} ago`].filter(Boolean).join(" · ");
+      what.append(title, where);
+      const notes = [
+        found.here && "Already one of this pull request's sessions.",
+        found.on_branch && "On this pull request's branch.",
+        found.elsewhere && `Already one of ${found.elsewhere}'s sessions.`,
+      ].filter(Boolean);
+      if (notes.length) {
+        const note = document.createElement("p");
+        note.className = "fine local-note";
+        note.textContent = notes.join(" ");
+        what.append(note);
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.connect = found.id;
+      button.textContent = found.here ? "Show" : "Connect";
+      button.title = found.here ? "Carry it on in this panel." : "Make it one of this pull request's sessions, and carry it on in this panel.";
+      item.append(what, button);
+      return item;
+    }
+
+    // Keep the list as it is on this machine: a session you start or work in elsewhere comes to the top.
+    // With words in the search box, only the sessions that have all of them, from all of yours. A list
+    // in a dialog that is shut waits until it is opened.
+    async function refreshLocal() {
+      if (document.hidden || (dialog && !dialog.open)) return;
+      const words = finder ? finder.value.trim() : "";
+      const mine = ++localAsked;
+      let answer;
+      try {
+        answer = await (await fetch(`/claude/sessions?${new URLSearchParams({ pr: prId, q: words })}`)).json();
+      } catch {
+        return;      // the next look will try again
+      }
+      if (mine !== localAsked) return;          // asked again since, as you typed: that answer is the one to show
+      const text = JSON.stringify([words, answer.sessions]);
+      if (text === listed) return;
+      listed = text;
+      const focused = document.activeElement?.closest?.("[data-connect]")?.dataset.connect;
+      list.replaceChildren(...answer.sessions.map(localItem));
+      empty.textContent = words ? `No session of yours has “${words}” in its name, folder, branch or ID.` : "No Claude Code sessions on this machine yet.";
+      empty.hidden = answer.sessions.length > 0;
+      if (focused) list.querySelector(`[data-connect="${CSS.escape(focused)}"]`)?.focus();
+    }
+    finder?.addEventListener("input", () => {
+      clearTimeout(finding);
+      finding = setTimeout(refreshLocal, 150);  // a moment after the last key, not at every one
+    });
+    finder?.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !finder.value) return;
+      event.preventDefault();                   // the first Esc empties the box; the next one shuts a dialog
+      finder.value = "";
+      refreshLocal();
+    });
+    dialog?.addEventListener("opened", refreshLocal);
+    refreshLocal();
+    setInterval(refreshLocal, 4000);
+    document.addEventListener("visibilitychange", refreshLocal);
+  }
+
+  // ------------------------------------------------------------------- the dialogs
+
+  // Open one of the panel's dialogs, with nothing left in it from the last time but what you chose.
+  function openDialog(id) {
+    const dialog = document.getElementById(id);
+    if (!dialog || dialog.open) return;
+    say("", dialog.querySelector(".dialog-error"));
+    dialog.showModal();
+    dialog.dispatchEvent(new Event("opened"));
+  }
+
+  // A dialog shut without starting anything gives the keyboard back to the terminal.
+  for (const dialog of document.querySelectorAll("dialog.dialog")) {
+    dialog.addEventListener("close", () => document.querySelector(".xterm-helper-textarea")?.focus());
+  }
+
+  // ------------------------------------------------------ the list of the pull request's sessions
+
+  let picker = document.getElementById("picker");
+  if (!picker) return;
+  const current = () => picker.dataset.session || "";
+
+  // Tell the app the panel has this session in front of you. If it showed another last, the list and the window
+  // hear of it: the row's Claude tab is now this one.
+  async function noteUsed() {
+    const session = current();
+    if (!session || document.hidden) return;
+    let answer;
+    try {
+      const response = await fetch(`/pr/${encodeURIComponent(prId)}/used`, {
+        method: "POST",
+        headers: { ...FETCH, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ session }),
+      });
+      if (!response.ok) return;          // no longer one of the pull request's sessions: nothing to remember
+      answer = await response.json();
+    } catch {
+      return;
+    }
+    if (answer.changed && inDesktop) askWindow("changed", {});
+  }
+
+  function closeMenus(except = null) {
+    for (const menu of picker.querySelectorAll("details[open]")) if (menu !== except) menu.open = false;
+  }
+
+  // Draw the list again from what the app says now. One that is open is left as it is, unless it has just
+  // opened: then it is brought up to date, and stays open.
+  let asking = false;
+  async function refresh(opening = null) {
+    if (asking || document.hidden) return;
+    if (!opening && picker.querySelector("details[open]")) return;
+    asking = true;
+    let html;
+    try {
+      const response = await fetch(`/pr/${encodeURIComponent(prId)}/claude/picker?${new URLSearchParams({ session: current() })}`, {
+        headers: FETCH,
+      });
+      if (!response.ok) return;
+      html = await response.text();
+    } catch {
+      return;
+    } finally {
+      asking = false;
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = html;
+    const fresh = holder.content.getElementById("picker");
+    const shut = picker.cloneNode(true);
+    for (const menu of shut.querySelectorAll("details[open]")) menu.removeAttribute("open");
+    if (!fresh || fresh.outerHTML === shut.outerHTML) return;          // nothing new: nothing moves
+    const open = [...picker.querySelectorAll("details[open]")].map((menu) => menu.className);
+    const focused = document.activeElement?.closest?.("details")?.className;
+    picker.replaceWith(fresh);
+    picker = fresh;
+    for (const name of open) {
+      const menu = picker.querySelector(`details.${CSS.escape(name)}`);
+      if (menu) menu.open = true;
+    }
+    if (focused) picker.querySelector(`details.${CSS.escape(focused)} > summary`)?.focus();
+  }
+
+  document.addEventListener("click", (event) => {
+    if (!picker.contains(event.target)) {
+      closeMenus();                       // a click anywhere else puts the lists away
+      return;
+    }
+    const summary = event.target.closest("summary");
+    if (summary) {
+      const menu = summary.parentElement;
+      closeMenus(menu);
+      if (!menu.open) setTimeout(() => refresh(menu), 0);     // up to date as it opens
+      return;
+    }
+    const opener = event.target.closest("button[data-open-dialog]");
+    if (opener) {
+      closeMenus();
+      openDialog(opener.dataset.openDialog);
+      return;
+    }
+    const link = event.target.closest("a[data-pick]");
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    closeMenus();
+    const where = link.dataset.pickPr || prId;
+    if (link.dataset.pick === current() && where === prId) {
+      event.preventDefault();            // already in front
+      return;
+    }
+    if (inDesktop) {
+      event.preventDefault();
+      showSession(link.dataset.pick, where);
+    }                                     // in a browser, this window goes to it
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const menu = event.target.closest?.("#picker details[open]");
+    if (!menu) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary")?.focus();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      closeMenus();
+      return;
+    }
+    noteUsed();
+    refresh();
+  });
+  setInterval(refresh, EVERY);
+  noteUsed();
+})();

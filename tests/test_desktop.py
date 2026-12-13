@@ -1933,49 +1933,6 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 
 
 @needs_qt
-def test_a_claude_panel_with_a_review_shows_the_offer_to_start_or_connect_another_when_its_list_asks(qt, tmp_path):
-    from review_docket.desktop import START
-
-    window = a_window(tmp_path)
-    try:
-        window.learn("PR1", SESSION)
-        window.show_row("PR1", "claude")
-        terminal = window.view()
-        ask = asking(terminal.page(), qt)
-        # The terminal's list of sessions asks for the offer, at the part you chose.
-        assert ask("row", id="PR1", tab="claude", start="connect") is False
-        offer = window.view()
-        assert window.current == f"{START}PR1" and window.tab() == "claude" and offer is not terminal
-        assert offer.url().toString() == f"{BASE}/pr/PR1/claude#connect"       # Qt has no requestedUrl for an address with a part
-        assert CLAUDE in window.panes and window.review["PR1"] == SESSION     # the terminal is kept, to go back to
-        # The row saying again which review it has does not take the offer away while you are at it.
-        window.learn("PR1", SESSION)
-        assert window.view() is offer
-        # The other part of the same page.
-        asking(offer.page(), qt)("row", id="PR1", tab="claude", start="start")
-        assert window.view() is offer and offer.url().toString() == f"{BASE}/pr/PR1/claude#start"
-        # Anything else asked for is not a part: nothing changes.
-        asking(offer.page(), qt)("row", id="PR1", tab="claude", start="elsewhere")
-        assert window.view() is offer
-
-        # Back to a session from the offer's list: the very terminal that was there, and the offer has gone.
-        asking(offer.page(), qt)("row", id="PR1", tab="claude", session=SESSION)
-        assert window.view() is terminal and f"{START}PR1" not in window.panes and "PR1" not in window.choosing
-        # A review started or connected from the offer is shown in its place, as for one with none.
-        ask("row", id="PR1", tab="claude", start="start")
-        asking(window.view().page(), qt)("row", id="PR1", tab="claude", session=NEWER)
-        assert window.current == f"claude:{NEWER}" and f"{START}PR1" not in window.panes
-
-        # Closed with the offer on show, the pull request comes back with its session.
-        ask("row", id="PR1", tab="claude", start="start")
-        window.close_row()
-        window.show_row("PR1", "claude")
-        assert window.current == f"claude:{NEWER}"
-    finally:
-        window.release()
-
-
-@needs_qt
 def test_a_session_on_two_pull_requests_has_one_pane_that_goes_with_the_one_on_show(qt, tmp_path):
     window = a_window(tmp_path)
     try:

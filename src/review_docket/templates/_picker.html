@@ -1,6 +1,18 @@
 {# A pull request's Claude panel: which of its sessions it shows, and a list to switch to another, or to start a review
-   or connect a session you have. A session that is on other pull requests too is flagged, with a way to go to each.
-   picker.js keeps it current and makes its choices work, in the desktop window and in a browser alike. #}
+   or a blank session, or connect a session you have, each in a dialog of the page's own (_claude_dialogs.html). A
+   session that is on other pull requests too is flagged, with a way to go to each.
+   Each session is described by how it was started; a session of yours from elsewhere, by the name Claude Code gives
+   it; a blank session, by the name you gave it: where the server has a name it may show. Then come when it was last
+   worked in and the start of its ID, which a long name is cut short to keep in view. A session's state is named only
+   when it is doing something or waiting on you; one with a terminal here has its dot. claude-panel.js keeps the list
+   current and makes its choices work, in the desktop window and in a browser alike. #}
+{% macro mark(session) -%}
+{%- if session.kind != "open" -%}
+<span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>
+{%- elif session.in_terminal -%}
+<span class="claude-mark claude-open in-terminal" role="img" aria-label="In a terminal here" title="In a terminal here"></span>
+{%- endif -%}
+{%- endmacro %}
 {% set pr = picker.pr %}
 {% set current = picker.current %}
 {% set count = picker.sessions | length %}
@@ -8,7 +20,7 @@
   <details class="session-picker">
     <summary class="picker-now{% if picker.others_need_you %} others-need-you{% endif %}" title="{% if picker.others_need_you %}Another of this pull request's sessions is waiting on you. {% endif %}Switch to another of its sessions, or start or connect one">
       {%- if current -%}
-      <span class="claude-mark claude-{{ current.kind }}{% if current.in_terminal %} in-terminal{% endif %}">{{ current.label }}</span><span class="picker-how">{{ current.how }}</span>
+      {{ mark(current) }}<span class="picker-how">{{ picker.names.get(current.id) or current.how }}</span>
       {%- else -%}
       <span class="picker-how">Start or connect a session</span>
       {%- endif -%}
@@ -19,15 +31,20 @@
       <ol class="plain" aria-label="This pull request's Claude sessions, newest first">
         {% for session in picker.sessions %}
         {% set here = current and session.id == current.id %}
-        <li><a class="choice{% if here %} is-current{% endif %}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" data-pick="{{ session.id }}" data-pick-pr="{{ pr }}"{% if here %} aria-current="true"{% endif %} title="{{ session.sentence }}">
-          <span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>
-          <span class="choice-how">{{ session.how }} · {{ session.started }} ago · {{ session.id[:8] }}</span>
+        {% set name = picker.names.get(session.id) %}
+        <li><a class="choice{% if here %} is-current{% endif %}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" data-pick="{{ session.id }}" data-pick-pr="{{ pr }}"{% if here %} aria-current="true"{% endif %} title="{% if name %}{{ name.rstrip('.') }}. {% endif %}{{ session.sentence }}{% if name %} {{ session.how }}.{% endif %} Started {{ session.started }} ago.">
+          {{ mark(session) }}
+          <span class="choice-how">{{ name or session.how }}</span>
+          <span class="choice-when">last worked in {{ picker.worked[session.id] }} ago · {{ session.id[:8] }}</span>
         </a></li>
         {% endfor %}
       </ol>
       {% endif %}
-      <a class="choice choice-more" href="/pr/{{ pr }}/claude#start" data-pick-new="start">+ Start a new review…</a>
-      <a class="choice" href="/pr/{{ pr }}/claude#connect" data-pick-new="connect">⇄ Connect a session you have…</a>
+      {% if picker.can_start %}
+      <button type="button" class="choice choice-more" data-open-dialog="review-dialog">+ New review…</button>
+      <button type="button" class="choice" data-open-dialog="blank-dialog">+ Blank session…</button>
+      {% endif %}
+      <button type="button" class="choice{% if not picker.can_start %} choice-more{% endif %}" data-open-dialog="connect-dialog">⇄ Connect a session you have…</button>
     </div>
   </details>
   {% if current and picker.shared %}

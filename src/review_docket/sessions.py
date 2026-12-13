@@ -14,6 +14,10 @@ terminal beside the list (see terminal.py), or in the Claude desktop app. From
 then on this module only watches the session's transcript, to say whether Claude
 is working or waiting, and to estimate what later turns cost.
 
+A session can also start blank: no prompt and no first pass, only Claude Code in a
+terminal with a fresh checkout of the pull request, for whatever you want of it, such as
+drafting changes to a pull request you are reviewing. See `start_blank`.
+
 A session need not start here. Claude ends the description of a pull request you
 open, and each review you post, with a "Claude usage details" block whose last line
 names the session that did the work. When such a session is on this machine, it is
@@ -121,6 +125,10 @@ NAMED_EVERY = 30
 FOUND_IN_WORDS = {"description": "this pull request's description", "review": "a review of yours"}
 CONNECTED = "connected"
 MATCHED = "matched"            # connected by `review-docket match`, from what the session says: see matching.py
+# The profile a blank session is recorded with: none of yours, since a profile is a way of starting a review.
+# Brackets, because no name you could give a profile of your own is likely to have them.
+BLANK = "(blank)"
+BLANK_LABEL = "Blank session"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -186,6 +194,11 @@ class Session:
         """Whether you have had its terminal in front of you since Claude last finished a turn in it."""
         ended = _plain_time(self.later_at)
         return bool(self.seen_at and ended and self.seen_at >= ended)
+
+    @property
+    def worked_at(self) -> str:
+        """When Claude last worked in it, as far as this record says. Its transcript can say later."""
+        return max(filter(None, (self.created_at, self.started_at, self.finished_at, _plain_time(self.later_at))))
 
     @property
     def touched_at(self) -> str:
@@ -424,7 +437,7 @@ def draft_of(session: Session) -> Path | None:
     A file left there by an earlier review of the same pull request is not this
     session's: only one written since this session's first pass began counts.
     """
-    if not session.cwd or not session.started_at or session.is_active or session.found_in:
+    if not session.cwd or not session.started_at or session.is_active or session.found_in or session.profile == BLANK:
         return None
     path = review_file(Path(session.cwd), session.repo, session.number)
     written = _file_time(path)
@@ -547,9 +560,76 @@ class SessionManager:
         self._spawn(self._prepare_and_launch, session, pr, chosen)
         return session
 
+    def start_blank(
+        self, pr: PullRequest, *, name: str | None = None, model: str | None = None, effort: str | None = None
+    ) -> Session:
+        """Record a blank session for a pull request and begin getting it ready. Returns at once.
+
+        It has no prompt and no first pass: once a checkout of the pull request is ready, as a
+        review has, Claude Code starts in a terminal, waiting for you. It starts in the notes
+        folder, as a review does, and so takes nothing from the checkout but its files. Claude
+        Code asks before anything that needs your permission. `name` is the title it goes by;
+        the model and effort are the default profile's unless chosen.
+        """
+        settings = self.config.sessions
+        if not self.enabled:
+            raise SessionError("Set notes_dir under [sessions] in config.toml to start sessions from here.")
+        default = settings.profile(None) or settings.profiles[0]
+        model = (model or default.model).strip()
+        effort = (effort or default.effort).strip()
+        if not MODEL_NAME.fullmatch(model):
+            raise SessionError(f"{model!r} does not look like a model name.")
+        if effort not in EFFORTS:
+            raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
+        if not pr.base_ref:
+            raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
+        name = " ".join("".join(char if char.isprintable() else " " for char in name or "").split())[:110]
+
+        with self._lock:
+            active = self.store.in_states(*ACTIVE_STATES)
+            if any(session.pr_id == pr.id for session in active):
+                # It would share the checkout, which a first pass, or getting one ready, is using.
+                raise SessionError("A review of this pull request is running. Start the session once its first pass is over.")
+            session = self.store.add(
+                id=str(uuid.uuid4()),
+                pr_id=pr.id,
+                repo=pr.repo,
+                number=pr.number,
+                is_sensitive=int(pr.is_sensitive),
+                name=name or claude.blank_name(pr.repo, pr.number),
+                profile=BLANK,
+                profile_label=BLANK_LABEL,
+                model=model,
+                effort=effort,
+                permission_mode="",            # Claude Code's own: it asks you
+                state="preparing",
+                created_at=self._now(),
+            )
+            self._preparing.add(session.id)
+        self._spawn(self._prepare_blank, session, pr)
+        return session
+
     def _prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        self._setting_up(session, self._do_prepare_and_launch, session, pr, profile)
+
+    def _prepare_blank(self, session: Session, pr: PullRequest) -> None:
+        self._setting_up(session, self._do_prepare_blank, session, pr)
+
+    def _do_prepare_blank(self, session: Session, pr: PullRequest) -> None:
+        ready = self._check_out(session, pr)
+        if ready is None:
+            return
+        notes_dir, tree = ready
+        now = self._now()
+        self.store.update(
+            session.id, state="finished", cwd=str(notes_dir), checkout=str(tree.path), head_sha=tree.head_sha,
+            note=tree.note or None, started_at=now, finished_at=now,
+        )
+
+    def _setting_up(self, session: Session, work, *args) -> None:
+        """Do what gets a session ready. If that goes wrong, the session says why, and is never left "preparing"."""
         try:
-            self._do_prepare_and_launch(session, pr, profile)
+            work(*args)
         except (SessionError, checkouts.CheckoutError, OSError) as error:
             self.store.update(session.id, state="failed", error=str(error), finished_at=self._now())
         except Exception as error:  # noqa: BLE001 - a session must never be left "preparing" forever
@@ -559,7 +639,8 @@ class SessionManager:
         finally:
             self._preparing.discard(session.id)
 
-    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+    def _check_out(self, session: Session, pr: PullRequest):
+        """Get a session's notes folder and a checkout of its pull request ready. None if it was stopped meanwhile."""
         config = self.config
         notes_dir = config.notes_dir_for(sensitive=pr.is_sensitive)
         repo_name = pr.repo.split("/")[-1]
@@ -576,7 +657,15 @@ class SessionManager:
             )
         if self._stop_was_asked(session.id):
             self.store.update(session.id, state="stopped", finished_at=self._now())
+            return None
+        return notes_dir, tree
+
+    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        config = self.config
+        ready = self._check_out(session, pr)
+        if ready is None:
             return
+        notes_dir, tree = ready
 
         prompt = render_prompt(profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha)
         if tree.note:
@@ -696,6 +785,8 @@ class SessionManager:
             opened = self._focus(session.id)
         else:
             if self._find_transcript(session.id) is None:
+                if session.profile == BLANK:
+                    raise SessionError("Claude Code has no record of this session until you ask it something in its terminal here.")
                 raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
             opened = self._hand_over(self.config.sessions.claude, session.id, Path(session.cwd))
         if not opened.ok:
@@ -706,23 +797,32 @@ class SessionManager:
         """The command that carries a session on in a terminal, and the folder to run it in.
 
         It runs where the first pass ran, with the same model, effort and permissions,
-        and with the checkout's files to work on if the checkout is still there.
+        and with the checkout's files to work on if the checkout is still there. A blank
+        session that Claude Code has no record of yet is begun, not resumed.
         """
         session = self._openable(session_id)
-        if self._find_transcript(session.id) is None:
+        known = self._find_transcript(session.id) is not None
+        if not known and session.profile != BLANK:
             raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
         cwd = Path(session.cwd)
         if not cwd.is_dir():
             raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
-        profile = None if session.found_in else self.config.sessions.profile(session.profile)
+        profile = None if session.found_in or session.profile == BLANK else self.config.sessions.profile(session.profile)
         checkout = Path(session.checkout) if session.checkout else None
+        work_dirs = (checkout,) if checkout is not None and checkout.is_dir() else ()
+        if not known:
+            command = claude.new_command(
+                self.config.sessions.claude, session_id=session.id, name=session.name,
+                model=session.model, effort=session.effort, work_dirs=work_dirs,
+            )
+            return command, cwd
         command = claude.resume_command(
             self.config.sessions.claude,
             session_id=session.id,
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            work_dirs=(checkout,) if checkout is not None and checkout.is_dir() else (),
+            work_dirs=work_dirs,
             allowed_tools=profile.allowed_tools if profile else (),
         )
         return command, cwd
@@ -741,6 +841,22 @@ class SessionManager:
         session = self.store.get(session_id)
         if session is not None and not session.opened_at:
             self.store.update(session_id, opened_at=self._now())
+
+    def as_claude_has_them(self, session_ids) -> dict[str, claude.LocalSession]:
+        """What Claude Code's own record says of each of these sessions that is on this machine: the name it
+        gives it (the one you gave it, else Claude's summary of it, else the first thing you asked), and the
+        folder and branch it works in. Each transcript is found once, and read again only once it changes.
+        """
+        found: dict[str, claude.LocalSession] = {}
+        for session_id in session_ids:
+            path = self._transcripts.get(session_id) or self._find_transcript(session_id)
+            if path is None:
+                continue
+            self._transcripts[session_id] = path
+            local = claude.read_local_session(path)
+            if local is not None:
+                found[session_id] = local
+        return found
 
     def use(self, pr_id: str, session_id: str) -> bool:
         """Record that a pull request's Claude tab is showing one of its sessions, to show it again next time.
@@ -1226,6 +1342,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
 
 
 def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
+    blank = session.profile == BLANK
     if session.state == "preparing":
         return "preparing", "Checking out", "Getting the pull request's code ready."
     if session.state == "running":
@@ -1233,9 +1350,9 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
             return "running", "Stopping", "Stopping the first pass."
         return "running", "Reviewing", f"Claude started a first pass {age(session.started_at, now)} ago."
     if session.state == "failed" and not session.later_state:
-        return "failed", "Failed", "The first pass did not finish."
+        return "failed", "Failed", "The session could not be got ready." if blank else "The first pass did not finish."
     if session.state == "stopped" and not session.later_state:
-        return "stopped", "Stopped", "You stopped the first pass."
+        return "stopped", "Stopped", "You stopped it before it began." if blank else "You stopped the first pass."
 
     if session.later_state == "quiet":
         return (
@@ -1249,6 +1366,8 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         if session.is_seen:
             return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
+    if blank and session.found_in is None:
+        return "open", "Blank session", f"You started it here {age(session.started_at, now)} ago, with nothing asked of it."
     if session.found_in == CONNECTED:
         return "open", "Your session", f"You connected it here. Claude last worked in it {age(session.finished_at, now)} ago."
     if session.found_in == MATCHED:

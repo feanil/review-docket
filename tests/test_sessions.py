@@ -12,7 +12,7 @@ from review_docket.config import parse_config
 from review_docket.github import GitHubError
 from review_docket.pending import Comment, Draft, Outcome
 from review_docket.sessions import (
-    PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, for_tab, foremost, render_prompt, review_file,
+    BLANK, PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, for_tab, foremost, render_prompt, review_file,
 )
 
 PR = PullRequest(
@@ -358,6 +358,71 @@ def test_remove_forgets_the_session_and_its_log_but_not_a_running_one(world):
     assert list(world.config.session_logs_dir.iterdir()) == []
     with pytest.raises(SessionError, match="not in the list"):
         world.manager.remove(session.id)
+
+
+# ------------------------------------------------------------- blank sessions
+
+
+def test_a_blank_session_gets_a_checkout_and_begins_in_a_terminal_with_nothing_asked(world):
+    started = world.manager.start_blank(PR)
+    session = world.get(started.id)
+    assert (session.state, session.profile, session.profile_label, session.name) == ("finished", BLANK, "Blank session", "Work on widgets#7")
+    # The default profile's model and effort, and Claude Code's own permissions: it asks you.
+    assert (session.model, session.effort, session.permission_mode) == ("opus", "high", "")
+    notes = world.config.notes_dir_for(sensitive=False)
+    assert session.cwd == str(notes) and session.checkout.endswith("acme/widgets/pr-7") and session.head_sha == "abc123"
+    assert world.launched == []                            # no first pass
+    view = world.view(session.id)
+    assert (view.kind, view.label) == ("open", "Blank session") and view.can_open and not view.can_post
+    assert view.sentence == "You started it here under a minute ago, with nothing asked of it."
+    assert view.how == "Blank session, with opus at high effort"
+
+    # Its terminal begins it, under its own ID and name, with the checkout's files to work on.
+    Path(session.checkout).mkdir(parents=True)
+    command, cwd = world.manager.terminal_command(session.id)
+    assert command[:9] == ["claude", "--session-id", session.id, "--name", "Work on widgets#7", "--model", "opus", "--effort", "high"]
+    assert "--resume" not in command and "--permission-mode" not in command and "-p" not in command
+    assert command[9] == "--settings" and session.checkout in command[10] and cwd == notes
+    # Until Claude Code has a record of it, the desktop app cannot take it.
+    with pytest.raises(SessionError, match="until you ask it something"):
+        world.manager.open(session.id)
+    # Once it has, it is carried on like any other.
+    world.transcripts[session.id] = notes / "transcript.jsonl"
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[:3] == ["claude", "--resume", session.id] and "--permission-mode" not in command
+
+
+def test_a_blank_session_takes_a_name_a_model_and_an_effort(world):
+    named = world.manager.start_blank(PR, name="  Draft\tthe fix\n ", model="sonnet", effort="low")
+    session = world.get(named.id)
+    assert (session.name, session.model, session.effort) == ("Draft the fix", "sonnet", "low")
+    with pytest.raises(SessionError, match="does not look like a model name"):
+        world.manager.start_blank(PR, model="opus; rm -rf /")
+    with pytest.raises(SessionError, match="Effort must be one of"):
+        world.manager.start_blank(PR, effort="lots")
+
+
+def test_a_blank_session_waits_for_a_first_pass_that_would_share_its_checkout(world):
+    review = world.manager.start(PR)
+    with pytest.raises(SessionError, match="once its first pass is over"):
+        world.manager.start_blank(PR)
+    world.finish(review.id)
+    assert world.get(world.manager.start_blank(PR).id).state == "finished"
+
+
+def test_a_blank_session_whose_checkout_fails_says_so(world):
+    world.checkout_error = "No such branch."
+    failed = world.get(world.manager.start_blank(PR).id)
+    assert (failed.state, failed.error) == ("failed", "No such branch.")
+    view = world.view(failed.id)
+    assert (view.kind, view.label, view.sentence) == ("failed", "Failed", "The session could not be got ready.")
+    assert not view.can_open
+
+
+def test_blank_sessions_need_a_notes_folder(tmp_path):
+    world = World(tmp_path, sessions={"notes_dir": ""})
+    with pytest.raises(SessionError, match="notes_dir"):
+        world.manager.start_blank(PR)
 
 
 # ----------------------------------------------------------------- opening
@@ -1057,6 +1122,20 @@ def test_a_tab_has_nothing_to_show_for_a_review_that_never_started(world):
     view = world.view(session.id)
     assert not view.can_show
     assert for_tab([view], session.id) is None and for_tab([view], None) is None and for_tab([], None) is None
+
+
+def test_claude_codes_own_record_says_what_a_session_is_called_and_where_it_works(world, tmp_path):
+    cwd = a_transcript(world, tmp_path, MINE)
+    found = world.manager.as_claude_has_them([MINE, ELSEWHERE])
+    assert list(found) == [MINE]                                   # one with no transcript here has no record
+    assert (found[MINE].title, found[MINE].cwd) == ("Open a pull request for it.", str(cwd))
+    # A name you give it wins, and is read as soon as the transcript has it.
+    with world.transcripts[MINE].open("a") as handle:
+        handle.write(json.dumps({"type": "custom-title", "customTitle": "Cache the course outline", "sessionId": MINE}) + "\n")
+    assert world.manager.as_claude_has_them([MINE])[MINE].title == "Cache the course outline"
+    # The transcript is looked for once.
+    world.transcripts.clear()
+    assert world.manager.as_claude_has_them([MINE])[MINE].title == "Cache the course outline"
 
 
 def test_the_sessions_you_could_connect_are_claude_codes_own_list(world):

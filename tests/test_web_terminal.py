@@ -101,10 +101,11 @@ def test_the_terminal_page_names_the_session_and_starts_nothing(site):
     assert page.status_code == 200
     html = page.text
     assert f'data-session="{session.id}"' in html and 'data-pr="PR2"' in html
-    assert "<title>Claude: openedx/openedx-core#2</title>" in html and "Add a cache" in html
-    assert 'href="/pr/PR2/github"' in html                                  # the way to the pull request itself
+    assert "<title>Claude: openedx/openedx-core#2</title>" in html
+    # Its bar is one line: the session, in the list of the pull request's sessions, and the ways out.
+    assert 'class="term-what"' not in html and "Add a cache" not in html and '<div class="picker" id="picker"' in html
     assert 'class="term term-dark"' in html                                 # dark unless the configuration says light
-    for asset in ("vendor/xterm/xterm.js", "vendor/xterm/addon-fit.js", "vendor/xterm/xterm.css", "terminal.js", "app.css"):
+    for asset in ("vendor/xterm/xterm.js", "vendor/xterm/addon-fit.js", "vendor/xterm/xterm.css", "terminal.js", "claude-panel.js", "app.css"):
         assert f"/static/{asset}?v=" in html, asset
     assert "data-move" in html and "data-end" in html and "Resume here" in html
     assert "desktop app has this session too" not in html
@@ -133,7 +134,8 @@ def test_the_terminal_page_masks_a_sensitive_pull_request_like_the_list_does(sit
     assert "ghsa" not in masked and "Secret fix" not in masked
     client.post("/sensitive", data={"show": "1"}, headers=FETCH)
     shown = client.get(f"/session/{secret.id}/terminal").text
-    assert "openedx-core-ghsa-1234-abcd#1" in shown and "Secret fix for the parser" in shown
+    assert "<title>Claude: openedx/openedx-core-ghsa-1234-abcd#1</title>" in shown
+    assert 'placeholder="Work on openedx-core-ghsa-1234-abcd#1"' in shown          # what a blank session would go by
 
 
 def test_there_is_no_terminal_page_for_what_is_not_a_session(site):

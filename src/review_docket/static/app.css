@@ -555,9 +555,9 @@ kbd {
 /* ------------------------------------------- a session, in a terminal */
 
 /*
- * The page that draws a Claude session's terminal. A bar of two lines: the session, with the
- * list of the pull request's others, and the ways out at the end of the line; under them, the
- * pull request whose panel it is in. The terminal takes everything under the bar. The terminal is dark or
+ * The page that draws a Claude session's terminal. A bar of one line: the session, in the list
+ * of the pull request's others, which takes all the room it can, and the ways out at the end of
+ * the line. The terminal takes everything under the bar. The terminal is dark or
  * light by setting, not by the desktop's: Claude Code colours its text for one or the other.
  */
 .term {
@@ -567,17 +567,13 @@ kbd {
 .term-dark { --term-bg: #12161c; --term-fg: #dde3ea; --term-select: #3d4b5f; --term-dim: #8d99a8; --term-ok: #62c792; --term-bad: #f0877e; }
 .term-light { --term-bg: #fbfcfd; --term-fg: #17202b; --term-select: #cdd5f3; --term-dim: #5b6877; --term-ok: #17794a; --term-bad: #b4322a; }
 .term-bar {
-  flex: none; display: grid; gap: 0.3rem; min-width: 0;
-  padding: 0.35rem 0.8rem 0.3rem; background: var(--paper); border-bottom: 1px solid var(--rule);
+  flex: none; min-width: 0;
+  padding: 0.35rem 0.8rem; background: var(--paper); border-bottom: 1px solid var(--rule);
 }
 .term-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; min-width: 0; }
-.term-controls > .picker { flex: 0 1 auto; }
+.term-controls > .picker { flex: 1 1 14rem; }
 /* Where the session stands and the ways out, at the line's far end: on a line of their own in a narrow pane. */
 .term-end { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-left: auto; }
-/* The pull request, its title cut short to fit. */
-.term-what { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.93rem; }
-.term-ref { color: var(--ink-2); margin-right: 0.5rem; }
-.term-title { color: var(--ink-3); }
 .term-state { flex: none; color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
 .term-state:empty { display: none; }
 /* Claude at work on a first pass: the pulsing dot the list shows for the same thing. */
@@ -678,38 +674,43 @@ kbd {
 /* ------------------------------------------- a Claude panel's sessions */
 
 /*
- * A pull request's Claude sessions, in its Claude panel: the one on show, as a button that opens the list of
- * them, hung from its left edge, with the ways to start a review or connect a session at its foot. Its count
- * takes the color of a session waiting on you while another of them is. A session that is on other pull
- * requests too has a warning beside it, in amber, which opens the list of those.
+ * A pull request's Claude sessions, in its Claude panel: the one on show, as a button as wide as the bar
+ * allows, which opens the list of them, with the ways to start a review or a blank session, or connect one,
+ * at its foot. Its count takes the color of a session waiting on you while another of them is. A session that
+ * is on other pull requests too has a warning beside it, in amber, which opens the list of those.
+ *
+ * Either list hangs under the button and the warning together, as wide as both: never past the edge of the
+ * pane, however long what it lists. A name too long for it is cut short.
  */
-/* The warning keeps its place beside the button in a narrow pane: the button's words are cut short first. */
-.picker { flex: none; display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; }
-.session-picker, .shared-flag { position: relative; min-width: 0; max-width: 100%; }
-.session-picker { flex: 0 1 auto; }
+.picker { position: relative; display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; }
+.session-picker { flex: 1 1 auto; min-width: 0; }
 .shared-flag { flex: none; }
 .session-picker > summary, .shared-flag > summary { list-style: none; cursor: pointer; }
 .session-picker > summary::-webkit-details-marker, .shared-flag > summary::-webkit-details-marker { display: none; }
 .picker-now {
-  display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 28rem;
+  display: flex; align-items: center; gap: 0.5rem; min-width: 0;
   padding: 0.15rem 0.5rem; white-space: nowrap;
   background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
 }
 .picker-now:hover, .session-picker[open] > .picker-now { border-color: var(--ink-3); }
 .picker-now:focus-visible, .shared-flag > summary:focus-visible { outline: 2px solid var(--iris); outline-offset: 1px; }
 .picker-now::after { content: "▾"; color: var(--ink-3); }
-.picker-how { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: 0.93rem; }
+.picker-how { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: 0.93rem; }
 .picker-count { flex: none; padding: 0 0.42rem; border-radius: 999px; background: var(--paper); color: var(--ink-3); font-size: 0.85rem; }
 .picker-now.others-need-you .picker-count { background: var(--iris); color: var(--surface); font-weight: 650; }
 .picker-menu {
-  position: absolute; left: 0; top: calc(100% + 0.25rem); z-index: 5;
-  display: grid; width: max-content; min-width: 18rem; max-width: min(40rem, calc(100vw - 1.6rem));
-  max-height: 70vh; overflow-y: auto; padding: 0.3rem;
+  position: absolute; left: 0; right: 0; top: calc(100% + 0.25rem); z-index: 5;
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  max-height: 70vh; overflow-x: hidden; overflow-y: auto; padding: 0.3rem;
   background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
   box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
 }
-.picker-menu .choice { justify-content: flex-start; align-items: baseline; gap: 0.75rem; min-width: 0; }
-.picker-menu .choice-how { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.picker-menu li, .picker-menu .choice { min-width: 0; }
+.picker-menu .choice { justify-content: flex-start; align-items: baseline; gap: 0.75rem; overflow: hidden; }
+.picker-menu .choice-name { flex: none; }
+.picker-menu .choice-how { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* When it was last worked in, and its ID: never cut short, however long the session's name. */
+.picker-menu .choice-when { flex: none; margin-left: auto; color: var(--ink-3); font-size: 0.87rem; }
 .picker-menu .choice.is-current { background: var(--iris-wash); cursor: default; }
 .picker-note { margin: 0.3rem 0.6rem 0.4rem; max-width: 26rem; color: var(--ink-3); font-size: 0.87rem; }
 .shared-flag > summary {
@@ -718,5 +719,23 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 6px;
 }
 .shared-flag > summary:hover, .shared-flag[open] > summary { border-color: var(--amber); }
-/* On the page that starts a review or connects a session, the list sits under the pull request's title. */
-.claude-start .picker { margin-top: 0.75rem; }
+
+/* The Claude panel's dialogs: start a review or a blank session, or connect a session you have. */
+.dialog {
+  width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1.1rem 1.3rem 1rem;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+}
+.dialog-wide { width: min(48rem, calc(100vw - 2rem)); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.dialog h2 { margin: 0 0 0.8rem; font-size: 1.15rem; }
+.dialog .fine { margin-top: 0.6rem; max-width: 70ch; }
+.dialog .start-name { flex: 1 1 100%; }
+.dialog .start-name input {
+  width: 100%; padding: 0.3rem 0.5rem; font-size: 1rem;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 6px;
+}
+.dialog .local-search { max-width: none; }
+.dialog .local-sessions { max-height: 50vh; overflow-y: auto; }
+.dialog-error { margin-top: 0.6rem; color: var(--red); overflow-wrap: anywhere; }
+.dialog-acts { display: flex; justify-content: flex-end; margin-top: 0.75rem; }

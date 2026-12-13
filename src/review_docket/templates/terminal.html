@@ -10,35 +10,31 @@
   <script src="/static/vendor/xterm/xterm.js?v={{ asset_version }}" defer></script>
   <script src="/static/vendor/xterm/addon-fit.js?v={{ asset_version }}" defer></script>
   <script src="/static/terminal.js?v={{ asset_version }}" defer></script>
-  <script src="/static/picker.js?v={{ asset_version }}" defer></script>
+  <script src="/static/claude-panel.js?v={{ asset_version }}" defer></script>
 </head>
-<body class="term term-{{ theme }}{% if first_pass %} first-pass{% endif %}" data-session="{{ session.id }}" data-pr="{{ pr_id }}">
-{# Two lines: the session, with the list of the pull request's others, and what can be done with it; under them,
-   the pull request whose panel it is in. #}
+<body class="term term-{{ theme }}{% if first_pass %} first-pass{% endif %}" data-session="{{ session.id }}" data-pr="{{ pr_id }}"{% if blank %} data-kind="blank"{% endif %}>
+{# One line: the session, in the list of the pull request's others, and what can be done with it. #}
 <header class="term-bar">
   <div class="term-controls">
     {% if picker %}{% include "_picker.html" %}{% endif %}
     <div class="term-end">
       <p id="term-state" class="term-state" role="status">{{ "Looking at the first pass…" if first_pass else "Starting…" }}</p>
       <div class="term-acts">
-        <button type="button" data-stop title="Stop the first pass. What it has done is kept, and the session can be carried on."{% if not first_pass %} hidden{% endif %}>Stop</button>
+        <button type="button" data-stop title="{{ 'Stop getting it ready.' if blank else 'Stop the first pass. What it has done is kept, and the session can be carried on.' }}"{% if not first_pass %} hidden{% endif %}>Stop</button>
         <button type="button" data-move title="End the session here and carry on in the Claude desktop app"{% if first_pass %} hidden{% endif %}>Move to desktop app</button>
         <button type="button" data-end title="End the session here. It is kept, and can be resumed here or in the desktop app."{% if first_pass %} hidden{% endif %}>End session</button>
       </div>
     </div>
   </div>
-  <p class="term-what">
-    {% if tracked %}<a class="term-ref" href="/pr/{{ pr_id }}/github" target="_blank" rel="noopener" data-github title="Show this pull request on GitHub">{{ ref }}</a>{% else %}<span class="term-ref">{{ ref }}</span>{% endif %}
-    {% if title %}<span class="term-title">{{ title }}</span>{% endif %}
-  </p>
 </header>
+{% if picker %}{% include "_claude_dialogs.html" %}{% endif %}
 {% if also_in_desktop %}<p class="term-caution">The Claude desktop app has this session too. Use it in one place at a time.</p>{% endif %}
 {# While the first pass runs, Claude Code works on its own and this shows what it does. Once it is over, the terminal takes its place. #}
 <section id="pass" class="term-pass" aria-label="The first pass, as Claude works">
   <details id="pass-prompt" class="pass-prompt" hidden><summary>What Claude was asked</summary><pre></pre></details>
   <p id="pass-masked" class="pass-note" hidden>What Claude is doing is hidden while sensitive pull requests are masked.</p>
   <ol id="pass-log" class="plain pass-log"></ol>
-  <p id="pass-hint" class="pass-note">You can watch it here, and stop it. Once it has finished, this tab carries the session on in a terminal, where you can answer it.</p>
+  <p id="pass-hint" class="pass-note">{% if blank %}Getting the pull request's code ready. Claude Code starts here once it is, waiting for you.{% else %}You can watch it here, and stop it. Once it has finished, this tab carries the session on in a terminal, where you can answer it.{% endif %}</p>
 </section>
 <main id="terminal" class="term-screen" aria-label="Claude Code, in a terminal"></main>
 <section id="term-over" class="term-over" hidden aria-live="polite">

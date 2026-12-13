@@ -119,6 +119,21 @@ def working_in(directories: tuple[Path, ...]) -> list[str]:
     return ["--settings", json.dumps({"permissions": {"additionalDirectories": [str(path) for path in directories]}})]
 
 
+def blank_name(repo: str, number: int) -> str:
+    """The name a blank session goes by in Claude's own lists, when you give it none."""
+    return f"Work on {repo.split('/')[-1]}#{number}"
+
+
+def new_command(
+    claude: str, *, session_id: str, name: str, model: str, effort: str, work_dirs: tuple[Path, ...] = ()
+) -> list[str]:
+    """The command that begins a blank session in a terminal: no prompt, Claude Code's own permissions.
+
+    It is given its ID here, as a first pass is, so that the app can find it again.
+    """
+    return [claude, "--session-id", session_id, "--name", name, "--model", model, "--effort", effort, *working_in(work_dirs)]
+
+
 def start_command(
     claude: str,
     *,
@@ -496,6 +511,7 @@ class LocalSession:
     branch: str | None       # the git branch there, as of its last entry
     title: str | None        # the name you gave it, else Claude's summary of it, else the first thing you asked
     last_at: str             # when its transcript was last written: when it was last worked in
+    named: str | None = None  # the name you gave it, if you did
 
 
 def recent_sessions(home: Path | None = None, most: int = 30) -> list[LocalSession]:
@@ -522,6 +538,15 @@ def recent_sessions(home: Path | None = None, most: int = 30) -> list[LocalSessi
     return [_local_session(str(path), mtime, size) for mtime, size, path in found[:most]]
 
 
+def read_local_session(path: Path) -> LocalSession | None:
+    """What one session's transcript says of it, as the list of your sessions has it. None if it cannot be read."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return _local_session(str(path), stat.st_mtime_ns, stat.st_size)
+
+
 @lru_cache(maxsize=2048)
 def _local_session(path: str, mtime_ns: int, size: int) -> LocalSession:
     """What a transcript says of its session. The time and size it had are part of the key, so a change is read afresh.
@@ -540,7 +565,8 @@ def _local_session(path: str, mtime_ns: int, size: int) -> LocalSession:
         said.take(_entries(tail.split(b"\n", 1)[-1]), start=False)     # its first line is likely cut short
     when = datetime.fromtimestamp(mtime_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     title = _cut(" ".join(said.title.split()), TITLE_WIDTH) if said.title else None
-    return LocalSession(file.stem, said.cwd, said.branch, title, when)
+    named = _cut(" ".join(said.named.split()), TITLE_WIDTH) if said.named else None
+    return LocalSession(file.stem, said.cwd, said.branch, title, when, named)
 
 
 @dataclass

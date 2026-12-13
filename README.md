@@ -55,7 +55,7 @@ begin with, in this order, with GitHub in front:
 | Panel | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. |
-| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another: see [Several sessions on one pull request](#several-sessions-on-one-pull-request). |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](#several-sessions-on-one-pull-request) and [Blank sessions](#blank-sessions). |
 | Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
 
 No panel can be closed, and every pull request has all three. To read the code and talk to
@@ -446,24 +446,36 @@ use slash commands and skills.
 
 ### Several sessions on one pull request
 
-A pull request can have as many Claude sessions as you like: reviews started here, sessions
-GitHub names, and sessions you connect. Its Claude panel shows one at a time, and the bar
-over the terminal lists the rest.
+A pull request can have as many Claude sessions as you like: reviews started here, blank
+sessions, sessions GitHub names, and sessions you connect. Its Claude panel shows one at a
+time. The bar over the terminal is one line: the list of them, as wide as the line allows,
+and the panel's buttons at its end.
 
-- **The bar's button names the session on show**: what it is doing, how it was started, and
-  how many sessions the pull request has. Choose it for the list of them, newest first, each
-  with what it is doing, how it was started, how long ago, and the start of its ID. Choose one
-  and the panel shows it instead. In a browser, the terminal's window does the same. While
-  another of the sessions is waiting on you, the count is in your theme's highlight color.
+- **The list's button names the session on show**, and how many sessions the pull request
+  has. Choose it for the list of them, newest first, each with what it is, when it was last
+  worked in, and the start of its ID. Choose one and the panel shows it instead. In a browser,
+  the terminal's window does the same. While another of the sessions is waiting on you, the
+  count is in your theme's highlight color.
+- **A session's state is named only when there is something to say**: Reviewing, Checking
+  out, Claude working, Input needed, Review ready, Check on Claude, Failed or Stopped. One
+  with nothing waiting says nothing; a dot before it means its terminal is running here.
+- **What a session is**: for a review started here, how it was started ("Full review, with
+  claude-fable-5-2 at high effort"). For a blank session, the name you gave it. For a session
+  of yours from elsewhere, found on GitHub, connected or matched, the name Claude Code gives
+  it: the one you gave it with `/rename`, else Claude's summary of it, else the first thing you
+  asked. While sensitive pull requests are masked, a session on one, or whose folder, branch or
+  name mentions an advisory (`ghsa`), says only how it was set up ("A session of yours").
 - **The panel remembers the session you last had in front of you**, and shows it again when
-  you come back to the pull request, the next day included. A review you start, or a session
-  you connect, counts as one you had in front of you. The row's button in the list still shows
-  the session that matters most (see the table above), which can be another: click it and the
-  panel shows that one, and remembers it.
-- **Start or connect another from the panel.** The list ends with **Start a new review…** and
-  **Connect a session you have…**. Either shows the page a pull request with no session has
-  (see [Connecting a session you have](#connecting-a-session-you-have)), with the keyboard in
-  the part you chose, and the same list at its top, to go back to a session.
+  you come back to the pull request, the next day included. A session you start or connect
+  counts as one you had in front of you. The row's button in the list still shows the session
+  that matters most (see the table above), which can be another: click it and the panel shows
+  that one, and remembers it.
+- **Add another from the panel.** The list ends with **New review…**, **Blank session…** and
+  **Connect a session you have…**. Each opens a dialog over the terminal: the same choices as
+  the details for a review, a name, model and effort for a blank session (see below), and the
+  searchable list of your sessions for connecting one (see
+  [Connecting a session you have](#connecting-a-session-you-have)). What you start or connect
+  takes the panel's place at once. Esc, or Cancel, leaves the terminal as it was.
 - **A session on other pull requests too is flagged.** Beside the button, an amber **⚠ Also on
   2 other PRs** opens the list of them. Choose one to carry the same session on in that pull
   request's Claude panel. It is one session in one terminal: what you type in one is in all.
@@ -472,6 +484,28 @@ over the terminal lists the rest.
   the one you took it off, neither GitHub naming it there nor `review-docket match`; connecting
   it there by hand does. A session taken off the last list it is on is forgotten, and its
   terminal ended.
+
+### Blank sessions
+
+A blank session is Claude Code for a pull request with nothing asked of it: no profile, no
+prompt, no first pass. Use one for anything that is not a review, such as having Claude draft
+changes to a pull request you are reviewing. Start one from the Claude panel's list of
+sessions, with **Blank session…**.
+
+- **It has what a review has to work with.** The app checks the pull request out as it does for
+  a review, and Claude Code starts in your notes folder with the checkout's files to read,
+  change and run. As with a review, nothing else is taken from the checkout: not the hooks,
+  skills or settings in its `.claude` folder.
+- **It starts in the terminal, waiting for you**, once the checkout is ready. Claude Code asks
+  before anything that needs your permission, as it always does; nothing runs unattended.
+- **Its name** is the one you give it in the dialog, or "Work on widgets#7". It goes by that
+  here and in Claude's own lists. Rename it with `/rename` in the session and the list follows.
+- **Its model and effort** are the default profile's unless you choose others.
+- **It shares the review's checkout.** It cannot start while a review's first pass of the same
+  pull request runs, and a later review leaves a checkout with changes in it as it found them,
+  and says so. Changes Claude makes there are yours to commit and push, or to discard.
+- **It cannot go to the desktop app** until you have asked it something here: until then
+  Claude Code has no record of it to hand over.
 
 ### Sessions found on GitHub
 
@@ -510,7 +544,7 @@ request, or one for a session on another machine, finds nothing.
 ### Connecting a session you have
 
 In the desktop window, a pull request with no review to show still has a **Claude** panel.
-It offers two things, as does any pull request's Claude panel from its list of sessions: the same form as the details, to start a review, and a list of your
+It offers two things, as any pull request's Claude panel does in dialogs from its list of sessions: the same form as the details, to start a review, and a list of your
 Claude Code sessions on this machine, the most recently worked in first, to connect one.
 The list keeps itself current while you look at it: a session you start or work in
 elsewhere comes to the top within a few seconds. The search box above it narrows the list as

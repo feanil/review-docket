@@ -31,12 +31,12 @@ from . import claude, db
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, find_token
-from .sessions import PullRequest, SessionError, SessionManager, describe
+from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer
 from .terminal import TerminalManager
-from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, safe_url, short_age, snooze_span
+from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, launch_options, safe_url, short_age, snooze_span
 
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
@@ -451,6 +451,22 @@ def create_app(
         # A page that goes on to show the review asks which one it was.
         return JSONResponse({"session": started.id}) if _wants_json(request) else _done(request)
 
+    @app.post("/pr/{pr_id}/blank")
+    async def start_blank(request: Request, pr_id: str):
+        """Start a blank session for a pull request: Claude Code in a terminal, with the pull request checked out."""
+        form = await _form(request)
+        pull = tracked_pull(pr_id)
+        if pull is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        try:
+            started = sessions.start_blank(
+                pull, name=form.get("name") or None, model=form.get("model") or None, effort=form.get("effort") or None
+            )
+        except SessionError as error:
+            return PlainTextResponse(str(error), status_code=409)
+        sessions.use(pull.id, started.id)
+        return JSONResponse({"session": started.id}) if _wants_json(request) else _done(request)
+
     @app.get("/pr/{pr_id}/status")
     def pr_status(request: Request, pr_id: str):
         """Where a pull request stands, for the strip over its panels in the desktop window.
@@ -478,37 +494,70 @@ def create_app(
         """What a pull request's Claude tab offers to switch to: its sessions, newest first, with `current` the one
         it shows ("" for the page that starts or connects one). And the other pull requests that have the current
         one too, which the tab warns of: a session on several is carried on in one terminal for all of them.
+
+        A review started here is described by how it was started; a session of yours from elsewhere, by the
+        name Claude Code gives it; a blank session, by the name you gave it in Claude Code or here. A name can
+        describe a sensitive pull request's flaw, so while those are masked it is left out for a session on
+        one, or whose folder, branch or name mentions an advisory. Each says when it was last worked in: when
+        its transcript was last written, or its record's latest time.
         """
         lists = sessions.store.by_pr()
+        listed = lists.get(pr_id, [])
         now = clock() if clock else datetime.now(timezone.utc)
         live = terminals.live()
-        views = [describe(session, now, in_terminal=session.id in live) for session in lists.get(pr_id, ())]
-        others = [listed_for for listed_for, listed in lists.items()
-                  if listed_for != pr_id and current and any(session.id == current for session in listed)]
+        show_sensitive = wants_sensitive(request)
+        views = [describe(session, now, in_terminal=session.id in live) for session in listed]
+        others = [listed_for for listed_for, listed_there in lists.items()
+                  if listed_for != pr_id and current and any(session.id == current for session in listed_there)]
+        conn = open_db()
+        try:
+            marks = ", ".join("?" for _ in others)
+            rows = conn.execute(
+                f"SELECT id, repo, number, title, is_sensitive FROM pull_requests WHERE tracked = 1 AND id IN ({marks}) "
+                "ORDER BY repo, number", others,
+            ).fetchall() if others else []
+            sensitive = set() if show_sensitive else {row[0] for row in conn.execute("SELECT id FROM pull_requests WHERE is_sensitive = 1")}
+        finally:
+            conn.close()
         shared = []
-        if others:
-            show_sensitive = wants_sensitive(request)
-            conn = open_db()
-            try:
-                marks = ", ".join("?" for _ in others)
-                rows = conn.execute(
-                    f"SELECT id, repo, number, title, is_sensitive FROM pull_requests WHERE tracked = 1 AND id IN ({marks}) "
-                    "ORDER BY repo, number", others,
-                ).fetchall()
-            finally:
-                conn.close()
-            for row in rows:
-                masked = bool(row["is_sensitive"]) and not show_sensitive
-                shared.append({
-                    "id": row["id"],
-                    "ref": "A sensitive pull request" if masked else f"{row['repo']}#{row['number']}",
-                    "title": "" if masked else row["title"] or "",
-                })
+        for row in rows:
+            masked = bool(row["is_sensitive"]) and not show_sensitive
+            shared.append({
+                "id": row["id"],
+                "ref": "A sensitive pull request" if masked else f"{row['repo']}#{row['number']}",
+                "title": "" if masked else row["title"] or "",
+            })
+        in_claude = sessions.as_claude_has_them([session.id for session in listed])
+        worked = {
+            session.id: short_age(max(session.worked_at, in_claude[session.id].last_at if session.id in in_claude else ""), now)
+            for session in listed
+        }
+        names = {}
+        for record in listed:
+            local = in_claude.get(record.id)
+            if record.profile == BLANK:
+                name = (local.named if local else None) or record.name      # renamed in Claude Code, or as named here
+            elif record.profile:
+                continue                      # a review started here, described by how it was started
+            else:
+                name = local.title if local else None
+            if not name:
+                continue
+            said = " ".join(part for part in (local.cwd if local else None, local.branch if local else None, name) if part).casefold()
+            on_sensitive = record.is_sensitive or any(
+                listed_for in sensitive for listed_for, listed_there in lists.items()
+                if any(session.id == record.id for session in listed_there)
+            )
+            if show_sensitive or not (on_sensitive or "ghsa" in said):
+                names[record.id] = name
         chosen = next((view for view in views if view.id == current), None)
         return {
             "pr": pr_id,
             "sessions": views,
             "current": chosen,
+            "names": names,
+            "worked": worked,
+            "can_start": config.sessions.notes_dir is not None,     # a review or a blank session, as well as connecting one
             "shared": shared,
             # Another of its sessions is waiting on you: the picker says so while it is shut.
             "others_need_you": any(view.needs_you for view in views if view.id != current),
@@ -516,15 +565,14 @@ def create_app(
 
     @app.get("/pr/{pr_id}/claude", response_class=HTMLResponse)
     def claude_panel(request: Request, pr_id: str):
-        """The Claude panel's page for starting a review or connecting a session you have.
+        """The Claude panel of a pull request with no review to show: start one, or connect a session you have.
 
-        A pull request with none shows it in its Claude panel; one with sessions, when you ask
-        for it from the panel's list of them, which it also offers, to go back to one.
+        Once it has one, the panel's list of sessions offers the same, in dialogs of its own.
         """
         data = load_detail(request, pr_id)
         if data is None:
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
-        return templates.TemplateResponse(request, "claude.html", {"detail": data, "picker": picker(request, pr_id, "")})
+        return templates.TemplateResponse(request, "claude.html", {"detail": data})
 
     @app.get("/pr/{pr_id}/claude/picker", response_class=HTMLResponse)
     def claude_picker(request: Request, pr_id: str):
@@ -695,11 +743,13 @@ def create_app(
                 "pr_id": pr_id,
                 "first_pass": session.is_active,
                 "ref": "Sensitive pull request" if masked else ref,
-                "title": "" if masked or row is None else row["title"] or "",
-                "tracked": row is not None,
                 "theme": config.sessions.terminal_theme,
                 "also_in_desktop": sessions.also_in_desktop(session.id),
                 "picker": picker(request, pr_id, session.id) if row is not None else None,
+                "blank": session.profile == BLANK,
+                # For the panel's dialogs that start a review or a blank session, or connect one you have.
+                "launch": launch_options(config),
+                "blank_name": "" if masked or row is None else claude.blank_name(row["repo"], row["number"]),
             },
         )
         response.headers["Content-Security-Policy"] = TERMINAL_CSP

@@ -1,5 +1,7 @@
 """The web app's side of Claude review sessions, with Claude Code itself faked."""
 
+import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -423,7 +425,7 @@ def test_the_claude_tab_lists_its_sessions_and_the_ways_to_start_or_connect_anot
     client, world = site
     first, second = two_reviews(client, world)
     page = client.get(f"/session/{first.id}/terminal", params={"pr": "PR2"}).text
-    assert "/static/picker.js?v=" in page
+    assert "/static/claude-panel.js?v=" in page
     picker = picker_of(page)
     assert f'data-pr="PR2" data-session="{first.id}"' in picker
     # The one on show is named on the button, with how it was started; the list has both, newest first.
@@ -433,21 +435,53 @@ def test_the_claude_tab_lists_its_sessions_and_the_ways_to_start_or_connect_anot
     assert listed == [second.id, first.id]
     assert f'href="/session/{second.id}/terminal?pr=PR2"' in picker
     assert picker.count('aria-current="true"') == 1 and f'data-pick="{first.id}" data-pick-pr="PR2" aria-current="true"' in picker
-    assert 'href="/pr/PR2/claude#start" data-pick-new="start">+ Start a new review…' in picker
-    assert 'href="/pr/PR2/claude#connect" data-pick-new="connect">⇄ Connect a session you have…' in picker
+    # A state is named only for a session doing something or waiting on you: the one opened says nothing.
+    assert ">Review ready</span>" in picker and ">Opened</span>" not in picker
+    # Three ways to add one, each a dialog of the page's own.
+    assert 'data-open-dialog="review-dialog">+ New review…' in picker
+    assert 'data-open-dialog="blank-dialog">+ Blank session…' in picker
+    assert 'data-open-dialog="connect-dialog">⇄ Connect a session you have…' in picker
     assert "shared-flag" not in picker                     # on no other pull request
+    for dialog in ("review-dialog", "blank-dialog", "connect-dialog"):
+        assert f'<dialog id="{dialog}" class="dialog' in page
+    review = page.split('<dialog id="review-dialog"')[1].split("</dialog>")[0]
+    assert '<form method="post" action="/pr/PR2/session" data-start class="start">' in review
+    blank = page.split('<dialog id="blank-dialog"')[1].split("</dialog>")[0]
+    assert '<form method="post" action="/pr/PR2/blank" data-start class="start">' in blank
+    assert 'placeholder="Work on openedx-core#2"' in blank
+    assert '<option value="opus" selected>opus</option>' in blank and '<option value="high" selected>high</option>' in blank
+    connect = page.split('<dialog id="connect-dialog"')[1].split("</dialog>")[0]
+    assert 'id="q"' in connect and 'id="local-sessions"' in connect
+    assert picker_of(page) not in page.split("</header>")[1]          # the dialogs are not part of the list, which is redrawn
 
-    # The page that starts or connects one has the list too, to go back to one.
-    start = client.get("/pr/PR2/claude").text
-    assert "No Claude session for this pull request yet." not in start
-    assert "Start another review" in start and 'id="start-review"' in start and 'id="connect-session"' in start
-    # Neither part is named as the list asks for it: the browser would take the keyboard from the box it goes to.
-    assert 'id="start"' not in start and 'id="connect"' not in start
-    assert 'data-session=""' in picker_of(start) and "Start or connect a session" in picker_of(start)
+    # The page a pull request with no session has is only that: it has no list.
+    assert "<div class=\"picker\"" not in client.get("/pr/PR2/claude").text
     # And the list alone, for the pages to keep it current.
     alone = client.get("/pr/PR2/claude/picker", params={"session": second.id}).text
     assert f'data-session="{second.id}"' in alone and alone.count("data-pick=") == 2
     assert client.get("/pr/NOPE/claude/picker").status_code == 404
+
+
+def test_a_blank_session_is_started_from_its_dialog_and_goes_by_its_name(site):
+    client, world = site
+    asked = {**FETCH, "Accept": "application/json"}
+    answer = client.post("/pr/PR2/blank", data={"name": "Draft the fix", "model": "sonnet", "effort": "low"}, headers=asked)
+    session = only_session(world)
+    assert answer.json() == {"session": session.id}
+    assert (session.name, session.model, session.effort, session.state) == ("Draft the fix", "sonnet", "low", "finished")
+    # Its Claude tab shows it, as for a review you start.
+    assert client.get("/pr/PR2/status").json()["review"] == session.id
+    picker = picker_of(client.get(f"/session/{session.id}/terminal", params={"pr": "PR2"}).text)
+    assert '<span class="picker-how">Draft the fix</span>' in picker and '<span class="choice-how">Draft the fix</span>' in picker
+    assert ">Blank session</span>" not in picker                 # nothing to say of its state: it waits for you
+    # One without a name goes by the one it was given.
+    client.post("/pr/PR2/blank", headers=asked)
+    assert '<span class="choice-how">Work on openedx-core#2</span>' in client.get("/pr/PR2/claude/picker").text
+    # Not while a first pass of the pull request runs, nor for one not tracked.
+    client.post("/pr/PR2/session", headers=FETCH)
+    refused = client.post("/pr/PR2/blank", headers=FETCH)
+    assert refused.status_code == 409 and "first pass is over" in refused.text
+    assert client.post("/pr/NOPE/blank", headers=FETCH).status_code == 404
 
 
 def test_a_session_waiting_on_you_shows_on_the_list_while_another_is_in_front(site, tmp_path):
@@ -456,6 +490,56 @@ def test_a_session_waiting_on_you_shows_on_the_list_while_another_is_in_front(si
     picker = picker_of(client.get(f"/session/{first.id}/terminal", params={"pr": "PR2"}).text)
     # The newer review is ready and you have not opened it: the list's button says another needs you.
     assert 'class="picker-now others-need-you"' in picker
+
+
+def test_a_session_of_yours_from_elsewhere_goes_by_the_name_claude_code_gives_it(site, tmp_path):
+    from .test_sessions import MINE, a_transcript
+
+    client, world = site
+    a_transcript(world, tmp_path, MINE)
+    worked = datetime(2030, 1, 1, 9, 5, tzinfo=timezone.utc).timestamp()      # its transcript was last written 3h ago
+    os.utime(world.transcripts[MINE], (worked, worked))
+    client.post("/pr/PR2/connect", data={"session": MINE}, headers=FETCH)
+    client.post("/pr/PR2/session", headers=FETCH)
+    started = next(session for session in world.manager.store.all() if session.id != MINE)
+    world.finish(started.id)
+    picker = picker_of(client.get(f"/session/{MINE}/terminal", params={"pr": "PR2"}).text)
+    # Its name is on the button and in the list: the first thing you asked in it, with nothing better to go by.
+    summary = picker.split("<summary")[1].split("</summary>")[0]
+    assert '<span class="picker-how">Open a pull request for it.</span>' in summary
+    mine = picker.split(f'data-pick="{MINE}"')[1].split("</a>")[0]
+    assert '<span class="choice-how">Open a pull request for it.</span>' in mine
+    # When it was last worked in, by its transcript, not when it began two days ago; and its ID, kept apart from a long name.
+    assert f'<span class="choice-when">last worked in 3h ago · {MINE[:8]}</span>' in mine
+    assert 'title="Open a pull request for it. You connected it here.' in mine and "A session of yours, with claude-opus-5-5." in mine
+    # A review started here is still described by how it was started. With no transcript to go by, its record says when.
+    theirs = picker.split(f'data-pick="{started.id}"')[1].split("</a>")[0]
+    assert '<span class="choice-how">Full review, with opus at high effort</span>' in theirs
+    assert f'<span class="choice-when">last worked in 5m ago · {started.id[:8]}</span>' in theirs
+    # A name you give it in Claude Code takes the place of what you asked.
+    with world.transcripts[MINE].open("a") as handle:
+        handle.write(json.dumps({"type": "custom-title", "customTitle": "Cache the course outline", "sessionId": MINE}) + "\n")
+    assert '<span class="choice-how">Cache the course outline</span>' in client.get("/pr/PR2/claude/picker", params={"session": MINE}).text
+
+
+def test_the_name_of_a_session_on_a_sensitive_pull_request_is_masked_like_everything_else(site, tmp_path):
+    from .test_sessions import MINE, THEIRS, a_transcript
+
+    client, world = site
+    a_transcript(world, tmp_path, MINE)
+    client.post("/pr/PR2/connect", data={"session": MINE}, headers=FETCH)
+    client.post("/pr/PR4/connect", data={"session": MINE}, headers=FETCH)        # on a sensitive one as well
+    a_transcript(world, tmp_path, THEIRS)
+    with world.transcripts[THEIRS].open("a") as handle:
+        handle.write(json.dumps({"type": "custom-title", "customTitle": "Patch GHSA-abcd-1234 in the parser", "sessionId": THEIRS}) + "\n")
+    client.post("/pr/PR2/connect", data={"session": THEIRS}, headers=FETCH)      # on PR2 alone, but named for an advisory
+    masked = client.get("/pr/PR2/claude/picker", params={"session": MINE}).text
+    assert "Open a pull request for it." not in masked and "ghsa" not in masked.lower()
+    assert masked.count('<span class="choice-how">A session of yours, with claude-opus-5-5</span>') == 2
+    client.cookies.set("show_sensitive", "1")
+    shown = client.get("/pr/PR2/claude/picker", params={"session": MINE}).text
+    assert '<span class="choice-how">Open a pull request for it.</span>' in shown
+    assert '<span class="choice-how">Patch GHSA-abcd-1234 in the parser</span>' in shown
 
 
 def test_a_session_on_several_pull_requests_is_flagged_with_a_way_to_each(site, tmp_path):
