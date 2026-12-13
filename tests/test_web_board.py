@@ -782,3 +782,18 @@ def test_sync_now_is_a_picture_with_its_name_for_the_pointer_and_screen_readers(
     button = bar.split('<form method="post" action="/sync" data-sync>')[1].split("</form>")[0]
     assert '<button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">' in button
     assert '<svg class="icon icon-sync"' in button and ">Sync now<" not in button     # a picture, not words
+
+
+def test_your_part_names_what_you_are_doing_on_each(tmp_path):
+    """Reviewing someone else's pull request, developing your own, or watching one you have a hand in."""
+    config = parse_config({}, base_dir=tmp_path)
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR1", CORE, 1, title="Theirs, for me to review", reviewRequests=ASKED), "review-requested:@me")
+    github.add_pr(pr_node("PR2", CORE, 2, title="Mine", viewerDidAuthor=True, author={"login": "me"}), "author:@me")
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    app = create_app(config, sync_manager=SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None),
+                     background_sync=False, watch_sessions=False, allowed_hosts=("testserver",), clock=lambda: NOW)
+    part = TestClient(app).get("/").text.split("<h2>Your part</h2>")[1].split("</ul>")[0]
+    assert sorted(re.findall(r'>([A-Z][a-z]+) <span class="count">1</span>', part)) == ["Developing", "Reviewing"]
+    assert "Yours" not in part

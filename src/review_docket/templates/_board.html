@@ -14,7 +14,7 @@
 
     <h2>Your part</h2>
     <ul class="plain">
-      {% set role_names = {"reviewer": "Reviewing", "author": "Yours", "watching": "Watching"} %}
+      {% set role_names = {"reviewer": "Reviewing", "author": "Developing", "watching": "Watching"} %}
       {% for facet in board.facets.role %}
       <li><a href="{{ link(role=None if filters.role == facet.value else facet.value) }}"{% if filters.role == facet.value %} aria-current="true"{% endif %}>{{ role_names[facet.value] }} <span class="count">{{ facet.count }}</span></a></li>
       {% endfor %}
