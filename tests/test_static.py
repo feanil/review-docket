@@ -164,6 +164,15 @@ def test_in_the_desktop_window_an_ended_session_stays_in_its_tab_saying_so():
     assert 'leave("This session has moved to the Claude desktop app"' in moved
 
 
+def test_a_link_claude_printed_is_the_desktop_windows_to_route_and_a_new_tab_in_a_browser():
+    follow = TERMINAL_SCRIPT.split("function follow(address) {")[1].split("\n  }\n")[0]
+    assert 'if (target.protocol !== "https:" && target.protocol !== "http:") return;' in follow     # web addresses only
+    asked = 'location.assign(`/shell/link?${new URLSearchParams({ id: body.dataset.pr || "", url: target.href })}`);'
+    assert asked in follow and follow.index("if (inDesktop) {") < follow.index(asked)
+    assert follow.index(asked) < follow.index('window.open(target.href, "_blank", "noopener");')
+    assert "linkHandler: { activate: (_event, address) => follow(address) }" in TERMINAL_SCRIPT
+
+
 def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
     """While a review's first pass runs there is no terminal to join: the page shows the pass instead."""
     assert "/first-pass?at=${passAt}" in TERMINAL_SCRIPT

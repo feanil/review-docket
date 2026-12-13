@@ -115,6 +115,7 @@ ROW_PATH = "/shell/row"            # show a pull request beside the list, with o
 TABS_PATH = "/shell/tabs"          # which review a pull request has, and so what its Claude panel shows
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 BAR_PATH = "/shell/bar"            # the list's top bar is this tall, in these colours: the strip over the panels matches it
+LINK_PATH = "/shell/link"          # a link clicked in a Claude terminal: to the pull request's GitHub tab, or your browser
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of the panels, as base64
 SIZES = re.compile(r"<Sizes>[^<]*</Sizes>")                     # the sizes of the places, in that record
@@ -198,6 +199,17 @@ def same_site(url: str, base: str) -> bool:
     return (there.scheme, there.hostname, there.port) == (here.scheme, here.hostname, here.port)
 
 
+def of_pull_request(url: str, pull: str) -> bool:
+    """Say whether `url` is a page of the pull request at `pull` on GitHub: the pull request itself, or a page
+    under it, such as its files, its commits, or one comment. The owner and repository go by any case, as on GitHub."""
+    there, home = urlparse(url), urlparse(pull)
+    on_github = ("github.com", "www.github.com")
+    if there.scheme != "https" or there.hostname not in on_github or home.hostname not in on_github or there.port not in (None, 443):
+        return False
+    path, base = there.path.rstrip("/").lower(), home.path.rstrip("/").lower()
+    return bool(base) and (path == base or path.startswith(base + "/"))
+
+
 def may_show(url: str, base: str) -> bool:
     """Say whether a page may ask for `url` in a pane: GitHub itself, or a page of this app."""
     there = urlparse(url)
@@ -270,7 +282,8 @@ class AppPage(QWebEnginePage):
         self._home = home          # the path of the page it was made for
 
     def createWindow(self, _kind):  # noqa: N802
-        # A link that asks for a new tab, such as one Claude printed. It opens in the pane for odds and ends.
+        # A link that asks for a new tab. It opens in the pane for odds and ends. (A link Claude printed asks the
+        # window where it goes instead: see DocketWindow.follow_link.)
         return self._window.open_other().page()
 
     def acceptNavigationRequest(self, url, _kind, is_main_frame):  # noqa: N802
@@ -392,6 +405,8 @@ class DocketWindow(QMainWindow):
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
         # The session each pull request's Claude panel shows. One with no review offers to start one there.
         self.review: dict[str, str] = {}
+        # Where each pull request is on GitHub, as the server says it, to tell a link to it from any other.
+        self.addresses: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
@@ -952,7 +967,10 @@ class DocketWindow(QMainWindow):
         url = urlparse(address)
         asked = {name: values[-1] for name, values in parse_qs(url.query, keep_blank_values=True).items()}
         row = asked.get("id", "")[:300]
-        if url.path == BAR_PATH:
+        if url.path == LINK_PATH:
+            if asker is not None:
+                self.follow_link(row, asked.get("url", ""))
+        elif url.path == BAR_PATH:
             if asker is None:
                 self._list_bar_said(asked.get("said"))      # only the list's own bar counts
         elif url.path == CHANGED_PATH:
@@ -976,6 +994,50 @@ class DocketWindow(QMainWindow):
             )
             if news and asker is not None:
                 self._pass_on(asker)              # a review started, or a session connected, from a pane: the list should know
+
+    def follow_link(self, row: str, address: str) -> None:
+        """Follow a link clicked in a pull request's Claude terminal.
+
+        A link to the pull request on GitHub, or to any page of it (its files, its commits, one
+        comment), goes to its GitHub panel, which comes to the front. Anything else opens in your
+        usual browser: the panels are this pull request's, and another page would take its GitHub
+        panel from it. Only web addresses are followed. Where the pull request is comes from the
+        server; if it has not said yet, it is asked, and the link is followed once it answers.
+        """
+        target = QUrl(address[:8000])
+        if not target.isValid() or target.scheme() not in ("http", "https") or not target.host():
+            return
+        if row and row not in self.addresses:
+            request = QNetworkRequest(QUrl(f"{self.base}/pr/{quote(row, safe='')}/status"))
+            request.setTransferTimeout(5_000)
+            reply = self.network.get(request)
+            reply.finished.connect(lambda: self._address_came(reply, row, target))
+            return
+        self._follow(row, target)
+
+    def _address_came(self, reply: QNetworkReply, row: str, target: QUrl) -> None:
+        """Note where a pull request is, as the server said, and follow the link that was waiting on it.
+
+        Should the server not say, the link is taken for one to somewhere else, and opens in your browser.
+        """
+        reply.deleteLater()
+        status = None
+        if reply.error() == QNetworkReply.NetworkError.NoError:
+            try:
+                status = json.loads(bytes(reply.readAll().data()).decode("utf-8"))
+            except ValueError:
+                status = None
+        if isinstance(status, dict) and isinstance(status.get("github"), str):
+            self.addresses[row] = status["github"]
+        self._follow(row, target)
+
+    def _follow(self, row: str, target: QUrl) -> None:
+        address = target.toString()
+        pull = self.addresses.get(row, "")
+        if row and pull and of_pull_request(address, pull):
+            self.show_row(row, FIRST_PANEL, address=address, exact=True)
+        else:
+            QDesktopServices.openUrl(target)
 
     def close_row(self) -> None:
         """Close every pane of the pull request on show, and go back to what was shown before it.
@@ -1183,6 +1245,8 @@ class DocketWindow(QMainWindow):
         if not isinstance(status, dict):
             return
         self._show_status(status)
+        if isinstance(status.get("github"), str):
+            self.addresses[row] = status["github"]       # for telling a link to it from any other
         if isinstance(status.get("review"), str):
             self.learn(row, status["review"])
 

@@ -309,6 +309,9 @@ def test_a_pull_requests_standing_is_there_for_the_strip_over_its_panels(site):
     assert standing["reason"] == "Your review was requested; you have not started."
     assert standing["times"].startswith("? | ") and standing["said"].startswith("Waiting for an unknown time, last updated")
     assert standing["review"] == ""
+    # Where it is on GitHub, for the window to tell a link to it from any other. Only the window reads this.
+    assert standing["github"] == "https://github.com/openedx/openedx-core/pull/2"
+    assert client.get("/pr/PR4/status").json()["github"] == "https://github.com/openedx/openedx-core-ghsa-1234-abcd/pull/1"
     # A review that has started is the one its Claude panel shows.
     client.post("/pr/PR2/session", data={"profile": "quick"}, headers=FETCH)
     assert client.get("/pr/PR2/status").json()["review"] == only_session(world).id

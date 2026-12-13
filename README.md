@@ -427,6 +427,11 @@ use slash commands and skills.
   to the Claude desktop app, where it carries on. The pull request's details have the same
   button, and can also open a session in the desktop app without a terminal first. Do not have a
   session open in both at once: each would write to the same transcript.
+- **Links Claude prints go where they belong.** In the desktop window, a link to the pull
+  request or any page of it on GitHub (its files, its commits, one comment) brings its GitHub
+  panel to the front, at that page; any other link, other pull requests and other GitHub pages
+  included, opens in your usual browser. The links you can click are the ones Claude Code marks
+  as links; an address that is only text is not one. In a browser, a link opens in a new tab.
 - **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
   it, Ctrl+W and F5 included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
   selected, and Ctrl+Shift+V pastes. Click the list to use its keys again.

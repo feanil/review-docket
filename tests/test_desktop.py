@@ -238,6 +238,28 @@ def test_same_site_compares_scheme_host_and_port():
     assert not may_show("javascript:alert(1)", "http://127.0.0.1:8642")
 
 
+@needs_qt
+def test_a_page_of_a_pull_request_is_told_from_anywhere_else():
+    from review_docket.desktop import of_pull_request
+
+    pull = "https://github.com/openedx/openedx-core/pull/978"
+    for inside in (
+        pull, pull + "/", pull + "/files", pull + "/files#diff-0123abcd", pull + "#issuecomment-55", pull + "?w=1",
+        pull + "/commits/abc123", "https://github.com/OpenEdX/OpenEdX-Core/pull/978/checks", "https://www.github.com/openedx/openedx-core/pull/978",
+    ):
+        assert of_pull_request(inside, pull), inside
+    for outside in (
+        "https://github.com/openedx/openedx-core/pull/9780", "https://github.com/openedx/openedx-core/pull/97",
+        "https://github.com/openedx/openedx-core/pull/979/files", "https://github.com/openedx/openedx-core/issues/978",
+        "https://github.com/openedx/openedx-core", "https://github.com/openedx/openedx-core/commit/abc123",
+        "https://github.com/openedx/other/pull/978", "http://github.com/openedx/openedx-core/pull/978",
+        "https://github.com.evil.example/openedx/openedx-core/pull/978", "https://github.com:8443/openedx/openedx-core/pull/978",
+        "https://docs.openedx.org/", "not a url",
+    ):
+        assert not of_pull_request(outside, pull), outside
+    assert not of_pull_request(pull, "") and not of_pull_request(pull, "https://example.com/openedx/openedx-core/pull/978")
+
+
 def a_window(tmp_path, **options):
     from review_docket.desktop import DocketWindow
 
@@ -298,6 +320,22 @@ def wait_for(condition, most_ms: int = 5000) -> bool:
             return True
         QTest.qWait(20)
     return condition()
+
+
+def offline(window):
+    """Keep a window's pages from fetching anything but this app's own: a test that sends a pane to GitHub fetches nothing there.
+
+    Returns the interceptor, which must be kept for as long as the window is.
+    """
+    from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+
+    class Offline(QWebEngineUrlRequestInterceptor):
+        def interceptRequest(self, info):  # noqa: N802 (Qt's naming)
+            info.block(info.requestUrl().host() not in ("127.0.0.1", "localhost"))
+
+    guard = Offline()
+    window.profile.setUrlRequestInterceptor(guard)
+    return guard
 
 
 def has_keyboard(window, widget) -> bool:
@@ -1793,6 +1831,76 @@ def test_a_claude_panel_is_a_terminal_beside_github_started_only_once_it_is_seen
         assert window.tab() == "claude" and window.view() is view
     finally:
         window.release()
+
+
+@needs_qt
+def test_a_link_clicked_in_a_terminal_goes_to_the_github_tab_if_it_is_the_pull_requests_and_to_the_browser_if_not(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    opened = []
+    monkeypatch.setattr(desktop.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    pull = "https://github.com/openedx/openedx-core/pull/1"
+    window = a_window(tmp_path)
+    guard = offline(window)
+    try:
+        window.addresses["PR1"] = pull                   # as the server says it, with where the pull request stands
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        click = asking(window.panes[CLAUDE].page(), qt)
+
+        # A page of the pull request: its GitHub tab comes to the front, at that page.
+        assert click("link", id="PR1", url=pull + "/files#diff-0123") is False
+        assert (window.row, window.tab()) == ("PR1", "github") and opened == []
+        assert window.view().url().toString() == pull + "/files#diff-0123"
+        assert CLAUDE in window.panes                    # the terminal is left as it was, behind
+        # Anywhere else, GitHub's other pages included: your usual browser, and nothing beside the list moves.
+        window.show_row("PR1", "claude")
+        for elsewhere in ("https://docs.openedx.org/en/latest/", "https://github.com/openedx/openedx-core/pull/2",
+                          "https://github.com/openedx/openedx-core/commit/abc123"):
+            click("link", id="PR1", url=elsewhere)
+        assert opened == ["https://docs.openedx.org/en/latest/", "https://github.com/openedx/openedx-core/pull/2",
+                          "https://github.com/openedx/openedx-core/commit/abc123"]
+        assert (window.row, window.tab()) == ("PR1", "claude") and "(other)" not in window.panes
+        # Nothing but web addresses is followed, and only a pane's page may ask: the list has its own links.
+        for nothing in ("file:///etc/passwd", "javascript:alert(1)", "", "mailto:someone@example.com"):
+            click("link", id="PR1", url=nothing)
+        asking(window.list.page())("link", id="PR1", url="https://docs.openedx.org/")
+        assert len(opened) == 3
+    finally:
+        window.release()
+        del guard
+
+
+@needs_qt
+def test_a_link_clicked_before_the_window_knows_where_the_pull_request_is_waits_for_the_server(qt, tmp_path, listening, monkeypatch):
+    from review_docket import desktop
+    from review_docket.desktop import DocketWindow
+
+    opened = []
+    monkeypatch.setattr(desktop.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    pull = "https://github.com/openedx/openedx-core/pull/1"
+    port = listening({"tracked": True, "lane": "their_turn", "lane_title": "Their turn", "reason": "Waiting on the author.",
+                      "times": "2h", "said": "Waiting on someone else for 2 hours", "review": SESSION, "github": pull})
+    window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    guard = offline(window)
+    try:
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        assert wait_for(lambda: window.addresses.get("PR1") == pull)      # the strip's own asking says it too
+        window._status_soon.stop()                       # and nothing asks again while the test runs
+        window.addresses.clear()                         # as if the strip had not heard back yet
+        window.answer(f"{window.base}/shell/link?id=PR1&url={pull}/files", CLAUDE)
+        assert window.tab() == "claude"                  # not before the server has said
+        assert wait_for(lambda: window.tab() == "github")
+        assert window.view().url().toString() == pull + "/files" and window.addresses["PR1"] == pull
+        # A server that cannot say: the link is taken for one to somewhere else.
+        window.base = "http://127.0.0.1:9"
+        other = "https://github.com/openedx/openedx-core/pull/2"
+        window.answer(f"{window.base}/shell/link?id=PR2&url={other}", CLAUDE)
+        assert wait_for(lambda: opened == [other]) and "PR2" not in window.addresses
+    finally:
+        window.release()
+        del guard
 
 
 @needs_qt

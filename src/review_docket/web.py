@@ -456,7 +456,10 @@ def create_app(
 
         Its lane and why, and how long it has waited and since anyone acted, as its row says
         them; none of it is masked on a row. And the review its Claude panel shows, if it has
-        one: the window learns it here even while the list, which also says, is put away.
+        one: the window learns it here even while the list, which also says, is put away. And
+        its address on GitHub, which the window needs to tell a link to it from any other. The
+        window shows it nowhere, so it is given even while the pull request is masked; its
+        GitHub panel goes there in any case.
         """
         data = load_detail(request, pr_id)
         if data is None:
@@ -466,7 +469,7 @@ def create_app(
         review = view.session.id if view.session is not None and view.session.can_show else ""
         return JSONResponse({
             "tracked": True, "lane": view.lane, "lane_title": LANE_TITLES[view.lane], "reason": view.status.reason,
-            "times": short, "said": said, "review": review,
+            "times": short, "said": said, "review": review, "github": safe_url(data.row["url"]) or "",
         })
 
     @app.get("/pr/{pr_id}/claude", response_class=HTMLResponse)

@@ -357,7 +357,8 @@
     return true;
   });
 
-  // A link Claude printed. GitHub belongs beside the list; in a browser, a tab will do.
+  // A link Claude printed. In the desktop window, the window decides where it goes: a page of this
+  // pull request to its GitHub tab, anything else to your usual browser. In a browser, a tab will do.
   function follow(address) {
     let target;
     try {
@@ -366,6 +367,10 @@
       return;
     }
     if (target.protocol !== "https:" && target.protocol !== "http:") return;
+    if (inDesktop) {
+      location.assign(`/shell/link?${new URLSearchParams({ id: body.dataset.pr || "", url: target.href })}`);
+      return;
+    }
     window.open(target.href, "_blank", "noopener");
   }
 
