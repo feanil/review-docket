@@ -62,7 +62,7 @@ def test_the_script_has_each_part_the_pages_rely_on():
                  "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
     for name in ("askWindow", "showSession", "say", "ask", "send", "localItem", "refreshLocal", "openDialog", "noteUsed", "refresh",
-                 "postDraft", "removeHere"):
+                 "postDraft", "removeHere", "showOther"):
         assert re.search(rf"\bfunction {name}\(", PANEL_SCRIPT), name
 
 
@@ -234,6 +234,17 @@ def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
     # What Claude says and does is put on the page as text.
     draw = TERMINAL_SCRIPT.split("function drawEntry(entry) {")[1].split("\n  }\n")[0]
     assert "textContent" in draw and "innerHTML" not in draw
+
+
+def test_a_reviews_model_and_effort_are_shown_and_sent_only_for_other():
+    """A profile says its own model and effort. Other, whose value is no profile, needs both chosen."""
+    other = PANEL_SCRIPT.split("function showOther(form) {")[1].split("\n  }\n")[0]
+    assert 'const other = form.querySelector(\'select[name="profile"]\')?.value === "";' in other
+    assert "label.hidden = !other;" in other and "field.disabled = !other;" in other      # put away, and not sent
+    assert 'if (form && event.target.name === "profile") showOther(form);' in PANEL_SCRIPT
+    assert 'for (const form of document.querySelectorAll("form[data-start]")) showOther(form);' in PANEL_SCRIPT
+    # Hidden, a label stays hidden: the form's labels are laid out as grids otherwise.
+    assert ".start label[hidden] { display: none; }" in (STATIC / "app.css").read_text()
 
 
 def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_in_its_place():

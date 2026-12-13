@@ -183,10 +183,22 @@ def test_model_and_effort_can_be_chosen_for_one_review(world):
     assert world.launched[0]["prompt"].startswith("Look at https://github.com/acme/widgets/pull/7 in ")
 
 
+def test_another_model_and_effort_are_the_default_profiles_review_with_both_chosen(world):
+    session = world.manager.start(PR, model="sonnet", effort="low")
+    command = world.launched[0]["command"]
+    assert command[command.index("--model") + 1] == "sonnet"
+    assert command[command.index("--effort") + 1] == "low"
+    recorded = world.get(session.id)
+    assert (recorded.profile, recorded.profile_label) == ("review", "Full review")
+
+
 @pytest.mark.parametrize("choice, message", [
     ({"profile": "nope"}, "no review profile"),
-    ({"model": "opus; rm -rf /"}, "model name"),
-    ({"effort": "extreme"}, "Effort must be"),
+    ({"model": "opus; rm -rf /", "effort": "high"}, "model name"),
+    ({"model": "opus", "effort": "extreme"}, "Effort must be"),
+    # Another model and effort are chosen together: one without the other is not a choice.
+    ({"model": "sonnet"}, "Choose both a model and an effort"),
+    ({"effort": "low"}, "Choose both a model and an effort"),
 ])
 def test_refuses_choices_it_does_not_understand(world, choice, message):
     with pytest.raises(SessionError, match=message):

@@ -399,6 +399,7 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .said p { margin-top: 0.3rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); max-width: 70ch; }
 .start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; }
 .start label { display: grid; gap: 0.15rem; color: var(--ink-3); font-size: 0.93rem; }
+.start label[hidden] { display: none; }
 .start select { color: var(--ink); font-size: 1rem; max-width: 16rem; }
 code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.93em; }
 

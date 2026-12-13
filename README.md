@@ -327,7 +327,7 @@ so the most a hostile comment can do is misplace its own pull request.
 Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Review**
 button. It opens a short list of the ways to start a review: your default profile first,
 then your other profiles, then **Another model or effort**, which leads to the pull
-request's Claude panel, where you can choose all three yourself. Choosing one:
+request's Claude panel, where you can choose a model and effort yourself. Choosing one:
 
 1. checks the pull request out, in a clone of the app's own under `var/`;
 2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
@@ -561,10 +561,10 @@ request, or one for a session on another machine, finds nothing.
 
 In the desktop window, a pull request with no session to show still has a **Claude** panel.
 It offers three things, as any pull request's Claude panel does in dialogs from its list of
-sessions: a form to start a review with any profile, model and effort; **Blank session…**,
-which opens the same dialog as the list's to start a [blank session](#blank-sessions); and a
-list of your Claude Code sessions on this machine, the 20 most recently worked in, newest
-first, to connect one. What each is for shows when the pointer rests on its heading. The
+sessions: a form to start a review with any profile, or with a model and effort you choose
+(see [Profiles](#profiles)); **Blank session…**, which opens the same dialog as the list's to
+start a [blank session](#blank-sessions); and a list of your Claude Code sessions on this
+machine, the 20 most recently worked in, newest first, to connect one. What each is for shows when the pointer rests on its heading. The
 list keeps itself current while you look at it: a session you start or work in elsewhere
 comes to the top within a few seconds. The search box above it narrows the list as you type,
 to the sessions with every word you give in their name, folder, branch or ID, and it looks
@@ -637,8 +637,10 @@ connecting it there by hand.
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
 to use, and how the unattended first pass treats permissions. `config.example.toml`
-documents every setting. The Claude panel's **New review** lets you pick a profile, and
-override its model and effort, for one review.
+documents every setting. The Claude panel's review form lists your profiles, each with
+its model and effort. For one review with another model and effort, choose **Other model and
+effort…** and then both of them: it is your default profile's review, its prompt, skills and
+permissions, with the model and effort you chose.
 
 ### Cost
 

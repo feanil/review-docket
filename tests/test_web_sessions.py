@@ -137,17 +137,20 @@ def test_starting_a_review_moves_the_pull_request_to_your_turn(site):
     assert "1 of 2 pull requests" in client.get("/?session=1").text
 
 
-def test_the_form_can_choose_a_profile_model_and_effort(site):
+def test_the_form_starts_a_profiles_review_or_the_default_one_with_another_model_and_effort(site):
     client, world = site
-    sent = client.post("/pr/PR2/session", content="profile=quick&model=sonnet&effort=xhigh", headers=FETCH)
-    assert sent.status_code == 204
+    # A profile is all it sends: its model and effort are the profile's.
+    assert client.post("/pr/PR2/session", content="profile=quick", headers=FETCH).status_code == 204
     command = world.launched[0]["command"]
-    assert command[command.index("--model") + 1] == "sonnet"
-    assert command[command.index("--effort") + 1] == "xhigh"
-    # Blank choices mean "as the profile says".
-    client.post("/pr/PR4/session", content="profile=quick&model=&effort=", headers=FETCH)
+    assert (command[command.index("--model") + 1], command[command.index("--effort") + 1]) == ("haiku", "low")
+    # Other sends no profile, and a model and effort, both: the default profile's review with those.
+    assert client.post("/pr/PR4/session", content="profile=&model=sonnet&effort=xhigh", headers=FETCH).status_code == 204
     command = world.launched[1]["command"]
-    assert command[command.index("--model") + 1] == "haiku"
+    assert (command[command.index("--model") + 1], command[command.index("--effort") + 1]) == ("sonnet", "xhigh")
+    assert {session.profile for session in world.manager.store.all()} == {"quick", "review"}
+    # One without the other is refused, with why.
+    refused = client.post("/pr/PR4/session", content="profile=&model=sonnet&effort=", headers=FETCH)
+    assert refused.status_code == 409 and "Choose both a model and an effort" in refused.text
 
 
 def test_refusals_come_back_as_a_sentence_for_the_page_to_show(site):
@@ -347,6 +350,15 @@ def test_a_claude_panel_with_no_review_offers_to_start_one_or_a_blank_session_or
     assert 'id="claude-start" data-id="PR2"' in page and "No Claude session for this pull request yet." in page
     assert '<form method="post" action="/pr/PR2/session" data-start class="start">' in page
     assert '<option value="review" selected>Full review (opus, high)</option>' in page
+    # The profiles, each with what it uses, and then Other, for a model and effort of your own: both, and only then.
+    review = page.split('action="/pr/PR2/session"')[1].split("</form>")[0]
+    about = "The Full review profile&#39;s review, with the model and effort you choose"
+    assert f'<option value="" title="{about}">Other model and effort…</option>\n    </select>' in review
+    for name in ("model", "effort"):
+        field = review.split(f'<select name="{name}"')[0].rsplit("<label", 1)[1] + review.split(f'<select name="{name}"')[1].split("</select>")[0]
+        assert f' data-other title="{about}" hidden>' in field and field.count(" required disabled>") == 1
+        assert '<option value="" disabled selected>Choose…</option>' in field
+    assert "As the profile says" not in page
     assert "Or connect a session you already have" in page and 'id="local-sessions"' in page
     # A blank session comes between the two, in the same dialog as the terminal's page opens from its list.
     order = [page.index(mark) for mark in ('id="start-heading"', 'id="blank-heading"', 'id="connect-heading"')]

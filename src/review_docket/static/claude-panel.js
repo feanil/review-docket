@@ -64,6 +64,21 @@
 
   // ------------------------------------------------- starting a review or a blank session
 
+  // A review's model and effort are chosen only for Other, which needs both. With a profile they are put away,
+  // and not sent: the profile says them.
+  function showOther(form) {
+    const other = form.querySelector('select[name="profile"]')?.value === "";
+    for (const label of form.querySelectorAll("[data-other]")) {
+      label.hidden = !other;
+      for (const field of label.querySelectorAll("select")) field.disabled = !other;
+    }
+  }
+  document.addEventListener("change", (event) => {
+    const form = event.target.closest?.("form[data-start]");
+    if (form && event.target.name === "profile") showOther(form);
+  });
+  for (const form of document.querySelectorAll("form[data-start]")) showOther(form);     // as a page brought back left it
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     if (!form.matches("form[data-start]")) return;

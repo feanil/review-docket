@@ -534,10 +534,16 @@ class SessionManager:
         return self.config.sessions.notes_dir is not None
 
     def start(self, pr: PullRequest, *, profile: str | None = None, model: str | None = None, effort: str | None = None) -> Session:
-        """Record a new review session and begin preparing it. Returns at once."""
+        """Record a new review session and begin preparing it. Returns at once.
+
+        With no `profile`, it is the default profile's review; a model and effort chosen for it come together,
+        both or neither, as the Claude panel's Other asks for them.
+        """
         settings = self.config.sessions
         if not self.enabled:
             raise SessionError("Set notes_dir under [sessions] in config.toml to start reviews from here.")
+        if not profile and bool(model) != bool(effort):
+            raise SessionError("Choose both a model and an effort for another model and effort, or choose a profile.")
         chosen = settings.profile(profile)
         if chosen is None:
             raise SessionError(f"There is no review profile called {profile!r}.")

@@ -107,32 +107,36 @@
       <button type="submit" class="choice"><span class="choice-name">{{ profile.label }}</span><span class="choice-how">{{ profile.model }}, {{ profile.effort }}</span></button>
     </form>
     {% endfor %}
-    <a class="choice choice-more" href="/pr/{{ row.id }}/claude" target="_blank" rel="noopener" data-claude title="Choose the profile, model and effort yourself, in this pull request's Claude tab">Another model or effort…</a>
+    <a class="choice choice-more" href="/pr/{{ row.id }}/claude" target="_blank" rel="noopener" data-claude title="Choose another model and effort, in this pull request's Claude tab">Another model or effort…</a>
   </div>
 </details>
 {% endif %}
 {% if row.cost %}<span class="cost" title="{{ row.cost_detail }}">{{ row.cost }}</span>{% endif %}
 {%- endmacro %}
 
-{# The form that starts a review of a pull request with any profile, model and effort. `mark` is how the
-   page's script knows it: data-async in the details, which redraw; data-start in the Claude panel, which
-   goes on to show the review it started. #}
+{# The form that starts a review of a pull request: with one of the profiles, each named with its model and effort,
+   or with Other, the default profile's review with a model and effort you choose, both of them. The model and
+   effort are there only for Other: claude-panel.js shows them, and lets them be sent, once it is chosen. `mark` is
+   how the page's script knows the form: data-start in the Claude panel, which goes on to show the review it started. #}
 {% macro start_form(pr_id, launch, again=False, mark="data-async") -%}
+{% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
+{% set about = "The " ~ default.label ~ " profile's review, with the model and effort you choose" %}
 <form method="post" action="/pr/{{ pr_id }}/session" {{ mark }} class="start">
   <label>Profile
     <select name="profile">
       {% for profile in launch.profiles %}<option value="{{ profile.name }}"{% if profile.name == launch.default_profile %} selected{% endif %}>{{ profile.label }} ({{ profile.model }}, {{ profile.effort }})</option>{% endfor %}
+      <option value="" title="{{ about }}">Other model and effort…</option>
     </select>
   </label>
-  <label>Model
-    <select name="model">
-      <option value="">As the profile says</option>
+  <label data-other title="{{ about }}" hidden>Model
+    <select name="model" required disabled>
+      <option value="" disabled selected>Choose…</option>
       {% for model in launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
     </select>
   </label>
-  <label>Effort
-    <select name="effort">
-      <option value="">As the profile says</option>
+  <label data-other title="{{ about }}" hidden>Effort
+    <select name="effort" required disabled>
+      <option value="" disabled selected>Choose…</option>
       {% for effort in launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
     </select>
   </label>
