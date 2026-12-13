@@ -100,6 +100,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from . import launcher
 
@@ -774,8 +775,11 @@ class DocketWindow(QMainWindow):
             self._tell_list()
 
     def _tab_choosing(self, area) -> None:
-        """A tab is about to come to the front of its place. The keyboard lets go of the one it covers, if it has it."""
-        if self._arranging:
+        """A tab is about to come to the front of its place. The keyboard lets go of the one it covers, if it has it.
+
+        A place that has been deleted can still say so as it goes, with nothing left to ask about: see _watch_area.
+        """
+        if self._arranging or not isValid(area):
             return
         going = area.currentDockWidget()
         # Gone already: the tab in front was dragged out of its place. The one that comes forward in its
@@ -795,7 +799,7 @@ class DocketWindow(QMainWindow):
         """
         follows, self._keyboard_follows = self._keyboard_follows, False
         left, self._left = self._left is area, None
-        if self._arranging:
+        if self._arranging or not isValid(area):
             return
         dock = area.currentDockWidget()
         panel = dock.property("panel") if dock is not None else None
@@ -815,7 +819,12 @@ class DocketWindow(QMainWindow):
             self.view().setFocus()
 
     def _watch_area(self, area) -> None:
-        """Follow a place the panels can be in: which of its tabs is in front, and drags of the whole place by its strip."""
+        """Follow a place the panels can be in: which of its tabs is in front, and drags of the whole place by its strip.
+
+        A place the docking library has deleted, such as one emptied by a drag or left behind by another
+        pull request's arrangement, can still say its front tab changed after Qt has let go of it. What it
+        says then is ignored: asking it anything would fail.
+        """
         area.currentChanging.connect(lambda _index, area=area: self._tab_choosing(area))
         area.currentChanged.connect(lambda _index, area=area: self._tab_chosen(area))
         strip = area.titleBar()

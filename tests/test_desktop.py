@@ -824,6 +824,31 @@ def test_no_tab_can_be_closed_by_a_button_or_a_middle_click(qt, tmp_path):
 
 
 @needs_qt
+def test_a_place_that_has_been_deleted_saying_its_tab_changed_is_ignored(qt, tmp_path):
+    """The docking library can still say a place's front tab changed after the place has been deleted."""
+    import PySide6QtAds as ads
+    from PySide6.QtTest import QTest
+    from shiboken6 import isValid
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1", "details")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        QTest.qWait(50)
+        gone = window.docks["details"].dockAreaWidget()
+        window.dock_manager.addDockWidgetTabToArea(window.docks["details"], window.docks["github"].dockAreaWidget())
+        QTest.qWait(50)                                  # emptied, and deleted once the event loop turns
+        assert not isValid(gone)
+        before = (window.current, list(window.panes))
+        window._tab_choosing(gone)
+        window._tab_chosen(gone)
+        assert (window.current, list(window.panes)) == before
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_a_tab_brought_to_the_front_is_the_pane_in_front_and_takes_the_keyboard_from_the_one_it_covers(qt, tmp_path):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
