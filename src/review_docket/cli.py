@@ -244,6 +244,8 @@ def run_match(
     print(f"Looking through {len(yours)} Claude sessions on this machine for {len(without)} pull requests that have none{again}.")
     judged = without | {pr_id for _, pr_id in earlier}
     found = matching.find(pulls, judged, yours, read or matching.transcript_reader())
+    unlinked = manager.store.unlinked()             # taken off one pull request's list: they stay off that one
+    found = [match for match in found if (match.session.id, match.pull.id) not in unlinked]
     connected: list[matching.Match] = []
     changed: list[matching.Match] = []
     for match in found:
@@ -283,8 +285,8 @@ def run_match(
         print("Nothing was connected (--dry-run). Run it again without --dry-run to connect them.")
     else:
         print(
-            "Each says in its details that it was matched. Take a wrong one off with \"Remove from this list\" there;"
-            " a session taken off is not matched again."
+            "Each says in its Claude tab's \u22ef menu that it was matched. Take a wrong one off with"
+            " \"Remove from this PR's list\" there; a session taken off is not matched again."
         )
     return 0
 

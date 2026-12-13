@@ -1,0 +1,30 @@
+{# The session on show in a pull request's Claude panel: what it has cost so far, and a ⋯ menu that says the rest of
+   what is known of it (where it stands, how it was set up, its cost worked out, why it failed or its review was not
+   posted, what Claude said at the end of its first pass) above what can be done with it now and then. Drawn again
+   with the list of sessions, as both change. What names a sensitive pull request is hidden while those are masked. #}
+{% set current = picker.current %}
+<div id="session-extras" class="session-extras">
+{% if current %}
+  {% if current.cost %}<span class="term-cost" title="{{ current.cost_detail }}">{{ current.cost }}</span>{% endif %}
+  <details class="session-menu">
+    <summary title="More about this session, and what can be done with it" aria-label="More about this session">⋯</summary>
+    <div class="picker-menu">
+      <div class="session-facts">
+        <p>{{ current.sentence }}</p>
+        <p class="fine">{{ current.how }}. Started {{ current.started }} ago.</p>
+        {% if current.cost_detail %}<p class="fine">Cost: {{ current.cost_detail }}</p>{% endif %}
+        {% if current.error %}<p class="session-error">{% if picker.masked %}It failed. The reason is hidden while masked.{% else %}{{ current.error }}{% endif %}</p>{% endif %}
+        {% if current.note and not picker.masked %}<p class="fine">{{ current.note }}</p>{% endif %}
+        {# Why a review was not posted can name files, so it is hidden with the rest. #}
+        {% if current.post_note %}<p class="{{ 'fine' if current.posted else 'session-error' }}">{% if picker.masked and not current.posted %}Its review was not posted to GitHub. The reason is hidden while masked.{% else %}{{ current.post_note }}{% endif %}</p>{% endif %}
+        {% if current.summary and not picker.masked %}<details class="said"><summary>What Claude said at the end of the first pass</summary><p>{{ current.summary }}</p></details>{% endif %}
+      </div>
+      <p class="menu-error" role="alert" hidden></p>
+      {% if current.can_post %}<button type="button" class="choice" data-post="{{ current.id }}" title="Posts the review Claude drafted to the pull request as a pending review. Only you can see it until you submit it on GitHub.">{{ "Post again as a pending review" if current.posted else "Post as a pending review" }}</button>{% endif %}
+      <button type="button" class="choice" data-move title="End the session here and carry on in the Claude desktop app"{% if not current.can_open %} hidden{% endif %}>Move to desktop app</button>
+      <button type="button" class="choice" data-end title="End the session here. It is kept, and can be resumed here or in the desktop app."{% if not current.can_open %} hidden{% endif %}>End session</button>
+      {% if current.can_remove %}<button type="button" class="choice" data-remove="{{ current.id }}" title="Takes it off this pull request's list. Other pull requests it is on keep it. The Claude session and its notes are kept.">Remove from this PR's list</button>{% endif %}
+    </div>
+  </details>
+{% endif %}
+</div>

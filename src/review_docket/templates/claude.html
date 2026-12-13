@@ -3,9 +3,11 @@
 {% set view = detail.view %}
 {% block title %}Claude | {{ view.ref }} | Review Docket{% endblock %}
 {% block body_attributes %} class="solo"{% endblock %}
+{% block scripts %}<script src="/static/claude-panel.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block body %}
-{# A pull request's Claude panel in the desktop window, while it has no review to show: start one, or
-   connect a Claude Code session you already have. Once it has one, the panel shows that instead. #}
+{# A pull request's Claude panel in the desktop window while it has no review to show: start one, or connect a
+   Claude Code session you already have. Once it has one, the panel shows that instead, and its list of sessions
+   offers the same in dialogs of its own. #}
 <p id="notice" class="notice" role="alert" hidden></p>
 <main class="page claude-start" id="claude-start" data-id="{{ view.id }}">
   <header class="detail-head">

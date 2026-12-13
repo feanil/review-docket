@@ -101,10 +101,11 @@ def test_the_terminal_page_names_the_session_and_starts_nothing(site):
     assert page.status_code == 200
     html = page.text
     assert f'data-session="{session.id}"' in html and 'data-pr="PR2"' in html
-    assert "<title>Claude: openedx/openedx-core#2</title>" in html and "Add a cache" in html
-    assert 'href="/pr/PR2/github"' in html                                  # the way to the pull request itself
+    assert "<title>Claude: openedx/openedx-core#2</title>" in html
+    # Its bar is one line: the session, in the list of the pull request's sessions, and the ways out.
+    assert 'class="term-what"' not in html and "Add a cache" not in html and '<div class="picker" id="picker"' in html
     assert 'class="term term-dark"' in html                                 # dark unless the configuration says light
-    for asset in ("vendor/xterm/xterm.js", "vendor/xterm/addon-fit.js", "vendor/xterm/xterm.css", "terminal.js", "app.css"):
+    for asset in ("vendor/xterm/xterm.js", "vendor/xterm/addon-fit.js", "vendor/xterm/xterm.css", "terminal.js", "claude-panel.js", "app.css"):
         assert f"/static/{asset}?v=" in html, asset
     assert "data-move" in html and "data-end" in html and "Resume here" in html
     assert "desktop app has this session too" not in html
@@ -133,7 +134,8 @@ def test_the_terminal_page_masks_a_sensitive_pull_request_like_the_list_does(sit
     assert "ghsa" not in masked and "Secret fix" not in masked
     client.post("/sensitive", data={"show": "1"}, headers=FETCH)
     shown = client.get(f"/session/{secret.id}/terminal").text
-    assert "openedx-core-ghsa-1234-abcd#1" in shown and "Secret fix for the parser" in shown
+    assert "<title>Claude: openedx/openedx-core-ghsa-1234-abcd#1</title>" in shown
+    assert 'placeholder="Work on openedx-core-ghsa-1234-abcd#1"' in shown          # what a blank session would go by
 
 
 def test_there_is_no_terminal_page_for_what_is_not_a_session(site):
@@ -171,8 +173,8 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
         row = client.get("/").text
         assert f'data-terminal="{session.id}"' in row and "in-terminal" in row
         assert "It is running in a terminal here." in row
-        listed = client.get("/pr/PR2/sessions").text
-        assert "Show terminal" in listed and "Move to desktop app" in listed and "End terminal" in listed
+        menu = client.get("/pr/PR2/claude/picker", params={"session": session.id}).text
+        assert "in-terminal" in menu and ">Move to desktop app<" in menu and ">End session<" in menu
 
         # The page's own button ends it. The page is told, and the session is kept.
         assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204
@@ -351,6 +353,22 @@ def test_removing_a_session_ends_its_terminal(site):
     assert terminals.live() == frozenset()
 
 
+def test_removing_a_session_from_one_list_keeps_its_terminal_while_another_has_it(site):
+    client, world, terminals, session = site
+    world.manager.store.link(session.id, "PR4", "review")
+    with socket(client, session.id) as ws:
+        ws.send_json({"type": "start", "cols": 100, "rows": 30})
+        ws.receive_json()
+        read_until(ws, b"ready at")
+        process = terminals.get(session.id).process
+        assert client.post(f"/session/{session.id}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
+        assert process.poll() is None and terminals.live() == frozenset({session.id})
+        assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [session.id]
+        assert client.post(f"/session/{session.id}/remove", data={"pr": "PR4"}, headers=FETCH).status_code == 204
+        assert process.poll() is not None and world.manager.store.get(session.id) is None
+    assert terminals.live() == frozenset()
+
+
 def test_the_app_ends_its_terminals_when_it_stops(site):
     client, _, terminals, session = site
     with client:                                                # starts the app, and stops it on the way out
@@ -378,20 +396,27 @@ def test_a_review_has_its_claude_tab_from_the_moment_it_starts(plain_site):
     # The row's control leads to the review's own page. That is what gives it a Claude tab in the window.
     row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert f'data-terminal="{session.id}"' in row and "Reviewing" in row and "as Claude works" in row
-    running = client.get("/pr/PR2/sessions").text
-    assert f'data-terminal="{session.id}"' in running and ">Watch<" in running and "Open in terminal" not in running
+    assert 'class="term term-dark first-pass"' in client.get(f"/session/{session.id}/terminal").text
 
     world.finish(session.id)
-    finished = client.get("/pr/PR2/sessions").text
-    assert ">Watch<" not in finished and "Open in terminal" in finished
+    row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
+    assert "Opens it in a terminal beside the list." in row
+    assert 'class="term term-dark"' in client.get(f"/session/{session.id}/terminal").text
 
 
-def test_a_review_that_never_began_has_no_claude_tab(plain_site):
+def test_a_review_that_never_began_says_why_in_its_claude_tab(plain_site):
     client, world = plain_site
     world.checkout_error = "`git fetch` failed"
     client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
     row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
-    assert "data-terminal" not in row and "Failed" in row
+    assert f'data-terminal="{session.id}"' in row and "Failed" in row and "Shows it beside the list." in row
+    # Its page is the one that shows a first pass, which goes on to say how it ended: here, why it never began.
+    page = client.get(f"/session/{session.id}/terminal").text
+    assert 'class="term term-dark first-pass"' in page and "data-stop" in page.split("Stop</button>")[0].split("<button")[-1]
+    assert page.split("data-stop")[1].split(">Stop<")[0].endswith(" hidden")      # there is nothing to stop
+    told = first_pass(client, session.id)
+    assert (told["active"], told["state"], told["openable"], told["error"]) == (False, "failed", False, "`git fetch` failed")
 
 
 def test_the_page_of_a_running_review_shows_its_first_pass_and_a_way_to_stop_it(plain_site):
@@ -431,7 +456,7 @@ def test_the_first_pass_is_shown_as_it_goes_and_says_when_it_is_over(plain_site)
     world.finish(session.id)
     over = first_pass(client, session.id, later["at"])
     assert not over["active"] and over["state"] == "finished" and over["openable"] and over["entries"] == []
-    assert over["status"] == "Review ready · $1.50"
+    assert over["status"] == "Review ready"         # what it cost is in the bar beside it, not said again here
     # A place to go on from that makes no sense is the start.
     assert len(client.get(f"/session/{session.id}/first-pass?at=-4").json()["entries"]) == 2
     assert len(client.get(f"/session/{session.id}/first-pass?at=soon").json()["entries"]) == 2

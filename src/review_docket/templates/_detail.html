@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, start_form %}
+{% from "_parts.html" import court %}
 {% set view = detail.view %}
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}">
@@ -49,19 +49,6 @@
     </div>
     {% endif %}
     {% if status.notes %}<p class="standing-notes">{% for note in status.notes %}<span class="tag{% if note in ('checks failing', 'merge conflicts') %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}</p>{% endif %}
-  </section>
-
-  <section class="claude-panel" aria-label="Claude review">
-    <h2>Claude review</h2>
-    <div id="session-list" data-pr="{{ view.id }}">
-    {% include "_sessions.html" %}
-    </div>
-    {% if not detail.launch.enabled %}
-    <p class="fine">To start reviews from here, set <code>notes_dir</code> under <code>[sessions]</code> in config.toml.</p>
-    {% else %}
-    {{ start_form(view.id, detail.launch, again=detail.sessions | length > 0) }}
-    <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. Watch it beside the list as Claude works; when it finishes, the same place carries the session on in a terminal. It can be moved to the Claude desktop app from there.</p>
-    {% endif %}
   </section>
 
   <dl class="facts">

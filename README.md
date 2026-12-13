@@ -55,8 +55,8 @@ begin with, in this order, with GitHub in front:
 | Panel | What it shows |
 |---|---|
 | GitHub | The pull request's page on GitHub. |
-| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). |
-| Details | Where it stands and why, Claude's reading, its review sessions, and its recent activity. Reviews are started here. |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](#watching-the-first-pass) and [Carrying a review on](#carrying-a-review-on) below. Before it has one, the panel offers to start one, or to connect a session you already have: see [Connecting a session you have](#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](#several-sessions-on-one-pull-request) and [Blank sessions](#blank-sessions). |
+| Details | Where it stands and why, Claude's reading, and its recent activity. Its Claude sessions are the Claude panel's. |
 
 No panel can be closed, and every pull request has all three. To read the code and talk to
 Claude at once, drag Claude's tab out beside GitHub, and drag the divider between them to share
@@ -118,7 +118,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 
 - **The keys bring a panel to the front.** With the list in focus, `g` shows the selected row
   with its GitHub panel in front, `c` with its Claude panel in front (and the keyboard in it:
-  its terminal, or the offer to start or connect a session), and `d` with its details in front.
+  the terminal of the session it showed you last, or the offer to start or connect a session),
+  and `d` with its details in front.
   Moving up and down the list with `j` and `k` does not change what is on the right; `Enter`
   does, with the panel you were last in at the front.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
@@ -326,7 +327,7 @@ so the most a hostile comment can do is misplace its own pull request.
 Set `notes_dir` under `[sessions]` in `config.toml` and every row gains a **Review**
 button. It opens a short list of the ways to start a review: your default profile first,
 then your other profiles, then **Another model or effort**, which leads to the pull
-request's details, where you can choose all three yourself. Choosing one:
+request's Claude panel, where you can choose all three yourself. Choosing one:
 
 1. checks the pull request out, in a clone of the app's own under `var/`;
 2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
@@ -374,10 +375,10 @@ to, and submit or discard.
   was meant for.
 - **One pending review at a time.** GitHub allows you one per pull request. If you already
   have one there, the app leaves it alone and says so; submit or discard it, then choose
-  **Post as a pending review** in the pull request's details.
+  **Post as a pending review** in the session's ⋯ menu, at the end of the Claude panel's bar.
 - **Changing it afterwards.** Edit the pending review on GitHub, or ask Claude in the
   terminal to change the file, discard the pending review on GitHub, and post again from
-  the details.
+  the ⋯ menu.
 - **A profile that asks for no review posts nothing.** A prompt that never mentions
   `{review_file}` leaves no file, and nothing is posted. `post_reviews = false` under
   `[sessions]` stops the posting altogether and leaves the button.
@@ -386,14 +387,16 @@ to, and submit or discard.
 
 | On the row | Meaning |
 |---|---|
-| Checking out, Reviewing | The first pass is under way. Click it to watch. It can be stopped there or from the pull request's details. |
+| Checking out, Reviewing | The first pass is under way. Click it to watch, and to stop it if you want. |
 | Review ready | The first pass finished, and you have not opened it. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
 | Input needed | Claude finished a turn while you were not looking at its terminal. It clears once you have the terminal in front of you. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Opened, Stopped, Failed | Nothing is waiting. A failed session says why in the pull request's details. |
+| Opened, Stopped, Failed | Nothing is waiting. Click a failed one for why. |
 
-A dot before the label means the session is running in a terminal here now.
+A dot before the label means the session is running in a terminal here now. Beside the button
+is what all the pull request's sessions have cost together: "$3.20" as Claude Code reported it,
+"~$3.20" where some of it is estimated. A session on several pull requests counts toward each.
 
 ### Carrying a review on
 
@@ -417,7 +420,7 @@ use slash commands and skills.
 - **The session keeps running when you look elsewhere.** Switching to another row, or
   bringing another tab in front of the terminal, hides it and nothing more. Reloading it, or
   its pane being closed to make room, joins the same process again. It ends when you choose
-  **End session**, when Claude Code exits, or when the app does. In the desktop window the
+  **End session** in its ⋯ menu, when Claude Code exits, or when the app does. In the desktop window the
   Claude tab stays, and says the session has ended there, with **Resume here** and **Open in
   desktop app**. After **Move to desktop app** it says the session has moved, with the same two.
 - **A Claude panel in a place of its own resumes the session** when its pull request is opened
@@ -425,11 +428,11 @@ use slash commands and skills.
   until you bring it to the front. Keep it among the tabs if you do not want that.
 - **A second review of the same pull request** takes the first one's place on the row and
   in the Claude panel, unless the first has a terminal open: then the panel stays with the
-  one you are in. The details list every review, each with its own way into a terminal.
-- **One place at a time.** **Move to desktop app** ends the terminal and hands the session
-  to the Claude desktop app, where it carries on. The pull request's details have the same
-  button, and can also open a session in the desktop app without a terminal first. Do not have a
-  session open in both at once: each would write to the same transcript.
+  one you are in. The panel's list of sessions has both. See
+  [Several sessions on one pull request](#several-sessions-on-one-pull-request).
+- **One place at a time.** **Move to desktop app**, in the session's ⋯ menu, ends the terminal
+  and hands the session to the Claude desktop app, where it carries on. Do not have a session
+  open in both at once: each would write to the same transcript.
 - **Links Claude prints go where they belong.** In the desktop window, a link to the pull
   request or any page of it on GitHub (its files, its commits, one comment) brings its GitHub
   panel to the front, at that page; any other link, other pull requests and other GitHub pages
@@ -443,6 +446,77 @@ use slash commands and skills.
 - **Dark by default.** Claude Code colors its text for a dark or a light terminal, by its
   own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
   `[sessions]`.
+
+### Several sessions on one pull request
+
+A pull request can have as many Claude sessions as you like: reviews started here, blank
+sessions, sessions GitHub names, and sessions you connect. Its Claude panel shows one at a
+time. The bar over the terminal is one line: the list of them, as wide as the line allows,
+then what the session on show has cost, and its ⋯ menu.
+
+- **The list's button names the session on show**, and how many sessions the pull request
+  has. Choose it for the list of them, newest first, each with what it is, when it was last
+  worked in, and the start of its ID. Choose one and the panel shows it instead. In a browser,
+  the terminal's window does the same. While another of the sessions is waiting on you, the
+  count is in your theme's highlight color.
+- **A session's state is named only when there is something to say**: Reviewing, Checking
+  out, Claude working, Input needed, Review ready, Check on Claude, Failed or Stopped. One
+  with nothing waiting says nothing; a dot before it means its terminal is running here.
+- **What a session is**: for a review started here, how it was started ("Full review, with
+  claude-fable-5-2 at high effort"). For a blank session, the name you gave it. For a session
+  of yours from elsewhere, found on GitHub, connected or matched, the name Claude Code gives
+  it: the one you gave it with `/rename`, else Claude's summary of it, else the first thing you
+  asked. While sensitive pull requests are masked, a session on one, or whose folder, branch or
+  name mentions an advisory (`ghsa`), says only how it was set up ("A session of yours").
+- **The panel remembers the session you last had in front of you**, and shows it again when
+  you come back to the pull request, the next day included. A session you start or connect
+  counts as one you had in front of you. The row's button in the list still shows the session
+  that matters most (see the table above), which can be another: click it and the panel shows
+  that one, and remembers it.
+- **Add another from the panel.** The list ends with **New review…**, **Blank session…** and
+  **Connect a session you have…**. Each opens a dialog over the terminal: the same choices as
+  the Claude panel has for a review, a name, model and effort for a blank session (see below), and the
+  searchable list of your sessions for connecting one (see
+  [Connecting a session you have](#connecting-a-session-you-have)). What you start or connect
+  takes the panel's place at once. Esc, or Cancel, leaves the terminal as it was.
+- **A session on other pull requests too is flagged.** Beside the button, an amber **⚠ Also on
+  2 other PRs** opens the list of them. Choose one to carry the same session on in that pull
+  request's Claude panel. It is one session in one terminal: what you type in one is in all.
+- **The bar ends with what the session on show has cost, and its ⋯ menu.** The cost is
+  "$1.84" as Claude Code reported it, or "~$2.10" where some of it is estimated; rest the
+  pointer on it for how it was worked out. The menu opens with what is known of the session:
+  where it stands, how it was set up, its cost worked out, why it failed or its review was not
+  posted, and what Claude said at the end of its first pass. Under that are what you do with it
+  now and then: **Post as a pending review** (for a review that drafted one), **Move to desktop
+  app**, **End session**, and **Remove from this PR's list**. While a first pass runs, the bar
+  has **Stop** instead. A review that never began is shown in the panel too, to say why.
+- **Remove from this PR's list**, in the ⋯ menu, takes a session off that pull request's list only.
+  Every other pull request it is on keeps it. Nothing that finds sessions brings it back to
+  the one you took it off, neither GitHub naming it there nor `review-docket match`; connecting
+  it there by hand does. A session taken off the last list it is on is forgotten, and its
+  terminal ended.
+
+### Blank sessions
+
+A blank session is Claude Code for a pull request with nothing asked of it: no profile, no
+prompt, no first pass. Use one for anything that is not a review, such as having Claude draft
+changes to a pull request you are reviewing. Start one from the Claude panel's list of
+sessions, with **Blank session…**.
+
+- **It has what a review has to work with.** The app checks the pull request out as it does for
+  a review, and Claude Code starts in your notes folder with the checkout's files to read,
+  change and run. As with a review, nothing else is taken from the checkout: not the hooks,
+  skills or settings in its `.claude` folder.
+- **It starts in the terminal, waiting for you**, once the checkout is ready. Claude Code asks
+  before anything that needs your permission, as it always does; nothing runs unattended.
+- **Its name** is the one you give it in the dialog, or "Work on widgets#7". It goes by that
+  here and in Claude's own lists. Rename it with `/rename` in the session and the list follows.
+- **Its model and effort** are the default profile's unless you choose others.
+- **It shares the review's checkout.** It cannot start while a review's first pass of the same
+  pull request runs, and a later review leaves a checkout with changes in it as it found them,
+  and says so. Changes Claude makes there are yours to commit and push, or to discard.
+- **It cannot go to the desktop app** until you have asked it something here: until then
+  Claude Code has no record of it to hand over.
 
 ### Sessions found on GitHub
 
@@ -468,18 +542,20 @@ ran before, with the model its transcript names. A name copied from someone else
 request, or one for a session on another machine, finds nothing.
 
 - **One session can belong to several pull requests.** A session that opened a whole stack
-  is listed under each of them, as is a review started here that a later review names.
+  is listed under each of them, as is a review started here that a later review names. Its
+  Claude panel flags it: see [Several sessions on one pull request](#several-sessions-on-one-pull-request).
 - **A found session is a session in hand**, as a review started here is, wherever it was
   named: in your own pull request's description, or in a review of yours, submitted or
   pending.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
-- **Removing it from the list** keeps it off, though the pull request still names it.
+- **Removing it from a pull request's list** keeps it off that one, though the pull request
+  still names it.
 
 ### Connecting a session you have
 
 In the desktop window, a pull request with no review to show still has a **Claude** panel.
-It offers two things: the same form as the details, to start a review, and a list of your
+It offers two things, as any pull request's Claude panel does in dialogs from its list of sessions: a form to start a review with any profile, model and effort, and a list of your
 Claude Code sessions on this machine, the most recently worked in first, to connect one.
 The list keeps itself current while you look at it: a session you start or work in
 elsewhere comes to the top within a few seconds. The search box above it narrows the list as
@@ -542,25 +618,25 @@ Each match is a review of the pull request or work on it, and the command says w
   while the session has been worked in lately. Being on the pull request's branch does not
   make a session work: a reviewer checks the branch out to try it.
 
-A matched session is marked **Your session** in the pull request's details, which say it was
-"matched to this pull request from what the session says", and, for work, "as work on it, not
-a review of it". Each run judges the sessions it matched before again, and changes one whose
-kind it now judges otherwise. To undo a wrong match, choose **Remove from this list** there: a
-session you took off the list is not matched again, by this or anything else but your
-connecting it by hand.
+A matched session's ⋯ menu, in the pull request's Claude panel, says it was "matched to this
+pull request from what the session says", and, for work, "as work on it, not a review of it".
+Each run judges the sessions it matched before again, and changes one whose kind it now judges
+otherwise. To undo a wrong match, choose **Remove from this PR's list** there: a session you
+took off a pull request's list is not matched to it again, by this or anything else but your
+connecting it there by hand.
 
 ### Profiles
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
 to use, and how the unattended first pass treats permissions. `config.example.toml`
-documents every setting. The pull request's details let you pick a profile, and override
-its model and effort, for one review.
+documents every setting. The Claude panel's **New review** lets you pick a profile, and
+override its model and effort, for one review.
 
 ### Cost
 
 The first pass reports its exact cost when it ends, as Claude Code computes it. While it
 runs, and for any turns you take later, in a terminal or in the desktop app, the figure is an estimate from
-token counts and list prices, and is marked "about". Prices for current models are built
+token counts and list prices, and is marked with a "~". Prices for current models are built
 in; add or correct one under `[prices]`. `max_budget_usd` on a profile stops a first pass
 that reaches that amount.
 

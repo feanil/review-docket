@@ -200,7 +200,8 @@ def test_the_command_connects_the_sessions_that_match_and_says_why(tmp_path, mon
     assert cli.run_match(config, conn, dry_run=False, show_sensitive=True, manager=manager) == 0
     said = capsys.readouterr().out
     assert "Connected 3 sessions to 3 pull requests:" in said and "openedx/openedx-core-ghsa-1234-abcd#1  Secret fix" in said
-    assert 'Take a wrong one off with "Remove from this list" there' in said
+    assert "Each says in its Claude tab's \u22ef menu that it was matched." in said
+    assert 'Take a wrong one off with "Remove from this PR\'s list" there' in said
     by_pr = manager.store.by_pr()
     assert {pr_id: [found.id for found in found_for] for pr_id, found_for in by_pr.items()} == {"PR3": [ONE], "PR4": [TWO], "PR5": [FIVE]}
     assert [by_pr[pr_id][0].found_in for pr_id in ("PR3", "PR4", "PR5")] == [MATCHED, WORKED, WORKED]

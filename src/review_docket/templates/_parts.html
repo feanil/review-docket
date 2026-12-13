@@ -74,18 +74,19 @@
 </form>
 {%- endmacro %}
 
-{# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser. #}
-{% macro terminal_link(session, classes, text, title) -%}
-<a class="{{ classes }}" href="/session/{{ session.id }}/terminal" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
+{# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser.
+   `pr` is the pull request whose session it is there: a session can be on several. #}
+{% macro terminal_link(session, classes, text, title, pr) -%}
+<a class="{{ classes }}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
 {%- endmacro %}
 
-{# The row's way into Claude: start a review, watch one, or open the session. #}
+{# The row's way into Claude: start a review, or show the session that matters most in its Claude tab: as Claude
+   works, in a terminal, or, for one that never began, why. The cost beside it is all its sessions' together. #}
 {% macro session_control(row, launch) -%}
 {% set session = row.session %}
-{% if session and session.can_show %}
-{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ (" Shows it beside the list." if session.in_terminal else " Opens it in a terminal beside the list." if session.can_open else " Shows it beside the list as Claude works.")) }}
-{% elif session %}
-<a class="claude claude-{{ session.kind }}" href="/pr/{{ row.id }}" data-detail data-tab="details" title="{{ session.sentence }}">{{ session.label }}</a>
+{% if session %}
+{% set where = " Opens it in a terminal beside the list." if session.can_open and not session.in_terminal else " Shows it beside the list as Claude works." if session.kind in ("preparing", "running") else " Shows it beside the list." %}
+{{ terminal_link(session, "claude claude-" ~ session.kind ~ (" in-terminal" if session.in_terminal else ""), session.label, session.sentence ~ where, row.id) }}
 {% elif launch.enabled %}
 {# The button opens a short list of the ways to start a review: the usual one first, then the others. #}
 <details class="review-menu">
@@ -103,11 +104,11 @@
       <button type="submit" class="choice"><span class="choice-name">{{ profile.label }}</span><span class="choice-how">{{ profile.model }}, {{ profile.effort }}</span></button>
     </form>
     {% endfor %}
-    <a class="choice choice-more" href="/pr/{{ row.id }}" data-detail data-tab="details" title="Choose the profile, model and effort yourself, in this pull request's details">Another model or effort…</a>
+    <a class="choice choice-more" href="/pr/{{ row.id }}/claude" target="_blank" rel="noopener" data-claude title="Choose the profile, model and effort yourself, in this pull request's Claude tab">Another model or effort…</a>
   </div>
 </details>
 {% endif %}
-{% if session and session.cost %}<span class="cost" title="{{ session.cost_detail }}">{{ session.cost }}</span>{% endif %}
+{% if row.cost %}<span class="cost" title="{{ row.cost_detail }}">{{ row.cost }}</span>{% endif %}
 {%- endmacro %}
 
 {# The form that starts a review of a pull request with any profile, model and effort. `mark` is how the
@@ -152,7 +153,7 @@
 {%- endmacro %}
 
 {% macro pr_row(row, link, launch) %}
-<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}>
+<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if row.tab_session %} data-tab-session="{{ row.tab_session }}"{% endif %}>
   {{ move_menu(row) }}
   <div class="what">
     <p class="headline">

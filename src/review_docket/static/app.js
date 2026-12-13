@@ -166,8 +166,9 @@
   }
 
   const rowOf = (id) => (id ? document.querySelector(`.row[data-id="${CSS.escape(id)}"]`) : null);
-  // The review a row has to show in a terminal, if it has one.
-  const reviewOf = (row) => row?.querySelector("a[data-terminal]")?.dataset.terminal || "";
+  // The session a row's Claude tab shows, if it has one to show: the one you had in front of you there last,
+  // else the one the row's button shows. The button can show another, one that needs you: clicking it shows that.
+  const reviewOf = (row) => row?.dataset.tabSession || "";
 
   // Ask the desktop window for something. It answers the address itself and never lets the page go there.
   function askWindow(what, details = {}) {
@@ -298,6 +299,10 @@
       showGitHub(id, link.href, link.dataset.beside === "exact");
     } else if (link.dataset.terminal) {
       showReview(id, link.dataset.terminal, link.href);
+    } else if ("claude" in link.dataset) {
+      // A pull request's Claude tab with no session in it: where any profile, model and effort can be chosen.
+      if (inDesktop) showRow(id, "claude");
+      else if (openBeside(link.href, TERMINAL)) nowShowing(id, "claude");
     } else {
       // A link to a pull request's details: a row's title, or one of its stack named in another's details.
       const wanted = decodeURIComponent(new URL(link.href).pathname.split("/").pop());
@@ -326,7 +331,7 @@
     const menu = event.target.closest?.(".review-menu, .move-menu");
     closeReviewMenus(event.target.closest?.(".review-choices a") ? null : menu);
     if (menu) setCursor(menu.closest(".row"), false);
-    const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-detail]");
+    const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-claude], a[data-detail]");
     // A modified click keeps its usual meaning: a new tab, a new window, a download.
     if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       const row = link.closest(".row");
@@ -362,15 +367,10 @@
     return true;
   }
 
-  // Redraw the details that are up, quietly. Someone choosing a profile or model there keeps their
-  // form; only the list of sessions beside it is redrawn.
+  // Redraw the details that are up, quietly: not while you are typing or choosing in a box there.
   async function redrawDetail() {
     if (!openId) return;
-    const choosing = panel.contains(document.activeElement) && document.activeElement.matches("select, input, textarea");
-    if (choosing) {
-      await refreshSessionList(true);
-      return;
-    }
+    if (panel.contains(document.activeElement) && document.activeElement.matches("select, input, textarea")) return;
     await released();
     if (openId) await drawDetail(openId, null, true);
   }
@@ -461,7 +461,6 @@
   // on the page is redrawn.
   let sessionsMoving = false;
   let sessionsChecked = 0;
-  const drawn = new WeakMap();      // what each session list last showed, to skip redraws that change nothing
 
   async function checkSessions() {
     const versioned = board ? board.querySelector(".shell") : solo ? panel.querySelector(".detail") : null;
@@ -479,34 +478,11 @@
     await redrawDetail();
   }
 
-  // The details' list of sessions is redrawn alone, so that a form being filled in beside it is left be.
-  async function refreshSessionList(force) {
-    const list = panel?.querySelector("#session-list");
-    if (!list || panel.hidden) return;
-    if (!force && !list.querySelector('[data-live="true"]')) return;
-    let html;
-    try {
-      html = await partial(`/pr/${encodeURIComponent(list.dataset.pr)}/sessions`);
-    } catch {
-      return;      // the next pass will try again
-    }
-    await released();
-    if (list.isConnected && html !== drawn.get(list)) {
-      list.innerHTML = html;
-      drawn.set(list, html);
-    }
-  }
-
+  // Look again every few seconds while anything is in motion, and now and then while nothing is.
   if (board || solo) {
-    let listDrawn = 0;
     setInterval(() => {
       if (document.hidden) return;
-      const now = Date.now();
-      if (now - listDrawn >= 3000) {
-        listDrawn = now;
-        refreshSessionList(false);
-      }
-      if (now - sessionsChecked >= (sessionsMoving ? 3000 : 15000)) checkSessions();
+      if (Date.now() - sessionsChecked >= (sessionsMoving ? 3000 : 15000)) checkSessions();
     }, 1000);
     document.addEventListener("visibilitychange", async () => {
       if (document.hidden) return;
@@ -654,15 +630,17 @@
       // Snooze the row, or wake it if it is snoozed: the one button every row has for both.
       current.querySelector("form[data-async] button.snooze")?.click();
     } else if (event.key === "c" && current) {
-      // Show the row's Claude review in its terminal. With none to show, the ways to start one: in the
-      // desktop window, its Claude panel, which offers to connect a session you have as well.
+      // Show the row's Claude panel. In the desktop window, with the session it showed you last, or with
+      // none to show, the ways to start one or connect a session you have. In a browser, the row's review in
+      // its terminal, or with none, the ways to start one.
       const control = current.querySelector(".claude:not(.claude-start)");
       const menu = current.querySelector(".review-menu");
-      if (control) {
-        control.click();
-      } else if (inDesktop) {
+      if (inDesktop) {
         event.preventDefault();
         showRow(current.dataset.id, "claude");
+        setTimeout(checkSessions, 1500);      // by then its terminal has started, and the row can say so
+      } else if (control) {
+        control.click();
       } else if (menu) {
         event.preventDefault();
         closeReviewMenus(menu);
@@ -685,137 +663,6 @@
       document.getElementById("q")?.focus();
     }
   });
-
-  // --------------------------------------- a Claude panel with no review
-
-  // A pull request's Claude panel, while it has no review to show, offers to start one or to connect
-  // one of your Claude Code sessions. Either way it then has the window show that session in its
-  // place. In a browser, the session's terminal takes this page's place.
-  const claudeStart = document.getElementById("claude-start");
-  if (claudeStart) {
-    const prId = claudeStart.dataset.id;
-    const list = document.getElementById("local-sessions");
-    const empty = document.getElementById("local-empty");
-    const finder = document.getElementById("q");
-    let listed = null;
-    let localAsked = 0;
-    let finding = null;
-
-    const showSession = (session) => {
-      if (inDesktop) askWindow("row", { id: prId, tab: "claude", session });
-      else location.assign(`/session/${encodeURIComponent(session)}/terminal`);
-    };
-
-    // Send a form's worth, and return the session the server answers with. Says why on the page if it refuses.
-    async function send(action, body) {
-      let response;
-      try {
-        response = await fetch(action, {
-          method: "POST",
-          headers: { "X-Requested-With": "fetch", Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-          body,
-        });
-      } catch {
-        say("Could not reach the app. Is it still running?");
-        return null;
-      }
-      if (!response.ok) {
-        say((await response.text()).slice(0, 600) || `The server answered ${response.status}.`);
-        return null;
-      }
-      say("");
-      return (await response.json()).session || null;
-    }
-
-    document.addEventListener("submit", async (event) => {
-      const form = event.target;
-      if (!form.matches("[data-start]")) return;
-      event.preventDefault();
-      const button = form.querySelector("button[type=submit]");
-      if (button) button.disabled = true;           // getting the code ready takes a moment; one click is enough
-      const session = await send(form.action, new URLSearchParams(new FormData(form)));
-      if (button) button.disabled = false;
-      if (session) showSession(session);
-    });
-
-    list.addEventListener("click", async (event) => {
-      const button = event.target.closest("button[data-connect]");
-      if (!button) return;
-      button.disabled = true;
-      const session = await send(`/pr/${encodeURIComponent(prId)}/connect`, new URLSearchParams({ session: button.dataset.connect }));
-      button.disabled = false;
-      if (session) showSession(session);
-    });
-
-    // One session of yours, as a line of the list. Everything in it is set as text.
-    function localItem(found) {
-      const item = document.createElement("li");
-      item.className = "local-session";
-      item.classList.toggle("on-branch", found.on_branch);
-      const what = document.createElement("div");
-      const title = document.createElement("p");
-      title.className = "local-title";
-      title.textContent = found.hidden ? "Hidden while sensitive pull requests are masked" : found.title || "Nothing asked in it yet";
-      const where = document.createElement("p");
-      where.className = "fine";
-      where.textContent = [found.folder, found.branch && `on ${found.branch}`, `last worked in ${found.active} ago`].filter(Boolean).join(" · ");
-      what.append(title, where);
-      const notes = [
-        found.here && "Already one of this pull request's sessions.",
-        found.on_branch && "On this pull request's branch.",
-        found.elsewhere && `Already one of ${found.elsewhere}'s sessions.`,
-      ].filter(Boolean);
-      if (notes.length) {
-        const note = document.createElement("p");
-        note.className = "fine local-note";
-        note.textContent = notes.join(" ");
-        what.append(note);
-      }
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.connect = found.id;
-      button.textContent = found.here ? "Show" : "Connect";
-      button.title = found.here ? "Carry it on in this panel." : "Make it one of this pull request's sessions, and carry it on in this panel.";
-      item.append(what, button);
-      return item;
-    }
-
-    // Keep the list as it is on this machine: a session you start or work in elsewhere comes to the top.
-    // With words in the search box, only the sessions that have all of them, from all of yours.
-    async function refreshLocal() {
-      if (document.hidden) return;
-      const words = finder ? finder.value.trim() : "";
-      const mine = ++localAsked;
-      let answer;
-      try {
-        answer = await (await fetch(`/claude/sessions?${new URLSearchParams({ pr: prId, q: words })}`)).json();
-      } catch {
-        return;      // the next look will try again
-      }
-      if (mine !== localAsked) return;          // asked again since, as you typed: that answer is the one to show
-      const text = JSON.stringify([words, answer.sessions]);
-      if (text === listed) return;
-      listed = text;
-      const focused = document.activeElement?.closest?.("[data-connect]")?.dataset.connect;
-      list.replaceChildren(...answer.sessions.map(localItem));
-      empty.textContent = words ? `No session of yours has “${words}” in its name, folder, branch or ID.` : "No Claude Code sessions on this machine yet.";
-      empty.hidden = answer.sessions.length > 0;
-      if (focused) list.querySelector(`[data-connect="${CSS.escape(focused)}"]`)?.focus();
-    }
-    finder?.addEventListener("input", () => {
-      clearTimeout(finding);
-      finding = setTimeout(refreshLocal, 150);  // a moment after the last key, not at every one
-    });
-    finder?.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !finder.value) return;
-      event.preventDefault();
-      finder.value = "";
-      refreshLocal();
-    });
-    refreshLocal();
-    setInterval(refreshLocal, 4000);
-    document.addEventListener("visibilitychange", refreshLocal);
-  }
 
   restoreGroups();
   markBeside();

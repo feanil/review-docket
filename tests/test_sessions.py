@@ -12,7 +12,7 @@ from review_docket.config import parse_config
 from review_docket.github import GitHubError
 from review_docket.pending import Comment, Draft, Outcome
 from review_docket.sessions import (
-    PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, foremost, render_prompt, review_file,
+    BLANK, PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, for_tab, foremost, render_prompt, review_file,
 )
 
 PR = PullRequest(
@@ -231,7 +231,7 @@ def test_a_failed_checkout_is_reported_on_the_session(world):
     assert "repository not found" in recorded.error
     assert world.launched == []
     assert world.view(session.id).can_open is False
-    assert world.view(session.id).can_show is False       # it never began, so there is nothing to show of it
+    assert not world.view(session.id).can_open             # it never began: its Claude tab can only say why
 
 
 def test_a_missing_claude_command_is_explained(world):
@@ -259,9 +259,9 @@ def test_a_running_review_shows_what_claude_is_doing_and_an_estimate(world):
     assert (view.kind, view.label) == ("running", "Reviewing")
     assert view.model == "claude-opus-5-5"
     assert view.activity[-1][1] == "$ git diff"
-    assert view.cost == "about $6.00"                 # 1M input at $4, 100K output at $20
+    assert view.cost == "~$6.00"                 # 1M input at $4, 100K output at $20
     assert view.can_stop and not view.can_open and view.live
-    assert view.can_show                                  # its Claude tab is there already, to watch it in
+    assert view.cost_usd == 6.0 and view.cost_estimated
 
 
 def test_a_finished_review_records_the_exact_cost(world):
@@ -274,7 +274,7 @@ def test_a_finished_review_records_the_exact_cost(world):
     assert (view.kind, view.label, view.cost) == ("ready", "Review ready", "$3.21")
     assert "as Claude Code reported it" in view.cost_detail
     assert view.summary == "Draft is ready."
-    assert view.can_open and view.can_show and view.can_remove and view.needs_you and not view.live
+    assert view.can_open and view.can_remove and view.needs_you and not view.live
 
 
 @pytest.mark.parametrize("result, expected", [
@@ -344,7 +344,7 @@ def test_stop_ends_the_run_and_everything_it_started(world):
     world.manager.tick()
     recorded = world.get(session.id)
     assert recorded.state == "stopped"
-    assert world.view(session.id).cost == "about $4.00"   # no exact figure, so the estimate stands
+    assert world.view(session.id).cost == "~$4.00"   # no exact figure, so the estimate stands
     assert world.view(session.id).can_open                # what it did so far can still be picked up in Claude
 
 
@@ -358,6 +358,71 @@ def test_remove_forgets_the_session_and_its_log_but_not_a_running_one(world):
     assert list(world.config.session_logs_dir.iterdir()) == []
     with pytest.raises(SessionError, match="not in the list"):
         world.manager.remove(session.id)
+
+
+# ------------------------------------------------------------- blank sessions
+
+
+def test_a_blank_session_gets_a_checkout_and_begins_in_a_terminal_with_nothing_asked(world):
+    started = world.manager.start_blank(PR)
+    session = world.get(started.id)
+    assert (session.state, session.profile, session.profile_label, session.name) == ("finished", BLANK, "Blank session", "Work on widgets#7")
+    # The default profile's model and effort, and Claude Code's own permissions: it asks you.
+    assert (session.model, session.effort, session.permission_mode) == ("opus", "high", "")
+    notes = world.config.notes_dir_for(sensitive=False)
+    assert session.cwd == str(notes) and session.checkout.endswith("acme/widgets/pr-7") and session.head_sha == "abc123"
+    assert world.launched == []                            # no first pass
+    view = world.view(session.id)
+    assert (view.kind, view.label) == ("open", "Blank session") and view.can_open and not view.can_post
+    assert view.sentence == "You started it here under a minute ago, with nothing asked of it."
+    assert view.how == "Blank session, with opus at high effort"
+
+    # Its terminal begins it, under its own ID and name, with the checkout's files to work on.
+    Path(session.checkout).mkdir(parents=True)
+    command, cwd = world.manager.terminal_command(session.id)
+    assert command[:9] == ["claude", "--session-id", session.id, "--name", "Work on widgets#7", "--model", "opus", "--effort", "high"]
+    assert "--resume" not in command and "--permission-mode" not in command and "-p" not in command
+    assert command[9] == "--settings" and session.checkout in command[10] and cwd == notes
+    # Until Claude Code has a record of it, the desktop app cannot take it.
+    with pytest.raises(SessionError, match="until you ask it something"):
+        world.manager.open(session.id)
+    # Once it has, it is carried on like any other.
+    world.transcripts[session.id] = notes / "transcript.jsonl"
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[:3] == ["claude", "--resume", session.id] and "--permission-mode" not in command
+
+
+def test_a_blank_session_takes_a_name_a_model_and_an_effort(world):
+    named = world.manager.start_blank(PR, name="  Draft\tthe fix\n ", model="sonnet", effort="low")
+    session = world.get(named.id)
+    assert (session.name, session.model, session.effort) == ("Draft the fix", "sonnet", "low")
+    with pytest.raises(SessionError, match="does not look like a model name"):
+        world.manager.start_blank(PR, model="opus; rm -rf /")
+    with pytest.raises(SessionError, match="Effort must be one of"):
+        world.manager.start_blank(PR, effort="lots")
+
+
+def test_a_blank_session_waits_for_a_first_pass_that_would_share_its_checkout(world):
+    review = world.manager.start(PR)
+    with pytest.raises(SessionError, match="once its first pass is over"):
+        world.manager.start_blank(PR)
+    world.finish(review.id)
+    assert world.get(world.manager.start_blank(PR).id).state == "finished"
+
+
+def test_a_blank_session_whose_checkout_fails_says_so(world):
+    world.checkout_error = "No such branch."
+    failed = world.get(world.manager.start_blank(PR).id)
+    assert (failed.state, failed.error) == ("failed", "No such branch.")
+    view = world.view(failed.id)
+    assert (view.kind, view.label, view.sentence) == ("failed", "Failed", "The session could not be got ready.")
+    assert not view.can_open
+
+
+def test_blank_sessions_need_a_notes_folder(tmp_path):
+    world = World(tmp_path, sessions={"notes_dir": ""})
+    with pytest.raises(SessionError, match="notes_dir"):
+        world.manager.start_blank(PR)
 
 
 # ----------------------------------------------------------------- opening
@@ -488,7 +553,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     view = world.view(session.id)
     assert (view.kind, view.label, view.live) == ("working", "Claude working", True)
     assert view.activity[-1][1] == "$ pytest"
-    assert view.cost == "about $3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
+    assert view.cost == "~$3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
     assert "$2.00 for the first pass" in view.cost_detail and "about $1.00 since" in view.cost_detail
 
     with transcript.open("a") as handle:
@@ -497,7 +562,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     view = world.view(session.id)
     assert (view.kind, view.label, view.needs_you) == ("waiting", "Input needed", True)
     assert "you have not seen it yet" in view.sentence
-    assert view.cost == "about $4.00"
+    assert view.cost == "~$4.00"
 
 
 def a_turn_ended_at(world, tmp_path, at="2030-01-01T13:00:40.000Z"):
@@ -602,6 +667,22 @@ def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
     assert (kept.state, kept.seen_at, kept.posted_at, kept.post_note) == ("finished", None, None, None)
     store.update("s1", seen_at="2030-01-02T00:00:00Z")
     assert SessionStore(path).get("s1").seen_at == "2030-01-02T00:00:00Z"       # and a second opening changes nothing
+
+
+def test_a_session_file_from_before_sessions_could_come_off_one_list_gains_what_that_needs(tmp_path):
+    import sqlite3
+
+    from review_docket import sessions as module
+
+    path = tmp_path / "sessions.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(module.SCHEMA.split("-- Sessions you took off one pull request's list")[0])
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+    store = SessionStore(path)
+    assert store.used() == {} and store.unlinked() == set()
+    assert store.use("PR1", "s1", "2030-01-01T00:00:00Z") is True and store.used() == {"PR1": "s1"}
 
 
 def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path):
@@ -847,8 +928,8 @@ def test_a_session_that_your_pull_request_or_your_review_names_joins_its_list(wo
     assert (view.kind, view.label, view.needs_you, view.found_in) == ("open", "Your session", False, "description")
     assert view.sentence == "Named in this pull request's description. Claude last worked in it 2d ago."
     assert view.how == "A session of yours, with claude-opus-5-5"
-    assert view.cost == "about $2.00"                    # 100K output tokens at $20 a million
-    assert view.can_open and view.can_show and not view.can_post
+    assert view.cost == "~$2.00"                    # 100K output tokens at $20 a million
+    assert view.can_open and not view.can_post
     assert world.view(REVIEWED).sentence.startswith("Named in a review of yours.")
 
     # It carries on where it ran, with the model it used, and nothing a profile of this app would add.
@@ -869,7 +950,7 @@ def test_a_found_session_follows_what_happens_in_it_after(world, tmp_path):
     world.manager.tick(transcripts=True, named=False)
     view = world.view(MINE)
     assert (view.kind, view.label) == ("working", "Claude working")
-    assert view.cost == "about $3.00"                    # and the new turn's tokens are counted on top
+    assert view.cost == "~$3.00"                    # and the new turn's tokens are counted on top
 
 
 def test_a_stack_written_by_one_session_lists_it_under_each_pull_request(world, tmp_path):
@@ -939,7 +1020,7 @@ def test_a_session_of_yours_on_this_machine_can_be_connected_to_a_pull_request(w
     view = world.view(MINE)
     assert (view.kind, view.label) == ("open", "Your session")
     assert view.sentence == "You connected it here. Claude last worked in it 2d ago."
-    assert view.can_open and view.can_show
+    assert view.can_open
     command, cwd = world.manager.terminal_command(MINE)
     assert command[:3] == ["claude", "--resume", MINE] and cwd == Path(session.cwd)
 
@@ -970,6 +1051,99 @@ def test_only_a_session_on_this_machine_can_be_connected(world):
     a_transcript_file.parent.mkdir(parents=True, exist_ok=True)
     a_transcript_file.write_text(json.dumps({"type": "user", "cwd": "/tmp", "timestamp": "2029-12-31T09:00:00Z"}) + "\n")
     assert world.manager.connect(PR, ELSEWHERE).found_in == "connected"
+
+
+def test_a_session_on_several_pull_requests_comes_off_one_list_and_stays_on_the_others(world, tmp_path):
+    a_transcript(world, tmp_path, MINE)
+    world.manager.connect(PR, MINE)
+    world.manager.connect(SECRET, MINE)
+    # Off the list of the one it was connected to first: the other keeps it, and so does the record.
+    assert world.manager.remove(MINE, "PR1") is False
+    by_pr = world.manager.store.by_pr()
+    assert "PR1" not in by_pr and [s.id for s in by_pr["PR9"]] == [MINE]
+    assert world.get(MINE) is not None and MINE not in world.manager.store.forgotten()
+    assert world.manager.store.unlinked() == {(MINE, "PR1")}
+    # Nothing that finds sessions puts it back there: not GitHub naming it, and not a match.
+    assert world.manager.store.link(MINE, "PR1", "description") is False
+    with pytest.raises(SessionError, match="took it off"):
+        world.manager.connect(PR, MINE, found_in="matched")
+    assert "PR1" not in world.manager.store.by_pr()
+    # You connecting it there by hand does.
+    world.manager.connect(PR, MINE)
+    assert [s.id for s in world.manager.store.for_pr("PR1")] == [MINE] and world.manager.store.unlinked() == set()
+
+    # Off the last list it is on, it is forgotten, as before.
+    assert world.manager.remove(MINE, "PR1") is False
+    assert world.manager.remove(MINE, "PR9") is True
+    assert world.get(MINE) is None and MINE in world.manager.store.forgotten()
+    assert world.manager.store.unlinked() == set() and world.manager.store.by_pr() == {}
+
+
+def test_a_review_started_here_can_come_off_its_own_pull_requests_list_and_stay_on_another(world, tmp_path):
+    started = world.manager.start(PR)
+    world.finish(started.id)
+    world.manager.store.link(started.id, "PR14", "review")
+    assert world.manager.remove(started.id, "PR1") is False
+    assert [pr_id for pr_id, listed in world.manager.store.by_pr().items() if listed] == ["PR14"]
+    # Its log is kept while a list has it: it is the same session.
+    assert (world.config.session_logs_dir / f"{started.id}.jsonl").exists()
+
+
+def test_a_pull_requests_claude_tab_remembers_the_session_you_had_in_front_of_you(world, tmp_path):
+    first = world.manager.start(PR)
+    world.finish(first.id)
+    world.now = "2030-01-01T12:30:00Z"
+    second = world.manager.start(PR)
+    world.finish(second.id)
+
+    def views():
+        return [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+
+    # With none remembered, the tab shows what the row shows.
+    assert for_tab(views(), None).id == foremost(views()).id == second.id
+    assert world.manager.use("PR1", first.id) is True
+    assert world.manager.use("PR1", first.id) is False           # the same again is no news
+    assert world.manager.store.used() == {"PR1": first.id}
+    assert for_tab(views(), first.id).id == first.id
+    # Only one of its own sessions can be remembered for a pull request.
+    a_transcript(world, tmp_path, MINE)
+    world.manager.connect(SECRET, MINE)
+    with pytest.raises(SessionError, match="not one of this pull request's"):
+        world.manager.use("PR1", MINE)
+    # Taken off its list, it is forgotten there too, and the tab goes back to what the row shows.
+    world.manager.remove(first.id, "PR1")
+    assert world.manager.store.used() == {}
+    assert for_tab(views(), first.id).id == second.id
+
+
+def test_a_tab_shows_a_review_that_never_started_to_say_why(world):
+    session = world.manager.start(PR)
+    world.manager.store.update(session.id, state="failed", started_at=None, error="No checkout.")
+    view = world.view(session.id)
+    assert not view.can_open
+    assert for_tab([view], session.id) is view and for_tab([view], None) is view and for_tab([], None) is None
+
+
+def test_a_rows_cost_is_all_its_sessions_together(world):
+    from review_docket.sessions import total_cost
+
+    first = world.manager.start(PR)
+    world.finish(first.id, cost=1.5)
+    world.now = "2030-01-01T12:30:00Z"
+    second = world.manager.start(PR)
+
+    def views():
+        return [world.view(session.id) for session in world.manager.store.for_pr("PR1")]
+
+    # One exact, one an estimate so far: the sum is an estimate.
+    world.manager.store.update(second.id, run_estimate_usd=0.25)
+    assert total_cost(views()) == ("~$1.75", "In all, across 2 sessions: about $1.75. Some of it is estimated from token counts.")
+    # Both exact: the sum is exact.
+    world.finish(second.id, cost=0.5)
+    assert total_cost(views()) == ("$2.00", "In all, across 2 sessions: $2.00, as Claude Code reported it.")
+    # A single session's cost is its own, said its own way.
+    assert total_cost(views()[:1]) == (views()[0].cost, views()[0].cost_detail)
+    assert total_cost([]) == (None, None)
 
 
 def test_the_sessions_you_could_connect_are_claude_codes_own_list(world):

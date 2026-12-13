@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import ai, db, grouping
 from .config import EFFORTS, Config, Profile
-from .sessions import Session, SessionView, describe, foremost
+from .sessions import Session, SessionView, describe, for_tab, foremost, total_cost
 from .state import PrState, StateStore
 from .status import (
     LANE_HINTS,
@@ -132,6 +132,10 @@ class PrView:
     times: tuple[str, str] = ("", "")     # both of those as the row gives them, "2d | 4h", and in words
     session: SessionView | None = None    # the Claude session a row should show, if there are any
     session_count: int = 0
+    # The session its Claude tab shows: the one you had in front of you there last, else the row's. Empty for none.
+    tab_session: str = ""
+    cost: str | None = None               # what all its sessions have cost: '$3.20', or '~$3.20' if any is estimated
+    cost_detail: str | None = None
     blockers: tuple[str, ...] = ()        # for a blocked row: who or what it waits on, to scan for
     # The security advisory whose private fork it is in. As much a secret as the repository's
     # name: nothing may show it while the row is hidden.
@@ -236,11 +240,12 @@ def build_board(
     now: datetime | None = None,
     sessions: dict[str, list[Session]] | None = None,
     in_terminal: frozenset[str] = frozenset(),
+    used: dict[str, str] | None = None,
 ) -> Board:
     now = now or datetime.now(timezone.utc)
     viewer = db.get_meta(conn, "viewer") or ""
     last_sync = db.get_meta(conn, "last_sync")
-    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions or {}, in_terminal)
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions or {}, in_terminal, used or {})
     everything = list(views.values())
     shown = [view for view in everything if _matches(view, filters)]
 
@@ -323,6 +328,7 @@ def _load_views(
     now: datetime,
     sessions: dict[str, list[Session]],
     in_terminal: frozenset[str] = frozenset(),
+    used: dict[str, str] | None = None,
 ) -> tuple[dict[str, PrView], list[grouping.RelatedGroup]]:
     facts = load_facts(conn)
     choices = store.all()
@@ -347,6 +353,8 @@ def _load_views(
             describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())
         ]
         front = foremost(session_views)
+        tab = for_tab(session_views, (used or {}).get(pr_id))
+        cost, cost_detail = total_cost(session_views)
         status = compute_status(pr_facts, viewer, config.status, now)
         status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
         # A review in hand, whether it started here or GitHub names it: in a review of yours, or in the
@@ -383,6 +391,9 @@ def _load_views(
             times=_times(status, status.last_activity_at or row["updated_at"], now),
             session=front,
             session_count=len(session_views),
+            tab_session=tab.id if tab else "",
+            cost=cost,
+            cost_detail=cost_detail,
             blockers=status.blockers if status.lane == "blocked" else (),
             advisory=grouping.advisory_of(row["repo"]),
         )
@@ -665,11 +676,12 @@ def build_detail(
     event_limit: int = 40,
     sessions: dict[str, list[Session]] | None = None,
     in_terminal: frozenset[str] = frozenset(),
+    used: dict[str, str] | None = None,
 ) -> Detail | None:
     now = now or datetime.now(timezone.utc)
     viewer = db.get_meta(conn, "viewer") or ""
     sessions = sessions or {}
-    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions, in_terminal)
+    views, groups = _load_views(conn, config, store, viewer, show_sensitive, now, sessions, in_terminal, used or {})
     view = views.get(pr_id)
     if view is None:
         return None

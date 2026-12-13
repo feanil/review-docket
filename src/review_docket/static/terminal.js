@@ -287,8 +287,10 @@
       connect();
       return;
     }
-    const title = heard.state === "stopped" ? "You stopped the first pass"
-      : heard.openable ? "The first pass did not finish" : "The review did not start";
+    // A blank session has no first pass: only getting its checkout ready comes before the terminal.
+    const blank = body.dataset.kind === "blank";
+    const title = heard.state === "stopped" ? (blank ? "You stopped it before it began" : "You stopped the first pass")
+      : heard.openable ? "The first pass did not finish" : blank ? "The session could not be got ready" : "The review did not start";
     const kept = heard.openable ? "What it did is kept. Carry the session on here, or in the Claude desktop app." : "";
     finishPass(title, [heard.error, kept].filter(Boolean).join(" "), heard.openable);
   }
@@ -430,15 +432,6 @@
     else if (button?.matches("[data-move]")) moveToDesktop();
     else if (button?.matches("[data-again]")) connect();
     else if (button?.matches("[data-leave]")) leave();
-    if (button) return;
-
-    const github = event.target.closest?.("a[data-github]");
-    if (github && inDesktop && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      // Show the pull request's own GitHub tab, as the list would.
-      event.preventDefault();
-      const ask = new URLSearchParams({ id: body.dataset.pr || "", tab: "github" });
-      location.assign(`/shell/row?${ask}`);
-    }
   });
 
   window.addEventListener("focus", () => { if (live) term.focus(); });

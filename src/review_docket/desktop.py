@@ -24,8 +24,11 @@ A Claude panel shows a page of this app that draws a Claude session's terminal (
 terminal.py), or, while the review's first pass is still running, what that pass
 is doing. The session itself runs on the app's server, so the pane can come and
 go without disturbing it. Before a pull request has a review, its Claude panel offers
-to start one, or to connect a Claude Code session you already have. A Details panel
-shows this app's own page about the pull request.
+to start one, or to connect a Claude Code session you already have. A pull request can
+have several sessions: the panel's page lists them, to switch to another, and starts or
+connects another in dialogs of its own. Each session has one pane, whichever pull
+request shows it: one on several pull requests goes with the one on show. A Details
+panel shows this app's own page about the pull request.
 
 The left view only ever shows this app. A page asks for a pull request, or for
 anything else of this window, by trying to go to an address under /shell/, which
@@ -534,7 +537,8 @@ class DocketWindow(QMainWindow):
         """The key of a pull request's pane for a panel, and the address of this app's page it starts at."""
         place = quote(row, safe="")
         if panel == "claude" and row in self.review:
-            return f"claude:{self.review[row]}", f"{self.base}/session/{self.review[row]}/terminal"
+            # A session's own pane, which says which pull request's panel it is in: a session can be on several.
+            return f"claude:{self.review[row]}", f"{self.base}/session/{self.review[row]}/terminal?pr={place}"
         if panel == "claude":
             # No review to show: this app's page that offers to start one, or to connect a session of yours.
             return f"{START}{row}", f"{self.base}/pr/{place}/claude"
@@ -581,11 +585,24 @@ class DocketWindow(QMainWindow):
         """A pull request's pane for one of its panels: the one already open, or one made now and sent to its page."""
         key, home = self._pane_of(row, panel)
         if key in self.panes:
-            return self.panes[key]
+            view = self.panes[key]
+            if key.startswith("claude:") and view.property("row") != row:
+                self._rehome(view, row, home)
+            return view
         # A Claude panel with no review holds one of this app's own pages, not a terminal: it looks and zooms like the details.
         view = self.pane(key, "details" if key.startswith(START) else panel, row=row, tab=panel, home=home)
         view.setUrl(QUrl(home))
         return view
+
+    def _rehome(self, view: QWebEngineView, row: str, home: str) -> None:
+        """Move a session's pane to another pull request that has the session, and have its page say so.
+
+        Its page is loaded again for that pull request: its list of sessions is that pull request's,
+        and links Claude prints go to its GitHub tab. The terminal is the same one, joined again.
+        """
+        view.setProperty("row", row)
+        view.setProperty("home", home)
+        view.setUrl(QUrl(home))
 
     def show_other(self, address: str) -> None:
         """Show a page that is no pull request's own: a link followed out of the list or a terminal."""
@@ -736,9 +753,11 @@ class DocketWindow(QMainWindow):
                 view = self.panes.get(OTHER) if panel == FIRST_PANEL and self.current == OTHER else None
             else:
                 key = self._pane_of(self.row, panel)[0]
-                if key not in self.panes and not dock.isClosed() and dock.isCurrentTab():
+                new = key not in self.panes
+                elsewhere = not new and self.panes[key].property("row") != self.row      # a session on two pull requests
+                if (new or (elsewhere and key.startswith("claude:"))) and not dock.isClosed() and dock.isCurrentTab():
                     self._open(self.row, panel)
-                    made = True
+                    made = made or new
                 view = self.panes.get(key)
             self.stacks[panel].setCurrentWidget(view or self.blanks[panel])
         if made and self.current in self.panes:
@@ -986,6 +1005,8 @@ class DocketWindow(QMainWindow):
             if panel == "claude" and session and SESSION_ID.fullmatch(session):
                 news = self.review.get(row) != session
                 self.review[row] = session        # a review asked for by name is the one to show
+            elif panel == "claude" and session == "":
+                news = self.review.pop(row, None) is not None     # none to show, said by one that knows: the offer to start one
             elif session is not None:
                 self.learn(row, session)
             github = asked.get("github", "")

@@ -14,6 +14,10 @@ terminal beside the list (see terminal.py), or in the Claude desktop app. From
 then on this module only watches the session's transcript, to say whether Claude
 is working or waiting, and to estimate what later turns cost.
 
+A session can also start blank: no prompt and no first pass, only Claude Code in a
+terminal with a fresh checkout of the pull request, for whatever you want of it, such as
+drafting changes to a pull request you are reviewing. See `start_blank`.
+
 A session need not start here. Claude ends the description of a pull request you
 open, and each review you post, with a "Claude usage details" block whose last line
 names the session that did the work. When such a session is on this machine, it is
@@ -44,7 +48,7 @@ from . import claude, db, pending
 from .config import EFFORTS, MODEL_NAME, Config, Profile
 from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -99,6 +103,19 @@ CREATE TABLE IF NOT EXISTS session_prs (
 CREATE TABLE IF NOT EXISTS forgotten_sessions (
     id                TEXT PRIMARY KEY
 );
+-- Sessions you took off one pull request's list while they stay on others. Neither GitHub naming
+-- one there nor a match brings it back to that pull request; connecting it there by hand does.
+CREATE TABLE IF NOT EXISTS unlinked_sessions (
+    session_id        TEXT NOT NULL,
+    pr_id             TEXT NOT NULL,
+    PRIMARY KEY (session_id, pr_id)
+);
+-- The session each pull request's Claude tab showed you last, to show again when you come back.
+CREATE TABLE IF NOT EXISTS used_sessions (
+    pr_id             TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL,
+    used_at           TEXT NOT NULL
+);
 """
 # Columns added since the first version, for a file made before them.
 ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
@@ -111,6 +128,10 @@ CONNECTED = "connected"
 # request, or as work on it, by the session that opened it or on a pull request of yours. Work is no review in hand.
 MATCHED = "matched"
 WORKED = "worked"
+# The profile a blank session is recorded with: none of yours, since a profile is a way of starting a review.
+# Brackets, because no name you could give a profile of your own is likely to have them.
+BLANK = "(blank)"
+BLANK_LABEL = "Blank session"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -176,6 +197,11 @@ class Session:
         """Whether you have had its terminal in front of you since Claude last finished a turn in it."""
         ended = _plain_time(self.later_at)
         return bool(self.seen_at and ended and self.seen_at >= ended)
+
+    @property
+    def worked_at(self) -> str:
+        """When Claude last worked in it, as far as this record says. Its transcript can say later."""
+        return max(filter(None, (self.created_at, self.started_at, self.finished_at, _plain_time(self.later_at))))
 
     @property
     def touched_at(self) -> str:
@@ -257,6 +283,8 @@ class SessionStore:
         with self._db() as conn:
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             conn.execute("DELETE FROM session_prs WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM unlinked_sessions WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM used_sessions WHERE session_id = ?", (session_id,))
             conn.execute("INSERT OR IGNORE INTO forgotten_sessions (id) VALUES (?)", (session_id,))
 
     def relink(self, session_id: str, pr_id: str, found_in: str) -> None:
@@ -275,20 +303,62 @@ class SessionStore:
                 conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
 
     def link(self, session_id: str, pr_id: str, found_in: str) -> bool:
-        """Record that a pull request names a session. Says whether that is news."""
+        """Record that a pull request names a session. Says whether that is news.
+
+        One you took off that pull request's list stays off it: see `unlink`.
+        """
         with self._db() as conn:
             added = conn.execute(
-                "INSERT OR IGNORE INTO session_prs (session_id, pr_id, found_in) VALUES (?, ?, ?)",
-                (session_id, pr_id, found_in),
+                "INSERT OR IGNORE INTO session_prs (session_id, pr_id, found_in) SELECT ?, ?, ? "
+                "WHERE NOT EXISTS (SELECT 1 FROM unlinked_sessions WHERE session_id = ? AND pr_id = ?)",
+                (session_id, pr_id, found_in, session_id, pr_id),
             ).rowcount
             if added:
                 conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
         return bool(added)
 
-    def unforget(self, session_id: str) -> None:
-        """Let a session you took off the list come back, because you asked for it by name."""
+    def unlink(self, session_id: str, pr_id: str) -> bool:
+        """Take a session off one pull request's list, and keep it off. Says whether it is on any other's.
+
+        A session left on no list at all is the caller's to remove for good.
+        """
+        with self._db() as conn:
+            conn.execute("DELETE FROM session_prs WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+            conn.execute("INSERT OR IGNORE INTO unlinked_sessions (session_id, pr_id) VALUES (?, ?)", (session_id, pr_id))
+            conn.execute("DELETE FROM used_sessions WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+            conn.execute("UPDATE sessions SET revision = revision + 1 WHERE id = ?", (session_id,))
+        return any(session_id in (session.id for session in listed) for listed in self.by_pr().values())
+
+    def unforget(self, session_id: str, pr_id: str | None = None) -> None:
+        """Let a session you took off the list come back, because you asked for it by name.
+
+        With `pr_id`, the one pull request whose list you asked for it on, if you had taken it off that one alone.
+        """
         with self._db() as conn:
             conn.execute("DELETE FROM forgotten_sessions WHERE id = ?", (session_id,))
+            if pr_id is not None:
+                conn.execute("DELETE FROM unlinked_sessions WHERE session_id = ? AND pr_id = ?", (session_id, pr_id))
+
+    def unlinked(self) -> set[tuple[str, str]]:
+        """Each session and the pull request whose list you took it off, while it stays on others."""
+        with self._db() as conn:
+            return {(row[0], row[1]) for row in conn.execute("SELECT session_id, pr_id FROM unlinked_sessions")}
+
+    def use(self, pr_id: str, session_id: str, at: str) -> bool:
+        """Record that a pull request's Claude tab is showing a session. Says whether it showed another before."""
+        with self._db() as conn:
+            before = conn.execute("SELECT session_id FROM used_sessions WHERE pr_id = ?", (pr_id,)).fetchone()
+            conn.execute(
+                "INSERT INTO used_sessions (pr_id, session_id, used_at) VALUES (?, ?, ?) "
+                "ON CONFLICT (pr_id) DO UPDATE SET session_id = excluded.session_id, used_at = excluded.used_at",
+                (pr_id, session_id, at),
+            )
+        return before is None or before[0] != session_id
+
+    def used(self) -> dict[str, str]:
+        """The session each pull request's Claude tab showed last, by pull request."""
+        with self._db() as conn:
+            return {row[0]: row[1] for row in conn.execute("SELECT pr_id, session_id FROM used_sessions")}
 
     def forgotten(self) -> set[str]:
         with self._db() as conn:
@@ -308,18 +378,21 @@ class SessionStore:
         """Every session, newest first, keyed by the pull request it reviews.
 
         A session that other pull requests name is listed under each of them too, saying
-        where that one names it.
+        where that one names it. One you took off a pull request's list is not under it,
+        even the one it was started for.
         """
         with self._db() as conn:
             links = conn.execute("SELECT session_id, pr_id, found_in FROM session_prs").fetchall()
+        unlinked = self.unlinked()
         elsewhere: dict[str, list[tuple[str, str]]] = {}
         for session_id, pr_id, found_in in links:
             elsewhere.setdefault(session_id, []).append((pr_id, found_in))
         found: dict[str, list[Session]] = {}
         for session in self.all():
-            found.setdefault(session.pr_id, []).append(session)
+            if (session.id, session.pr_id) not in unlinked:
+                found.setdefault(session.pr_id, []).append(session)
             for pr_id, found_in in elsewhere.get(session.id, ()):
-                if pr_id != session.pr_id:
+                if pr_id != session.pr_id and (session.id, pr_id) not in unlinked:
                     found.setdefault(pr_id, []).append(replace(session, found_in=found_in))
         return found
 
@@ -382,7 +455,7 @@ def draft_of(session: Session) -> Path | None:
     A file left there by an earlier review of the same pull request is not this
     session's: only one written since this session's first pass began counts.
     """
-    if not session.cwd or not session.started_at or session.is_active or session.found_in:
+    if not session.cwd or not session.started_at or session.is_active or session.found_in or session.profile == BLANK:
         return None
     path = review_file(Path(session.cwd), session.repo, session.number)
     written = _file_time(path)
@@ -505,9 +578,76 @@ class SessionManager:
         self._spawn(self._prepare_and_launch, session, pr, chosen)
         return session
 
+    def start_blank(
+        self, pr: PullRequest, *, name: str | None = None, model: str | None = None, effort: str | None = None
+    ) -> Session:
+        """Record a blank session for a pull request and begin getting it ready. Returns at once.
+
+        It has no prompt and no first pass: once a checkout of the pull request is ready, as a
+        review has, Claude Code starts in a terminal, waiting for you. It starts in the notes
+        folder, as a review does, and so takes nothing from the checkout but its files. Claude
+        Code asks before anything that needs your permission. `name` is the title it goes by;
+        the model and effort are the default profile's unless chosen.
+        """
+        settings = self.config.sessions
+        if not self.enabled:
+            raise SessionError("Set notes_dir under [sessions] in config.toml to start sessions from here.")
+        default = settings.profile(None) or settings.profiles[0]
+        model = (model or default.model).strip()
+        effort = (effort or default.effort).strip()
+        if not MODEL_NAME.fullmatch(model):
+            raise SessionError(f"{model!r} does not look like a model name.")
+        if effort not in EFFORTS:
+            raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
+        if not pr.base_ref:
+            raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
+        name = " ".join("".join(char if char.isprintable() else " " for char in name or "").split())[:110]
+
+        with self._lock:
+            active = self.store.in_states(*ACTIVE_STATES)
+            if any(session.pr_id == pr.id for session in active):
+                # It would share the checkout, which a first pass, or getting one ready, is using.
+                raise SessionError("A review of this pull request is running. Start the session once its first pass is over.")
+            session = self.store.add(
+                id=str(uuid.uuid4()),
+                pr_id=pr.id,
+                repo=pr.repo,
+                number=pr.number,
+                is_sensitive=int(pr.is_sensitive),
+                name=name or claude.blank_name(pr.repo, pr.number),
+                profile=BLANK,
+                profile_label=BLANK_LABEL,
+                model=model,
+                effort=effort,
+                permission_mode="",            # Claude Code's own: it asks you
+                state="preparing",
+                created_at=self._now(),
+            )
+            self._preparing.add(session.id)
+        self._spawn(self._prepare_blank, session, pr)
+        return session
+
     def _prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        self._setting_up(session, self._do_prepare_and_launch, session, pr, profile)
+
+    def _prepare_blank(self, session: Session, pr: PullRequest) -> None:
+        self._setting_up(session, self._do_prepare_blank, session, pr)
+
+    def _do_prepare_blank(self, session: Session, pr: PullRequest) -> None:
+        ready = self._check_out(session, pr)
+        if ready is None:
+            return
+        notes_dir, tree = ready
+        now = self._now()
+        self.store.update(
+            session.id, state="finished", cwd=str(notes_dir), checkout=str(tree.path), head_sha=tree.head_sha,
+            note=tree.note or None, started_at=now, finished_at=now,
+        )
+
+    def _setting_up(self, session: Session, work, *args) -> None:
+        """Do what gets a session ready. If that goes wrong, the session says why, and is never left "preparing"."""
         try:
-            self._do_prepare_and_launch(session, pr, profile)
+            work(*args)
         except (SessionError, checkouts.CheckoutError, OSError) as error:
             self.store.update(session.id, state="failed", error=str(error), finished_at=self._now())
         except Exception as error:  # noqa: BLE001 - a session must never be left "preparing" forever
@@ -517,7 +657,8 @@ class SessionManager:
         finally:
             self._preparing.discard(session.id)
 
-    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+    def _check_out(self, session: Session, pr: PullRequest):
+        """Get a session's notes folder and a checkout of its pull request ready. None if it was stopped meanwhile."""
         config = self.config
         notes_dir = config.notes_dir_for(sensitive=pr.is_sensitive)
         repo_name = pr.repo.split("/")[-1]
@@ -534,7 +675,15 @@ class SessionManager:
             )
         if self._stop_was_asked(session.id):
             self.store.update(session.id, state="stopped", finished_at=self._now())
+            return None
+        return notes_dir, tree
+
+    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+        config = self.config
+        ready = self._check_out(session, pr)
+        if ready is None:
             return
+        notes_dir, tree = ready
 
         prompt = render_prompt(profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha)
         if tree.note:
@@ -598,16 +747,23 @@ class SessionManager:
         if session.state == "running":
             self._signal(session, signal.SIGTERM)
 
-    def remove(self, session_id: str) -> None:
-        """Forget a session here. The Claude session itself, and its notes, are left alone."""
+    def remove(self, session_id: str, pr_id: str | None = None) -> bool:
+        """Forget a session here. The Claude session itself, and its notes, are left alone.
+
+        With `pr_id`, only take it off that pull request's list: one that is on others stays
+        on them, and is forgotten only once it is on none. Says whether it was forgotten.
+        """
         session = self._require(session_id)
         if session.is_active:
             raise SessionError("Stop the review before removing it.")
+        if pr_id is not None and self.store.unlink(session_id, pr_id):
+            return False
         self.store.remove(session_id)
         for kept in (self._runs, self._later, self._transcripts, self._handles):
             kept.pop(session_id, None)
         for suffix in (".jsonl", ".err", ".prompt.txt"):
             (self.config.session_logs_dir / f"{session_id}{suffix}").unlink(missing_ok=True)
+        return True
 
     def _signal(self, session: Session, signum: int) -> None:
         if not session.pid or not self._alive(session):
@@ -647,6 +803,8 @@ class SessionManager:
             opened = self._focus(session.id)
         else:
             if self._find_transcript(session.id) is None:
+                if session.profile == BLANK:
+                    raise SessionError("Claude Code has no record of this session until you ask it something in its terminal here.")
                 raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
             opened = self._hand_over(self.config.sessions.claude, session.id, Path(session.cwd))
         if not opened.ok:
@@ -657,23 +815,32 @@ class SessionManager:
         """The command that carries a session on in a terminal, and the folder to run it in.
 
         It runs where the first pass ran, with the same model, effort and permissions,
-        and with the checkout's files to work on if the checkout is still there.
+        and with the checkout's files to work on if the checkout is still there. A blank
+        session that Claude Code has no record of yet is begun, not resumed.
         """
         session = self._openable(session_id)
-        if self._find_transcript(session.id) is None:
+        known = self._find_transcript(session.id) is not None
+        if not known and session.profile != BLANK:
             raise SessionError("Claude Code has no record of this session, so it cannot be opened.")
         cwd = Path(session.cwd)
         if not cwd.is_dir():
             raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
-        profile = None if session.found_in else self.config.sessions.profile(session.profile)
+        profile = None if session.found_in or session.profile == BLANK else self.config.sessions.profile(session.profile)
         checkout = Path(session.checkout) if session.checkout else None
+        work_dirs = (checkout,) if checkout is not None and checkout.is_dir() else ()
+        if not known:
+            command = claude.new_command(
+                self.config.sessions.claude, session_id=session.id, name=session.name,
+                model=session.model, effort=session.effort, work_dirs=work_dirs,
+            )
+            return command, cwd
         command = claude.resume_command(
             self.config.sessions.claude,
             session_id=session.id,
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            work_dirs=(checkout,) if checkout is not None and checkout.is_dir() else (),
+            work_dirs=work_dirs,
             allowed_tools=profile.allowed_tools if profile else (),
         )
         return command, cwd
@@ -692,6 +859,32 @@ class SessionManager:
         session = self.store.get(session_id)
         if session is not None and not session.opened_at:
             self.store.update(session_id, opened_at=self._now())
+
+    def as_claude_has_them(self, session_ids) -> dict[str, claude.LocalSession]:
+        """What Claude Code's own record says of each of these sessions that is on this machine: the name it
+        gives it (the one you gave it, else Claude's summary of it, else the first thing you asked), and the
+        folder and branch it works in. Each transcript is found once, and read again only once it changes.
+        """
+        found: dict[str, claude.LocalSession] = {}
+        for session_id in session_ids:
+            path = self._transcripts.get(session_id) or self._find_transcript(session_id)
+            if path is None:
+                continue
+            self._transcripts[session_id] = path
+            local = claude.read_local_session(path)
+            if local is not None:
+                found[session_id] = local
+        return found
+
+    def use(self, pr_id: str, session_id: str) -> bool:
+        """Record that a pull request's Claude tab is showing one of its sessions, to show it again next time.
+
+        Says whether that is news: whether the tab last showed another. A session not on the
+        pull request's list is refused.
+        """
+        if session_id not in {session.id for session in self.store.for_pr(pr_id)}:
+            raise SessionError("That session is not one of this pull request's.")
+        return self.store.use(pr_id, session_id, self._now())
 
     def also_in_desktop(self, session_id: str) -> bool:
         """Say whether the Claude desktop app lists this session, and so may have it open."""
@@ -774,12 +967,15 @@ class SessionManager:
 
         It is added to the list as GitHub's sessions are, from what its transcript says, and
         carries on in a terminal the same way. One you took off the list comes back: you asked
-        for it by name. One already on the list is linked to this pull request too. `found_in`
-        says how: CONNECTED by you, or MATCHED from what the session says.
+        for it by name, even one you took off this pull request's list alone. One already on the
+        list is linked to this pull request too. `found_in` says how: CONNECTED by you, or MATCHED
+        from what the session says. A match does not bring back one you took off this list.
         """
         if not claude.SESSION_FILE.fullmatch(session_id):
             raise SessionError("That is not a Claude Code session.")
-        self.store.unforget(session_id)
+        if found_in != CONNECTED and (session_id, pr.id) in self.store.unlinked():
+            raise SessionError("You took it off that pull request's list.")
+        self.store.unforget(session_id, pr.id)
         if self.store.get(session_id) is None:
             self._elsewhere.discard(session_id)
             place = _Named(session_id, pr.id, pr.repo, pr.number, pr.is_sensitive, found_in)
@@ -1090,10 +1286,9 @@ class SessionView:
     model: str
     effort: str
     started: str | None       # how long ago, e.g. '4m'
-    cost: str | None          # '$1.84', or 'about $2.10'
+    cost: str | None          # '$1.84', or '~$2.10' where some of it is estimated
     cost_detail: str | None
     can_open: bool            # whether it can be carried on: its first pass is over
-    can_show: bool            # whether it has a Claude tab: its first pass as it runs, then its terminal
     can_stop: bool
     can_remove: bool
     can_post: bool            # whether it wrote a review that can go to GitHub as a pending review
@@ -1110,6 +1305,8 @@ class SessionView:
     is_sensitive: bool
     found_in: str | None = None   # where GitHub named it, for a session not started here
     reviews: bool = True           # whether it is a review of the pull request in hand, and not work on it
+    cost_usd: float | None = None     # the amount the cost says
+    cost_estimated: bool = False      # whether any of it is an estimate
 
     @property
     def how(self) -> str:
@@ -1130,7 +1327,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         sentence += " Its review is on GitHub as a pending review."
     if in_terminal:
         sentence += " It is running in a terminal here."
-    cost, cost_detail = _cost(session)
+    cost, cost_detail, cost_usd, cost_estimated = _cost(session)
     has_run = session.started_at is not None
     return SessionView(
         id=session.id,
@@ -1144,8 +1341,9 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         started=age(session.started_at or session.created_at, now),
         cost=cost,
         cost_detail=cost_detail,
+        cost_usd=cost_usd,
+        cost_estimated=cost_estimated,
         can_open=has_run and not session.is_active,
-        can_show=session.is_active or has_run,
         can_stop=session.is_active and session.stop_requested_at is None,
         can_remove=not session.is_active,
         can_post=draft_of(session) is not None,
@@ -1166,6 +1364,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
 
 
 def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
+    blank = session.profile == BLANK
     if session.state == "preparing":
         return "preparing", "Checking out", "Getting the pull request's code ready."
     if session.state == "running":
@@ -1173,9 +1372,9 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
             return "running", "Stopping", "Stopping the first pass."
         return "running", "Reviewing", f"Claude started a first pass {age(session.started_at, now)} ago."
     if session.state == "failed" and not session.later_state:
-        return "failed", "Failed", "The first pass did not finish."
+        return "failed", "Failed", "The session could not be got ready." if blank else "The first pass did not finish."
     if session.state == "stopped" and not session.later_state:
-        return "stopped", "Stopped", "You stopped the first pass."
+        return "stopped", "Stopped", "You stopped it before it began." if blank else "You stopped the first pass."
 
     if session.later_state == "quiet":
         return (
@@ -1189,6 +1388,8 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         if session.is_seen:
             return "open", "Opened", f"Claude finished its turn {age(session.later_at, now)} ago, and you have seen it."
         return "waiting", "Input needed", f"Claude finished its turn {age(session.later_at, now)} ago, and you have not seen it yet."
+    if blank and session.found_in is None:
+        return "open", "Blank session", f"You started it here {age(session.started_at, now)} ago, with nothing asked of it."
     if session.found_in == CONNECTED:
         return "open", "Your session", f"You connected it here. Claude last worked in it {age(session.finished_at, now)} ago."
     if session.found_in == MATCHED:
@@ -1210,8 +1411,8 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
     return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."
 
 
-def _cost(session: Session) -> tuple[str | None, str | None]:
-    """What a session has cost, for a row, and the same with its working shown."""
+def _cost(session: Session) -> tuple[str | None, str | None, float | None, bool]:
+    """What a session has cost: for a row, the same with its working shown, the amount, and whether any of it is estimated."""
     later = session.later_cost_usd or 0.0
     extra = (
         f" That leaves out {session.later_tokens:,} tokens used on {session.later_unpriced}, which has no listed price."
@@ -1220,16 +1421,20 @@ def _cost(session: Session) -> tuple[str | None, str | None]:
     )
     if session.run_cost_usd is not None:
         if later or session.later_unpriced:
+            total = session.run_cost_usd + later
             return (
-                _about(session.run_cost_usd + later),
+                _estimated(total),
                 f"{_dollars(session.run_cost_usd)} for the first pass, as Claude Code reported it, "
                 f"and {_about(later)} since, estimated from token counts.{extra}",
+                total,
+                True,
             )
-        return _dollars(session.run_cost_usd), "For the first pass, as Claude Code reported it."
+        return _dollars(session.run_cost_usd), "For the first pass, as Claude Code reported it.", session.run_cost_usd, False
     if session.run_estimate_usd is not None:
         when = "so far" if session.is_active else "in all"
-        return _about(session.run_estimate_usd + later), f"Estimated from token counts {when}.{extra}"
-    return None, None
+        total = session.run_estimate_usd + later
+        return _estimated(total), f"Estimated from token counts {when}.{extra}", total, True
+    return None, None, None, False
 
 
 def _dollars(amount: float) -> str:
@@ -1237,8 +1442,13 @@ def _dollars(amount: float) -> str:
 
 
 def _about(amount: float) -> str:
-    """An estimated amount. "About" would add nothing to "under $0.01"."""
+    """An estimated amount, in a sentence. "About" would add nothing to "under $0.01"."""
     return _dollars(amount) if 0 < amount < 0.01 else f"about {_dollars(amount)}"
+
+
+def _estimated(amount: float) -> str:
+    """An estimated amount, where there is little room: "~$2.10". A tilde would add nothing to "under $0.01"."""
+    return _dollars(amount) if 0 < amount < 0.01 else f"~{_dollars(amount)}"
 
 
 def _short_age(timestamp: str | None, now: datetime) -> str:
@@ -1263,3 +1473,29 @@ def foremost(views: list[SessionView]) -> SessionView | None:
             if view.kind in wanted:
                 return view
     return views[0] if views else None
+
+
+def for_tab(views: list[SessionView], used: str | None) -> SessionView | None:
+    """The session a pull request's Claude tab shows: the one it showed you last, else the one its row shows.
+
+    Every session has something to show there: its first pass as it runs, its terminal once that
+    is over, or why it never began.
+    """
+    return next((view for view in views if view.id == used), None) or foremost(views)
+
+
+def total_cost(views: list[SessionView]) -> tuple[str | None, str | None]:
+    """What a pull request's sessions have cost in all, for its row, and the same in words.
+
+    A session on several pull requests counts toward each of them.
+    """
+    priced = [view for view in views if view.cost_usd is not None]
+    if not priced:
+        return None, None
+    if len(views) == 1:
+        return priced[0].cost, priced[0].cost_detail
+    total = sum(view.cost_usd for view in priced)
+    across = f"across {len(priced)} session{'' if len(priced) == 1 else 's'}"
+    if any(view.cost_estimated for view in priced):
+        return _estimated(total), f"In all, {across}: {_about(total)}. Some of it is estimated from token counts."
+    return _dollars(total), f"In all, {across}: {_dollars(total)}, as Claude Code reported it."

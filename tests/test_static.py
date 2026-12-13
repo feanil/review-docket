@@ -13,23 +13,53 @@ GIVEN = {
 }
 
 
-def test_every_function_the_script_calls_is_defined_in_it():
-    """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
-    code = re.sub(r"//[^\n]*", "", SCRIPT)
+def calls_not_defined(script: str) -> set[str]:
+    """The functions a script calls that it does not define, leaving out what the language and the browser give it."""
+    code = re.sub(r"//[^\n]*", "", script)
     code = re.sub(r"`(?:[^`\\]|\\.)*`|\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', code)
     defined = set(re.findall(r"\bfunction\s+(\w+)", code))
     defined |= set(re.findall(r"\b(?:const|let)\s+(\w+)\s*=", code))
     defined |= {name for group in re.findall(r"\(([\w\s,=]*)\)\s*=>", code) for name in re.findall(r"[A-Za-z_]\w*", group)}
     called = set(re.findall(r"(?<![.\w])([a-z_]\w*)\s*\(", code))
-    assert called - defined - GIVEN == set()
+    return called - defined - GIVEN
+
+
+def test_every_function_the_script_calls_is_defined_in_it():
+    """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
+    assert calls_not_defined(SCRIPT) == set()
+    assert calls_not_defined(PANEL_SCRIPT) == set()
+
+
+PANEL_SCRIPT = (STATIC / "claude-panel.js").read_text()
+
+
+def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_in_front():
+    # In the desktop window showing a session is the window's to carry out; in a browser, the page goes to it.
+    show = PANEL_SCRIPT.split("function showSession(session, pr = prId) {")[1].split("\n  }\n")[0]
+    assert 'if (inDesktop) askWindow("row", { id: pr, tab: "claude", session });' in show
+    assert "else location.assign(`/session/${encodeURIComponent(session)}/terminal?${new URLSearchParams({ pr })}`);" in show
+    assert "showSession(link.dataset.pick, where);" in PANEL_SCRIPT
+    # Starting or connecting one is done in a dialog of the page's own, not on another page.
+    assert "openDialog(button.dataset.openDialog);" in PANEL_SCRIPT and "dialog.showModal();" in PANEL_SCRIPT
+    # The session's menu posts its draft and takes it off this pull request's list; the terminal's page does the rest.
+    assert "postDraft(button);" in PANEL_SCRIPT and "removeHere(button);" in PANEL_SCRIPT
+    assert 'askWindow("row", { id: prId, tab: "claude", session: "" });' in PANEL_SCRIPT      # none left: the offer
+    assert 'form.closest("dialog")?.close();' in PANEL_SCRIPT
+    # The app hears which session the tab has in front of you, only while it is on show; the window, only of news.
+    assert "if (!session || document.hidden) return;" in PANEL_SCRIPT
+    assert 'if (answer.changed && inDesktop) askWindow("changed", {});' in PANEL_SCRIPT
+    # What the app sends back is drawn from a template, never run.
+    assert 'document.createElement("template")' in PANEL_SCRIPT and "eval(" not in PANEL_SCRIPT
 
 
 def test_the_script_has_each_part_the_pages_rely_on():
-    for name in ("refreshBoard", "redrawMask", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions", "refreshSessionList",
+    for name in ("refreshBoard", "redrawMask", "drawDetail", "redrawDetail", "closeDetail", "post", "checkSessions",
                  "checkSync", "describeSync", "watchSync", "applySearch", "openBeside", "markBeside", "showKeys",
-                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow",
-                 "send", "localItem", "refreshLocal"):
+                 "askWindow", "showRow", "tellReview", "showGitHub", "showReview", "showDetails", "follow"):
         assert re.search(rf"\bfunction {name}\(", SCRIPT), name
+    for name in ("askWindow", "showSession", "say", "ask", "send", "localItem", "refreshLocal", "openDialog", "noteUsed", "refresh",
+                 "postDraft", "removeHere"):
+        assert re.search(rf"\bfunction {name}\(", PANEL_SCRIPT), name
 
 
 def test_each_redraw_of_the_list_puts_the_masking_switch_it_brings_on_the_bar():
@@ -83,7 +113,8 @@ def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_las
 def test_the_window_is_told_when_a_row_gains_or_loses_its_review():
     """The Review tab is there only while there is a review, and the list is what can see that."""
     assert 'askWindow("tabs", { id: showing.row, session })' in BESIDE
-    assert 'row?.querySelector("a[data-terminal]")?.dataset.terminal || ""' in BESIDE
+    # The session its Claude tab shows, which the server puts on the row: not always the one its button shows.
+    assert 'const reviewOf = (row) => row?.dataset.tabSession || "";' in BESIDE
     assert "tellReview(state.review || \"\")" in BESIDE                 # checked against what the window believes
     assert "markBeside();\n    tellReview();" in SCRIPT                  # and again whenever the list is redrawn
 
@@ -116,7 +147,7 @@ VENDOR = STATIC / "vendor" / "xterm"
 
 
 def test_the_list_opens_a_sessions_terminal_beside_it_and_marks_the_row():
-    assert 'closest?.("a[data-beside], a[data-terminal], a[data-detail]")' in BESIDE
+    assert 'closest?.("a[data-beside], a[data-terminal], a[data-claude], a[data-detail]")' in BESIDE
     assert "showReview(id, link.dataset.terminal, link.href)" in BESIDE
     assert "openBeside(address, TERMINAL)" in BESIDE
     assert 'const TERMINAL = "review-docket-claude"' in BESIDE       # a window of its own in a browser, beside GitHub's
@@ -147,7 +178,6 @@ def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
     assert 'send(encoder.encode("\\x1b\\r"))' in TERMINAL_SCRIPT           # Shift+Enter: a new line, not "send"
     assert 'letter === "c"' in TERMINAL_SCRIPT and "copySelection()" in TERMINAL_SCRIPT
     assert "/terminal/close" in TERMINAL_SCRIPT and "/open`" in TERMINAL_SCRIPT
-    assert "location.assign(`/shell/row?${ask}`)" in TERMINAL_SCRIPT      # its link to the pull request's GitHub tab
     # A pane that is not on show reports no room. Fitting to that would have Claude redraw two columns wide.
     assert "document.hidden || screenBox.clientWidth < 120" in TERMINAL_SCRIPT
 
@@ -190,10 +220,11 @@ def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
 
 def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_in_its_place():
     """What a session's transcript says is set as text, never as markup: it is whatever you typed to Claude."""
-    part = SCRIPT.split("---- a Claude panel with no review")[1]
+    part = PANEL_SCRIPT.split("---- connecting a session you have")[1].split("---- the dialogs")[0]
     assert "innerHTML" not in part and "textContent" in part
-    assert 'askWindow("row", { id: prId, tab: "claude", session })' in part
+    assert "dialog?.close();\n      showSession(session);" in part
     assert "setInterval(refreshLocal, 4000)" in part
+    assert "if (document.hidden || (dialog && !dialog.open)) return;" in part      # a shut dialog's list waits
     # A search as you type asks with its words, and shows only the answer to the last question asked.
     assert "q: words" in part and "if (mine !== localAsked) return;" in part
 
