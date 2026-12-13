@@ -53,7 +53,6 @@ from PySide6.QtCore import (
     QObject,
     QPointF,
     QRect,
-    QRectF,
     QSize,
     Qt,
     QTimer,
@@ -61,7 +60,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
-    QBrush,
     QColor,
     QCursor,
     QDesktopServices,
@@ -146,12 +144,6 @@ BLANK = {
 }
 # A terminal is dark or light by the app's setting, whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
-# The colours of the lane marker the list draws on each row, as its style sheet has them: the left cell is
-# you, the right them, and a filled cell has the next move. See .court in app.css.
-COURT_COLOURS = {
-    "light": {"iris": "#4338ca", "green": "#17794a", "ink-2": "#445060", "ink-3": "#5f6b7a", "rule": "#d3dae2"},
-    "dark": {"iris": "#aca7ff", "green": "#62c792", "ink-2": "#b3bdc9", "ink-3": "#8d99a8", "rule": "#353f4c"},
-}
 # What each kind of view is called when its zoom changes.
 SIDES = {"list": "The list", **PANELS}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
@@ -286,7 +278,8 @@ class AppPage(QWebEnginePage):
 class Elided(QLabel):
     """A line of words that fits the room it is given: cut short with an ellipsis, not pushing what is beside it away.
 
-    The whole of it is there for the pointer while it is cut short.
+    It asks for room for the whole of it, and makes do with less, down to none. The whole of it
+    is there for the pointer while it is cut short.
     """
 
     def __init__(self, parent=None) -> None:
@@ -297,10 +290,17 @@ class Elided(QLabel):
 
     def setText(self, text: str) -> None:  # noqa: N802 (Qt's naming)
         self._whole = text
+        self.updateGeometry()               # it asks for room for the whole of it
         self._fit()
 
     def text(self) -> str:
         return self._whole
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self.fontMetrics().horizontalAdvance(self._whole) + 4, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -308,8 +308,9 @@ class Elided(QLabel):
 
     def _fit(self) -> None:
         shown = self.fontMetrics().elidedText(self._whole, Qt.TextElideMode.ElideRight, max(self.width(), 0))
-        super().setText(shown)
-        self.setToolTip(self._whole if shown != self._whole else "")
+        if super().text() != shown:
+            super().setText(shown)          # which can lay the strip out again, and fit this anew, before it returns
+        self.setToolTip(self._whole if super().text() != self._whole else "")
 
 
 class KeepInside(QObject):
@@ -1079,7 +1080,6 @@ class DocketWindow(QMainWindow):
             "QToolButton::menu-indicator { subcontrol-position: right center; }"
         )
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
-        self.court.setPixmap(_court(self.status.get("lane") if self.status else None, dark))
 
     def _ask_status(self) -> None:
         """Ask the server where the pull request on show stands. The answer comes to _status_came."""
@@ -1118,19 +1118,14 @@ class DocketWindow(QMainWindow):
             self.learn(row, status["review"])
 
     def _show_status(self, status: dict | None) -> None:
-        """Say in the strip where the pull request on show stands: its lane, why, and for how long. Nothing while unknown."""
+        """Say in the strip where the pull request on show stands, and for how long, in words. Nothing while unknown."""
         def said(name: str) -> str:
             value = (status or {}).get(name)
             return value if isinstance(value, str) else ""
 
-        self.status = {name: said(name) for name in ("lane", "lane_title", "reason", "times", "said")} if status else None
-        self.court.setPixmap(_court(said("lane"), _is_dark()))
-        self.court.setAccessibleDescription(said("lane_title"))
-        self.lane.setText(said("lane_title"))
+        self.status = {name: said(name) for name in ("reason", "said")} if status else None
         self.reason.setText(said("reason"))
-        self.times.setText(said("times"))
-        self.times.setToolTip(said("said"))
-        self.times.setAccessibleName(said("said"))
+        self.times.setText(said("said"))
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one in the GitHub panel."""
@@ -1207,8 +1202,9 @@ class DocketWindow(QMainWindow):
     def _beside(self) -> QWidget:
         """Everything beside the list: a strip over the panels, which are ADS tabs.
 
-        The strip has the list's button, then where the pull request on show stands, as its row
-        in the list says it, and at the far end a menu that turns its panels on and off.
+        The strip has the list's button, then where the pull request on show stands and for how
+        long, as its row in the list says them, and at the far end a menu that turns its panels on
+        and off.
         """
         strip = QWidget()
         row = QHBoxLayout(strip)
@@ -1235,22 +1231,17 @@ class DocketWindow(QMainWindow):
         row.addWidget(rule)
         row.addSpacing(10)
 
-        # Where the pull request on show stands: its lane, marked as the list marks it, why, and how long it
-        # has waited and since anyone acted. The same words as its row, so the strip says it with the list put away.
-        self.court = QLabel()
-        self.court.setAccessibleName("Lane")
-        row.addWidget(self.court)
-        row.addSpacing(8)
-        self.lane = QLabel()
-        font = self.lane.font()
-        font.setBold(True)
-        self.lane.setFont(font)
-        row.addWidget(self.lane)
-        row.addSpacing(10)
+        # Where the pull request on show stands, in bold, then how long it has waited and since anyone acted, in
+        # words: what its row in the list says, so the strip says it with the list put away. Squeezed, the first is
+        # cut short before the second.
         self.reason = Elided()
+        font = self.reason.font()
+        font.setBold(True)
+        self.reason.setFont(font)
         row.addWidget(self.reason, 1)
-        row.addSpacing(12)
-        self.times = QLabel()
+        row.addSpacing(16)
+        self.times = Elided()
+        self.times.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         row.addWidget(self.times)
         row.addSpacing(8)
 
@@ -1619,42 +1610,6 @@ def _sidebar(colour: QColor) -> QIcon:
     painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
     painter.end()
     return QIcon(picture)
-
-
-def _court(lane: str | None, dark: bool) -> QPixmap:
-    """The lane marker the list draws on each row, for the strip: two cells, you on the left and them on the
-    right, a filled one having the next move. Drawn as app.css draws it, at twice the size for a sharp edge."""
-    if lane not in ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started", "snoozed"):
-        return QPixmap()
-    colour = {name: QColor(value) for name, value in COURT_COLOURS["dark" if dark else "light"].items()}
-    scale = 2
-    picture = QPixmap(18 * scale, 15 * scale)
-    picture.setDevicePixelRatio(scale)
-    picture.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(picture)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    for index, cell in enumerate(("you", "them")):
-        edge, fill, style = colour["ink-3"], None, Qt.PenStyle.SolidLine
-        if lane == "your_turn" and cell == "you":
-            edge = fill = colour["iris"]
-        elif lane == "their_turn" and cell == "them":
-            edge = fill = colour["ink-2"]
-        elif lane == "ready":
-            edge = fill = colour["green"]
-        elif lane == "stalled":
-            style = Qt.PenStyle.DotLine
-        elif lane == "snoozed":
-            style, edge = (Qt.PenStyle.DashLine, edge) if cell == "you" else (style, colour["rule"])
-        painter.setPen(QPen(edge, 1.5, style))
-        if fill is not None:
-            painter.setBrush(fill)
-        elif lane == "blocked":
-            painter.setBrush(QBrush(colour["ink-3"], Qt.BrushStyle.BDiagPattern))
-        else:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRectF(0.75 + index * 10, 0.75, 8, 13.5), 2, 2)
-    painter.end()
-    return picture
 
 
 def _a_zoom(value) -> float:

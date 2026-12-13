@@ -80,10 +80,12 @@ give the panels its room, and brings it back; so does **F9**, as for a sidebar i
 apps. That one is for the whole window, and is remembered.
 
 **The strip says where the pull request stands**, as its row in the list does, so you can
-still see it with the list put away: the lane marker and the lane's name, why it is there,
-and how long it has waited and since anyone acted (`4d | 3d`; rest the pointer on it for
-the words). It asks the app again every 30 seconds, and whenever a page in the window
-changes something, such as a lane moved in the details.
+still see it with the list put away: in bold, why it is where it is ("You started a review
+4 days ago and have not submitted it."), and then in words how long it has waited and when
+anyone last acted ("Waiting on you for 4 days, last updated 3 days ago"). With little room
+the first is cut short before the second; rest the pointer on either for all of it. It asks
+the app again every 30 seconds, and whenever a page in the window changes something, such
+as a lane moved in the details.
 
 **Each pull request comes back as you left it**: with the panels it had on, arranged and sized
 as you left them, with the panel you were last in at the front. A panel you turn on comes back

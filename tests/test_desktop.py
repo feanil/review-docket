@@ -1708,28 +1708,42 @@ def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, 
     }
     port = listening(standing)
     window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+
+    def on_screen(label) -> str:
+        """What a label shows, cut short or not."""
+        return super(type(label), label).text()
+
     try:
         window.resize(1600, 900)
         window.show()
-        assert window.lane.text() == window.times.text() == "" and window.court.pixmap().isNull()      # nothing on show
+        assert window.reason.text() == window.times.text() == ""                   # nothing on show
         window.show_row("PR1", "claude")
-        assert wait_for(lambda: window.lane.text() == "Your turn")
-        assert window.reason.text() == standing["reason"] and window.times.text() == "4d | 3d"
-        assert window.times.toolTip() == standing["said"] and not window.court.pixmap().isNull()
+        assert wait_for(lambda: window.reason.text() == standing["reason"])
+        # Why it is where it is, in bold, then for how long in words. Not its lane, nor the lane's marker.
+        assert window.reason.font().bold() and not window.times.font().bold()
+        assert window.times.text() == "Waiting on you for 4 days, last updated 3 days ago"
+        assert wait_for(lambda: on_screen(window.times) == window.times.text())        # once the strip is laid out: whole
+        strip = window.reason.parentWidget()
+        assert not any("Your turn" in label.text() for label in strip.findChildren(type(window.reason).__mro__[1]))
         assert window.current == f"{START}PR1"                    # the server knows no review either
 
-        # Squeezed, the reason is cut short and whole for the pointer; the times keep their place.
-        window.splitter.setSizes([1300, 300])
+        # Squeezed, the reason is cut short first, and is whole for the pointer; the times stay whole.
+        window.splitter.setSizes([1600 - 700, 700])
         qt.processEvents()
-        shown = super(type(window.reason), window.reason).text()
-        assert shown.endswith("…") and window.reason.toolTip() == standing["reason"] and window.times.text() == "4d | 3d"
+        assert on_screen(window.reason).endswith("…") and window.reason.toolTip() == standing["reason"]
+        assert on_screen(window.times) == standing["said"] and window.times.toolTip() == ""
+        # Squeezed further, the times are cut short too, rather than pushing the menu out of sight.
+        window.splitter.setSizes([1600 - 300, 300])
+        qt.processEvents()
+        assert on_screen(window.times).endswith("…") and window.times.toolTip() == standing["said"]
+        assert window.panels_button.geometry().right() <= window.panels_button.parentWidget().width()
 
         # Going to another pull request clears the strip until the server answers for it, and nothing at all
         # with nothing on show. Damaged or missing words say nothing rather than something wrong.
         window.close_row()
-        assert window.lane.text() == "" and window.reason.text() == "" and window.status is None
-        window._show_status({"lane": 7, "lane_title": None, "reason": ["x"]})
-        assert window.lane.text() == window.reason.text() == window.times.text() == "" and window.court.pixmap().isNull()
+        assert window.reason.text() == window.times.text() == "" and window.status is None
+        window._show_status({"reason": ["x"], "said": 7})
+        assert window.reason.text() == window.times.text() == ""
     finally:
         window.close()
         window.release()
@@ -1746,7 +1760,7 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
         window.toggle_list(False)
         window.show_row("PR1", "claude")
         assert wait_for(lambda: window.current == CLAUDE)
-        assert window.lane.text() == "Their turn" and window.review["PR1"] == SESSION
+        assert window.reason.text() == "Waiting on the author." and window.review["PR1"] == SESSION
     finally:
         window.release()
 
