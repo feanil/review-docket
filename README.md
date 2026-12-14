@@ -26,13 +26,29 @@ You need:
   with. Both features are off until the configuration turns them on, and the rest of the
   app works without either tool.
 
-Then, in this folder:
+To use it, install it as a tool with uv, then set it up:
 
 ```bash
-uv sync
-uv run review-docket init      # write a starter configuration file
-uv run review-docket doctor    # check the rest of this machine's setup
+uv tool install "review-docket[desktop] @ git+https://github.com/ormsbee/review-docket"
+review-docket init      # write a starter configuration file
+review-docket doctor    # check the rest of this machine's setup
 ```
+
+Leave out `[desktop]` for the web app and the command line alone: the desktop window needs
+Qt's web view, which is about 700 MB. `uv tool upgrade review-docket` brings it up to date.
+It is not on PyPI.
+
+To work on it, run it from a clone instead:
+
+```bash
+git clone https://github.com/ormsbee/review-docket.git
+cd review-docket
+uv sync --extra desktop
+uv run review-docket init
+uv run review-docket doctor
+```
+
+From a clone, put `uv run` in front of each `review-docket` command in this README.
 
 `init` writes `~/.config/review-docket/config.toml`, a copy of
 [`config.example.toml`](src/review_docket/config.example.toml) with every setting
@@ -45,7 +61,7 @@ The configuration is per-machine. When `XDG_CONFIG_HOME` is set, the app looks i
 `$XDG_CONFIG_HOME/review-docket/` instead, and `--config` or `REVIEW_DOCKET_CONFIG` points
 it at a file anywhere else, for `init` as for every other command. What the app keeps
 goes under `~/.local/share/review-docket/` unless the configuration says otherwise; see
-[Where things are kept](#where-things-are-kept). Nothing is kept in this folder.
+[Where things are kept](#where-things-are-kept). Nothing is kept with the app's code.
 
 `doctor` checks the configuration and the folders it names, git, the GitHub token and
 what it may do, Claude Code and its version, and whether the desktop window is installed.
@@ -81,16 +97,16 @@ first:
 ## Use
 
 ```bash
-uv run --extra desktop review-docket app     # the desktop window: the list beside GitHub
-uv run review-docket launcher                # add that window to your desktop's list of applications
-uv run review-docket serve                   # the web app alone, at http://127.0.0.1:8642
-uv run review-docket sync                    # fetch from GitHub into the local cache
-uv run review-docket list                    # the same lanes, in the terminal
-uv run review-docket list --group-by stack   # or: epic, advisory, label, repo
-uv run review-docket show openedx/openedx-core#978
-uv run review-docket sessions                # Claude review sessions started here, with their cost
-uv run review-docket read                    # have Claude read the conversations that changed
-uv run review-docket match                   # connect your Claude sessions to the pull requests they belong to
+review-docket app                     # the desktop window: the list beside GitHub
+review-docket launcher                # add that window to your desktop's list of applications
+review-docket serve                   # the web app alone, at http://127.0.0.1:8642
+review-docket sync                    # fetch from GitHub into the local cache
+review-docket list                    # the same lanes, in the terminal
+review-docket list --group-by stack   # or: epic, advisory, label, repo
+review-docket show openedx/openedx-core#978
+review-docket sessions                # Claude review sessions started here, with their cost
+review-docket read                    # have Claude read the conversations that changed
+review-docket match                   # connect your Claude sessions to the pull requests they belong to
 ```
 
 While `serve` runs it syncs with GitHub every ten minutes (`sync_minutes` in the config),
@@ -189,9 +205,10 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
   and takes it to the comment. Nothing else moves a GitHub page that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
-  default. `uv run --extra desktop review-docket app` installs it the first time, with the
-  docking library. That library's build is made for one release of Qt, so the extra holds
-  Qt at that release (6.12.0 at present) until the library catches up.
+  default. Installing `review-docket[desktop]` brings it, with the docking library; in a
+  clone, `uv run --extra desktop review-docket app` installs it the first time. That
+  library's build is made for one release of Qt, so the extra holds Qt at that release
+  (6.12.0 at present) until the library catches up.
 - **The GitHub panels have their own sign-in.** Sign in to GitHub in one of them once. The
   sign-in is kept under `desktop/` in `data_dir`, on this machine only; delete that folder to
   sign out.
@@ -221,7 +238,7 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 - **One window at a time.** A second launch says the window is already open and stops,
   because two windows would share one browser profile.
 
-**In your list of applications.** On a Linux desktop, `uv run review-docket launcher` adds
+**In your list of applications.** On a Linux desktop, `review-docket launcher` adds
 Review Docket to the applications GNOME (or any other desktop) lists, with its own icon, so
 it starts and pins like anything else. It writes
 `~/.local/share/applications/review-docket.desktop`, which records where this checkout and
@@ -231,7 +248,7 @@ environment activated in that terminal is left out of the `PATH`, so that its `p
 not come first in the Claude sessions the app starts. It also puts
 the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler drawing made
 for small sizes. Run it again if you move the checkout or the configuration file;
-`uv run review-docket launcher --remove` takes both out.
+`review-docket launcher --remove` takes both out.
 
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub panel is a browser view of its own, with
@@ -667,7 +684,7 @@ and the panel carries it on in a terminal where it ran before, with the model it
 
 ### Matching the sessions you have
 
-`uv run review-docket match` connects your Claude Code sessions on this machine to the
+`review-docket match` connects your Claude Code sessions on this machine to the
 tracked pull requests that have no session yet, where what a session did shows that it
 belongs to one. It reads every session's transcript, once, a line at a time; for 170 sessions
 that takes a few seconds. It means to be right when it connects one, and so it leaves out a
