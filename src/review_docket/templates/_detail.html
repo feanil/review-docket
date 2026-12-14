@@ -1,7 +1,7 @@
 {% from "_parts.html" import court %}
 {% set view = detail.view %}
 {% set status = view.status %}
-<article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}">
+<article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}" data-changes="{{ changes }}">
   <header class="detail-head">
     <p class="ref">{{ view.ref }}{% if view.url %} <a href="{{ view.url }}" target="_blank" rel="noopener" data-beside>Open on GitHub</a>{% endif %}</p>
     <h1>{{ view.title }}</h1>

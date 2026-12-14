@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from review_docket import db
-from review_docket.sync import Syncer
+from review_docket.sync import Syncer, SyncStats
 from review_docket.web import SyncManager, create_app
 
 from .fakes import FakeGitHub, pr_node
@@ -42,7 +42,7 @@ def site(tmp_path):
     conn.close()
     app = create_app(
         world.config,
-        sync_manager=SyncManager(world.config, run=lambda full: "ok"),
+        sync_manager=SyncManager(world.config, run=lambda full: SyncStats()),
         session_manager=world.manager,
         background_sync=False,
         watch_sessions=False,

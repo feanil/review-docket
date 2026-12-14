@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from review_docket import db
 from review_docket.ai import ReadingPass
-from review_docket.sync import Syncer
+from review_docket.sync import Syncer, SyncStats
 from review_docket.web import SyncManager, create_app
 
 from .test_ai import CORE, FakeAnalyst, a_cache, comment
@@ -30,7 +30,7 @@ def make_site(tmp_path, **ai_settings):
         finally:
             local.close()
 
-    manager = SyncManager(config, run=lambda full: "3 tracked, 0 refetched.", read=read)
+    manager = SyncManager(config, run=lambda full: SyncStats(tracked=3), read=read)
     app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
                      allowed_hosts=("testserver",), clock=lambda: NOW)
     return TestClient(app), config, conn, github, analyst, manager

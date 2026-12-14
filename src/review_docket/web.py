@@ -34,7 +34,7 @@ from .github import GitHubClient, find_token
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
-from .sync import Syncer
+from .sync import Syncer, SyncStats
 from .terminal import TerminalManager
 from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, launch_options, safe_url, short_age, snooze_span
 
@@ -66,6 +66,9 @@ class SyncManager:
 
     Jobs queue up behind one another, so a request to read a pull request made
     while a sync is running simply happens next.
+
+    `run` syncs and returns the sync's SyncStats; `read` reads and returns the pass's
+    PassStats. Each says whether the job changed anything the pages show.
     """
 
     def __init__(self, config: Config, run=None, read=None) -> None:
@@ -83,7 +86,10 @@ class SyncManager:
         self.read_error: str | None = None
         self.read_summary: str | None = None
         self.progress: str | None = None
-        self.generation = 0          # goes up whenever a job ends, so pages know to redraw
+        self.generation = 0          # goes up whenever a job ends, so pages can say so
+        # Goes up whenever a job ends having changed what the pages show, or failed and may have, so pages
+        # know to redraw. A sync that found nothing new leaves it, and the list as you have it.
+        self.changes = 0
 
     def start(self, *, full: bool = False) -> bool:
         """Queue a sync unless one is already queued or running. Returns whether one was queued."""
@@ -112,14 +118,17 @@ class SyncManager:
     def _work(self) -> None:
         while True:
             job = self._current
+            changed = True
             try:
                 if job[0] == "sync":
-                    self._do_sync(job[1])
+                    changed = self._do_sync(job[1])
                 else:
-                    self._do_read(job[1], job[2])
+                    changed = self._do_read(job[1], job[2])
             finally:
                 with self._lock:
                     self.generation += 1
+                    if changed:
+                        self.changes += 1
                     self.progress = None
                     self._current = self._jobs.pop(0) if self._jobs else None
                     idle = self._current is None
@@ -127,9 +136,13 @@ class SyncManager:
             if idle:
                 return
 
-    def _do_sync(self, full: bool) -> None:
+    def _do_sync(self, full: bool) -> bool:
+        """Sync, and say whether that changed anything. One that failed may have, partway through."""
+        changed = True
         try:
-            self.summary = self._run_sync(full)
+            stats = self._run_sync(full)
+            self.summary = stats.summary()
+            changed = stats.changed
             self.error = None
         except Exception as error:  # noqa: BLE001 - whatever went wrong is shown to the user
             self.error = str(error) or error.__class__.__name__
@@ -139,8 +152,10 @@ class SyncManager:
             with self._lock:
                 if not self._stop.is_set() and not any(job[0] == "read" and job[1] is None for job in self._jobs):
                     self._jobs.insert(0, ("read", None, False))
+        return changed
 
-    def _do_read(self, only: str | None, force: bool) -> None:
+    def _do_read(self, only: str | None, force: bool) -> bool:
+        """Read, and say whether that changed anything: a reading stored, or a failed one noted."""
         def progress(done: int, total: int) -> None:
             self.progress = f"{done} of {total}"
 
@@ -148,18 +163,18 @@ class SyncManager:
             stats = self._run_read(only, force, progress)
             self.read_error = stats.error
             self.read_summary = stats.summary()
+            return bool(stats.read or stats.failed)
         except Exception as error:  # noqa: BLE001 - whatever went wrong is shown to the user
             self.read_error = str(error) or error.__class__.__name__
+            return True
 
-    def _sync_with_github(self, full: bool) -> str:
+    def _sync_with_github(self, full: bool) -> SyncStats:
         conn = db.connect(self.config.cache_db_path)
         try:
             with GitHubClient(find_token()) as github:
-                stats = Syncer(self.config, conn, github).run(full=full)
+                return Syncer(self.config, conn, github).run(full=full)
         finally:
             conn.close()
-        warnings = f" {len(stats.warnings)} warning(s)." if stats.warnings else ""
-        return f"{stats.tracked} tracked, {stats.fetched} refetched.{warnings}"
 
     def _read_with_claude(self, only: str | None, force: bool, progress):
         conn = db.connect(self.config.cache_db_path)
@@ -187,6 +202,7 @@ class SyncManager:
             "read_error": self.read_error,
             "read_summary": self.read_summary,
             "generation": self.generation,
+            "changes": self.changes,
         }
 
     def keep_fresh(self, minutes: int, last_sync: str | None) -> None:
@@ -355,11 +371,14 @@ def create_app(
         if data is None:
             return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
         template = "_detail.html" if request.query_params.get("partial") == "1" else "detail.html"
-        # The two counters let a page of its own notice, as the list does, when it has gone stale.
+        # The counters let a page of its own notice, as the list does, when it has gone stale.
         return templates.TemplateResponse(
             request,
             template,
-            {"detail": data, "sessions_version": sessions_version()[0], "generation": manager.generation},
+            {
+                "detail": data, "sessions_version": sessions_version()[0],
+                "generation": manager.generation, "changes": manager.changes,
+            },
         )
 
     @app.get("/pr/{pr_id}/github")

@@ -77,6 +77,15 @@ class SyncStats:
     remaining: int | None = None
     warnings: list[str] = field(default_factory=list)
 
+    @property
+    def changed(self) -> bool:
+        """Whether the sync brought anything new: a pull request fetched again, or one no longer tracked."""
+        return bool(self.fetched or self.no_longer_tracked)
+
+    def summary(self) -> str:
+        warnings = f" {len(self.warnings)} warning(s)." if self.warnings else ""
+        return f"{self.tracked} tracked, {self.fetched} refetched.{warnings}"
+
 
 class Syncer:
     def __init__(

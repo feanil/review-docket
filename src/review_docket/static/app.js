@@ -521,13 +521,21 @@
 
   // -------------------------------------------------- sync and reading
 
-  // The server counts finished background jobs (a sync, or Claude reading conversations).
-  // When the count moves, something on the board may have changed, so it is redrawn.
+  // The server counts finished background jobs (a sync, or Claude reading conversations), and apart
+  // from them, the jobs that changed what the pages show. A job that ends is news for the status line.
+  // The page is redrawn only for one that changed something, or that you started here. Each redraw
+  // throws away the keyboard's place in the list, and a sync every minute mostly finds nothing new.
   let watching = null;
-  // The count this page was drawn at: on the list's status line, or on details that are a page of their own.
+  // The counts this page was drawn at: on the list's status line, or on details that are a page of their own.
   const counted = syncBox || (solo ? panel.querySelector(".detail") : null);
   let generation = counted ? counted.dataset.generation : null;
+  let changes = counted ? counted.dataset.changes : null;
   const phasesSeen = new Set();      // what has run since the status line last settled
+  let askedHere = false;             // a job started from this page: what it did is shown, whatever it was
+  // Ages on the page, and lanes that move with time alone (Stalled, a snooze running out), are only as
+  // fresh as the last redraw. So after a job, a page drawn longer ago than this is redrawn regardless.
+  const REDRAW_AFTER = 10 * 60 * 1000;
+  let drawnAt = Date.now();
 
   async function checkSync() {
     if (generation === null) return;
@@ -546,8 +554,14 @@
     if (moved) {
       generation = String(state.generation);
       if (syncBox) syncBox.dataset.last = state.last_sync || "";
-      await refreshBoard();
-      await redrawDetail();
+      const changed = String(state.changes) !== changes;
+      changes = String(state.changes);
+      if (changed || askedHere || Date.now() - drawnAt >= REDRAW_AFTER) {
+        drawnAt = Date.now();
+        await refreshBoard();
+        await redrawDetail();
+      }
+      if (!state.running) askedHere = false;      // what you asked for here is done, and shown
     }
   }
 
@@ -571,6 +585,7 @@
   }
 
   function watchSync(now, words = "Syncing with GitHub…") {
+    if (now) askedHere = true;
     if (now && syncBox) {
       syncBox.dataset.running = "true";
       syncText.textContent = words;

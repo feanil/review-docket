@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from review_docket.sync import SyncStats
 from review_docket.terminal import TerminalManager
 from review_docket.web import SyncManager, create_app
 
@@ -54,7 +55,7 @@ def site(plain_site, tmp_path):  # noqa: F811
     terminals = TerminalManager(shell)
     app = create_app(
         world.config,
-        sync_manager=SyncManager(world.config, run=lambda full: "ok"),
+        sync_manager=SyncManager(world.config, run=lambda full: SyncStats()),
         session_manager=world.manager,
         terminal_manager=terminals,
         background_sync=False,

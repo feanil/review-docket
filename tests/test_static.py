@@ -66,6 +66,21 @@ def test_the_script_has_each_part_the_pages_rely_on():
         assert re.search(rf"\bfunction {name}\(", PANEL_SCRIPT), name
 
 
+def test_a_job_that_changed_nothing_leaves_the_list_as_it_is():
+    """A redraw throws away the keyboard's place in the list, and a sync every minute mostly finds nothing new.
+    A job that changed something is redrawn for, as is one you started here, and a page ten minutes old."""
+    check = SCRIPT.split("async function checkSync() {")[1].split("\n  }\n")[0]
+    redraw = "if (changed || askedHere || Date.now() - drawnAt >= REDRAW_AFTER) {"
+    assert "const changed = String(state.changes) !== changes;" in check and redraw in check
+    assert check.index(redraw) < check.index("await refreshBoard();") < check.index("await redrawDetail();")
+    assert check.count("await refreshBoard();") == 1
+    assert "const REDRAW_AFTER = 10 * 60 * 1000;" in SCRIPT
+    assert "let changes = counted ? counted.dataset.changes : null;" in SCRIPT
+    # A button on a page with no status line says "Claude is reading…" until the redraw puts it back.
+    assert "if (now) askedHere = true;" in SCRIPT
+    assert "if (!state.running) askedHere = false;" in check
+
+
 def test_each_redraw_of_the_list_puts_the_masking_switch_it_brings_on_the_bar():
     """The bar is drawn once, and the switch that masks sensitive pull requests is on it. A redraw brings a fresh one."""
     assert 'const mask = document.getElementById("mask");' in SCRIPT

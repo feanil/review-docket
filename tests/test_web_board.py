@@ -13,7 +13,7 @@ from review_docket.ai import ReadingPass
 from review_docket.config import parse_config
 from review_docket.sessions import SessionStore
 from review_docket.state import StateStore
-from review_docket.sync import Syncer
+from review_docket.sync import Syncer, SyncStats
 from review_docket.views import Filters, build_board
 from review_docket.web import SyncManager, create_app
 
@@ -63,7 +63,7 @@ def a_board(tmp_path, **settings):
     )
     conn = db.connect(config.cache_db_path)
     Syncer(config, conn, github).run()
-    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    manager = SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: None)
     app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
                      allowed_hosts=("testserver",), clock=lambda: NOW)
     return TestClient(app), config, conn
@@ -377,7 +377,7 @@ def a_turn_of_mine(tmp_path, clock=lambda: NOW, **status):
     """The cache from the reading tests: PR1 is my turn (Alice replied to my review), PR2 is unstarted."""
     config, conn, github = a_cache(tmp_path)
     config = replace(config, status=replace(config.status, **status))
-    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    manager = SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: None)
     app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
                      allowed_hosts=("testserver",), clock=clock)
     return TestClient(app), config, conn, github
@@ -575,7 +575,7 @@ def some_waits(tmp_path):
     github.add_pr(pr_node("PR3", CORE, 3, title="Asked, but not when", updatedAt="2026-12-09T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
     conn = db.connect(config.cache_db_path)
     Syncer(config, conn, github).run()
-    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    manager = SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: None)
     app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
                      allowed_hosts=("testserver",), clock=lambda: NOW)
     return TestClient(app), config, conn
@@ -664,7 +664,7 @@ def some_advisories(tmp_path):
     add("PR12", FORK_B, 1, "Check the caller's role", private=True, author={"login": "bob"})
     conn = db.connect(config.cache_db_path)
     Syncer(config, conn, github).run()
-    manager = SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None)
+    manager = SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: None)
     app = create_app(config, sync_manager=manager, background_sync=False, watch_sessions=False,
                      allowed_hosts=("testserver",), clock=lambda: NOW)
     return TestClient(app), config, conn
@@ -929,7 +929,7 @@ def test_your_part_names_what_you_are_doing_on_each(tmp_path):
     github.add_pr(pr_node("PR2", CORE, 2, title="Mine", viewerDidAuthor=True, author={"login": "me"}), "author:@me")
     conn = db.connect(config.cache_db_path)
     Syncer(config, conn, github).run()
-    app = create_app(config, sync_manager=SyncManager(config, run=lambda full: "ok", read=lambda only, force, progress: None),
+    app = create_app(config, sync_manager=SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: None),
                      background_sync=False, watch_sessions=False, allowed_hosts=("testserver",), clock=lambda: NOW)
     part = TestClient(app).get("/").text.split("<h2>Your part</h2>")[1].split("</ul>")[0]
     assert sorted(re.findall(r'>([A-Z][a-z]+) <span class="count">1</span>', part)) == ["Developing", "Reviewing"]

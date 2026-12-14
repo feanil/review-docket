@@ -9,7 +9,7 @@
     <svg class="search-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.75" cy="6.75" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
     <input id="q" type="search" name="q" value="{{ filters.query or '' }}" placeholder="Find by title, repository, or person" autocomplete="off">
   </form>
-  <div class="sync" id="sync" data-last="{{ sync.last_sync or '' }}" data-running="{{ 'true' if sync.running else 'false' }}" data-generation="{{ sync.generation }}">
+  <div class="sync" id="sync" data-last="{{ sync.last_sync or '' }}" data-running="{{ 'true' if sync.running else 'false' }}" data-generation="{{ sync.generation }}" data-changes="{{ sync.changes }}">
     <span id="sync-text" role="status">
       {%- if sync.running and sync.phase == "read" %}Claude is reading{% if sync.progress %} {{ sync.progress }}{% endif %}…
       {%- elif sync.running %}Syncing with GitHub…

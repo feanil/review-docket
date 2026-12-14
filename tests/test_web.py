@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from review_docket import db
 from review_docket.config import parse_config
-from review_docket.sync import Syncer
+from review_docket.sync import Syncer, SyncStats
 from review_docket.web import SyncManager, create_app
 
 from .fakes import FakeGitHub, issue_node, pr_node
@@ -66,7 +66,7 @@ def site(tmp_path):
     Syncer(config, conn, github).run()
     conn.close()
 
-    manager = SyncManager(config, run=lambda full: "4 tracked, 0 refetched.")
+    manager = SyncManager(config, run=lambda full: SyncStats(tracked=4))
     app = create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",))
     return TestClient(app), config, manager
 
@@ -224,6 +224,65 @@ def test_a_failed_sync_is_reported_not_raised(tmp_path):
     assert "Nothing has been fetched yet" in client.get("/").text
 
 
+def settle_jobs(manager):
+    """The manager's state once its jobs are done."""
+    import threading
+
+    for _ in range(500):
+        state = manager.snapshot(None)
+        if not state["running"]:
+            return state
+        threading.Event().wait(0.01)
+    raise AssertionError("the jobs never finished")
+
+
+def test_only_a_job_that_changed_something_has_the_pages_redraw(tmp_path):
+    """Every job that ends moves one count, for the status line. Only one that changed what the pages show, or failed
+    and may have, moves the count that has them redraw: a sync every minute mostly finds nothing new."""
+    from review_docket.ai import PassStats
+
+    syncs = iter([SyncStats(tracked=4), SyncStats(tracked=4, fetched=1), SyncStats(tracked=3, no_longer_tracked=1)])
+    readings = iter([PassStats(), PassStats(read=1), PassStats(failed=1)])
+
+    def run(full):
+        stats = next(syncs, None)
+        if stats is None:
+            raise RuntimeError("GitHub is down")
+        return stats
+
+    def read(only, force, progress):
+        stats = next(readings, None)
+        if stats is None:
+            raise RuntimeError("Claude is not logged in")
+        return stats
+
+    config = parse_config({"ai": {"enabled": True, "after_sync": False}}, base_dir=tmp_path)
+    manager = SyncManager(config, run=run, read=read)
+
+    def counts_after(start):
+        start()
+        state = settle_jobs(manager)
+        return state["generation"], state["changes"]
+
+    assert counts_after(manager.start) == (1, 0)                # nothing new
+    assert counts_after(manager.start) == (2, 1)                # a pull request fetched again
+    assert counts_after(manager.start) == (3, 2)                # one no longer tracked
+    assert counts_after(manager.start) == (4, 3)                # it may have written some before it failed
+    assert manager.error == "GitHub is down"
+    assert counts_after(manager.start_read) == (5, 3)           # nothing read
+    assert counts_after(manager.start_read) == (6, 4)           # a reading
+    assert counts_after(manager.start_read) == (7, 5)           # a failed reading, noted
+    assert counts_after(manager.start_read) == (8, 6)           # a pass that went wrong
+    assert manager.read_error == "Claude is not logged in"
+
+
+def test_the_list_carries_both_counts_for_its_script(site):
+    client, _, _ = site
+    bar = client.get("/").text.split('<div class="sync" id="sync"')[1].split(">")[0]
+    assert 'data-generation="0" data-changes="0"' in bar
+    assert client.get("/sync/status").json()["changes"] == 0
+
+
 def test_stopping_with_the_app_ends_a_reading_pass_and_starts_nothing_more(tmp_path, monkeypatch):
     import threading
 
@@ -245,7 +304,7 @@ def test_stopping_with_the_app_ends_a_reading_pass_and_starts_nothing_more(tmp_p
             return PassStats()
 
     monkeypatch.setattr(web, "ReadingPass", Reading)
-    manager = SyncManager(parse_config({"ai": {"enabled": True}}, base_dir=tmp_path), run=lambda full: "ok")
+    manager = SyncManager(parse_config({"ai": {"enabled": True}}, base_dir=tmp_path), run=lambda full: SyncStats())
     assert manager.start_read() and began.wait(5)
     manager.start()                                   # queued behind the reading
     manager.stop()
@@ -327,6 +386,7 @@ def test_a_pull_requests_details_are_a_page_that_can_stand_as_a_tab(site):
     # The counters the list carries, so that this page notices by itself when a review or a sync moves on.
     article = html.split('<article class="detail"')[1].split(">")[0]
     assert 'data-id="PR1"' in article and 'data-sessions="' in article and 'data-generation="0"' in article
+    assert 'data-changes="0"' in article
     assert 'data-sessions="' in client.get("/pr/PR1?partial=1").text            # and each redraw brings them up to date
     # In a browser it is an ordinary page, with a way back to the list. The window puts that bar away.
     bar = html.split('<header class="bar">')[1].split("</header>")[0]
