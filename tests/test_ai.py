@@ -37,7 +37,12 @@ def commit(event_id, at, message, who="alice"):
 def a_cache(tmp_path, **ai_settings):
     """A cache holding one pull request with a real conversation, one quiet one, and one sensitive one."""
     config = parse_config(
-        {"ai": {"enabled": True, **ai_settings}, "status": {"bots": ["openedx-webhooks"]}}, base_dir=tmp_path
+        {
+            "ai": {"enabled": True, **ai_settings},
+            "status": {"bots": ["openedx-webhooks"]},
+            "paths": {"data_dir": "var", "state_dir": "state"},     # a cache of its own for each tmp_path given
+        },
+        base_dir=tmp_path,
     )
     github = FakeGitHub()
     thread = {

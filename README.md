@@ -16,10 +16,15 @@ The token comes from `GH_TOKEN` or `GITHUB_TOKEN` if set, otherwise from the Git
 
 ```bash
 uv sync
-cp config.example.toml config.toml
+mkdir -p ~/.config/review-docket
+cp config.example.toml ~/.config/review-docket/config.toml
 ```
 
-Edit `config.toml` to choose what to track. It is per-machine and not committed.
+Edit `~/.config/review-docket/config.toml` to choose what to track. It is per-machine. When
+`XDG_CONFIG_HOME` is set, the app looks in `$XDG_CONFIG_HOME/review-docket/` instead, and
+`--config` or `REVIEW_DOCKET_CONFIG` points it at a file anywhere else. What the app keeps
+goes under `~/.local/share/review-docket/` unless the configuration says otherwise; see
+[Where things are kept](#where-things-are-kept). Nothing is kept in this folder.
 
 ## Use
 
@@ -136,7 +141,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   docking library. That library's build is made for one release of Qt, so the extra holds
   Qt at that release (6.12.0 at present) until the library catches up.
 - **The GitHub panels have their own sign-in.** Sign in to GitHub in one of them once. The
-  sign-in is kept under `var/desktop/`, on this machine only; delete that folder to sign out.
+  sign-in is kept under `desktop/` in `data_dir`, on this machine only; delete that folder to
+  sign out.
 - **Back, forward, reload and home** for the GitHub panel are above it (Alt+Left, Alt+Right,
   F5, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
   wherever you have wandered from it. **Open in browser** hands the page to your usual
@@ -167,11 +173,11 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 Review Docket to the applications GNOME (or any other desktop) lists, with its own icon, so
 it starts and pins like anything else. It writes
 `~/.local/share/applications/review-docket.desktop`, which records where this checkout and
-its `config.toml` are, and the `PATH` of the terminal you ran it from (a desktop starts
+your configuration file are, and the `PATH` of the terminal you ran it from (a desktop starts
 applications with a shorter one, and the app needs `git`, `gh` and `claude`). It also puts
 the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler drawing made
-for small sizes. Run it again if you move the folder; `uv run review-docket launcher --remove`
-takes both out.
+for small sizes. Run it again if you move the checkout or the configuration file;
+`uv run review-docket launcher --remove` takes both out.
 
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub panel is a browser view of its own, with
@@ -332,7 +338,7 @@ opens a short list of the ways to start a review: your default profile first,
 then your other profiles, then **Another model or effort**, which leads to the pull
 request's Claude panel, where you can choose a model and effort yourself. Choosing one:
 
-1. checks the pull request out, in a clone of the app's own under `var/`;
+1. checks the pull request out, in a clone of the app's own in `data_dir`;
 2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
    and gives it the prompt from the profile;
 3. runs that first pass in the background, with the model and effort the profile names;
@@ -675,7 +681,7 @@ that reaches that amount.
 - **Checkouts are never overwritten.** A checkout with uncommitted changes or commits of
   its own is left where it is, and the review is told so.
 - **Checkouts take space.** Each one is a full working tree (about 150 MB for
-  openedx-platform). Delete folders under `var/checkouts/` when you are done with them;
+  openedx-platform). Delete folders under `checkouts/` in `data_dir` when you are done with them;
   they are made again when needed.
 - **Sessions belong to one machine.** The notes folder can be shared between machines; the
   list of sessions cannot.
@@ -705,16 +711,23 @@ ID and the repository it is for, and everything that is not security work comes 
 
 ## Where things are kept
 
-| Directory | Holds | Leaves this machine? |
+The configuration file is `~/.config/review-docket/config.toml`, or wherever `--config` or
+`REVIEW_DOCKET_CONFIG` says. Everything else is in three folders, which `[paths]` and
+`[sessions]` can move. Relative paths there are read from the configuration file's folder.
+
+| Folder | Holds | Leaves this machine? |
 |---|---|---|
-| `var/` (`data_dir`) | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
-| `state/` (`state_dir`) | Your pins and lane changes for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
+| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
+| `state_dir`, by default `~/.local/share/review-docket/shared/` | Your pins and lane changes for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
 | `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
+
+When `XDG_DATA_HOME` is set, the two defaults are under `$XDG_DATA_HOME/review-docket/`
+instead.
 
 ## Sensitive pull requests
 
 Pull requests in private repositories (and any repositories you list under `[sensitive]`)
-are treated as sensitive. Nothing about them is written to `state/`, not even their names.
+are treated as sensitive. Nothing about them is written to `state_dir`, not even their names.
 The web app and `list` hide both the repository and the title unless you ask to see them,
 because the name of an advisory fork is itself a disclosure. On the command line that is
 `--show-sensitive`. In the web app it is the eye on the top bar, beside Sync now, which is
@@ -731,11 +744,11 @@ app (`/pr/<id>/github`), which sends the browser on, so that the address shown w
 pointer rests on the link does not name the repository either.
 
 Claude reads the conversations of sensitive pull requests only when `sensitive = true` is
-set under `[ai]`. The readings stay in `var/`, and while names are masked the page shows
+set under `[ai]`. The readings stay in `data_dir`, and while names are masked the page shows
 where a reading put the pull request but not what it said.
 
 A Claude review of a sensitive pull request works the same way, with three differences:
-it starts in a notes folder inside `var/` (`sensitive_notes_dir`) rather than in the one
+it starts in a notes folder inside `data_dir` (`sensitive_notes_dir`) rather than in the one
 you share, its session name leaves out the pull request's title, and while names are
 masked the page shows its state and cost but not what Claude is doing.
 
@@ -786,6 +799,9 @@ jump back or the live state after hand-off is lost.
 ```bash
 uv run pytest
 ```
+
+The tests point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders
+(`tests/conftest.py`), so they never read your configuration or write to your data.
 
 | Module | Job |
 |---|---|

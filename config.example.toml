@@ -1,4 +1,6 @@
-# Copy this file to config.toml and edit it. config.toml is per-machine and is not committed.
+# Copy this file to ~/.config/review-docket/config.toml ($XDG_CONFIG_HOME/review-docket/
+# if you set that) and edit it. It is per-machine. To keep it somewhere else, pass
+# --config or set REVIEW_DOCKET_CONFIG.
 
 [github]
 # The token comes from GH_TOKEN or GITHUB_TOKEN if set, otherwise from `gh auth token`.
@@ -85,11 +87,11 @@ sync_minutes = 10
 
 # Notes for sensitive pull requests go here instead, so they never sit beside the notes
 # you share. The default is a folder inside data_dir.
-# sensitive_notes_dir = "var/notes"
+# sensitive_notes_dir = "~/.local/share/review-docket/local/notes"
 
 # Where pull requests are checked out. The default is a folder inside data_dir.
 # The app makes its own clones; it never touches a clone you work in.
-# checkouts_dir = "var/checkouts"
+# checkouts_dir = "~/.local/share/review-docket/local/checkouts"
 
 # The terminal a session is carried on in, beside the list: "dark" or "light". Claude Code
 # colors its text for one or the other (its own /theme setting), so match it.
@@ -177,10 +179,11 @@ summarize what you found.
 # cache_write_1h = 8       # optional; defaults to twice input
 
 [paths]
-# Relative paths are relative to this file.
+# Both default to folders under ~/.local/share/review-docket ($XDG_DATA_HOME/review-docket
+# if you set that). Relative paths are relative to this file.
 # data_dir holds the local GitHub cache, pull request checkouts, the record of Claude
 # sessions, and anything about sensitive pull requests. It never leaves this machine.
-data_dir = "var"
+# data_dir = "~/.local/share/review-docket/local"
 # state_dir holds your pins and lane changes for pull requests that are not sensitive.
-# It is meant to be shared between your machines.
-state_dir = "state"
+# It is meant to be shared between your machines, so a folder you sync suits it.
+# state_dir = "~/.local/share/review-docket/shared"

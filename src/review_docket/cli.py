@@ -29,7 +29,10 @@ TITLE_WIDTH = 64
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="review-docket", description=__doc__)
-    parser.add_argument("--config", help="path to config.toml (default: ./config.toml)")
+    parser.add_argument(
+        "--config",
+        help="path to the configuration file (default: $REVIEW_DOCKET_CONFIG, else ~/.config/review-docket/config.toml)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     sync = commands.add_parser("sync", help="fetch tracked pull requests from GitHub")

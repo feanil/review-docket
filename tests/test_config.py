@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from review_docket.config import ConfigError, parse_config
+from review_docket.config import ConfigError, config_home, data_home, find_config_path, load_config, parse_config
 
 
 def test_reviews_are_off_until_a_notes_folder_is_set(tmp_path):
@@ -13,15 +15,67 @@ def test_reviews_are_off_until_a_notes_folder_is_set(tmp_path):
     assert config.sessions.default_profile == "review"
 
 
-def test_sensitive_notes_never_share_a_folder_with_the_rest(tmp_path):
+def test_sensitive_notes_never_share_a_folder_with_the_rest(tmp_path, xdg_dirs):
     config = parse_config({"sessions": {"notes_dir": "~/reviews"}}, base_dir=tmp_path)
+    local = xdg_dirs.data / "review-docket" / "local"
     assert config.notes_dir_for(sensitive=False).name == "reviews"
-    assert config.notes_dir_for(sensitive=True) == tmp_path / "var" / "notes"
-    assert config.checkouts_dir == tmp_path / "var" / "checkouts"
-    assert config.sessions_db_path == tmp_path / "var" / "sessions.db"
+    assert config.notes_dir_for(sensitive=True) == local / "notes"
+    assert config.checkouts_dir == local / "checkouts"
+    assert config.sessions_db_path == local / "sessions.db"
 
     elsewhere = parse_config({"sessions": {"notes_dir": "shared", "sensitive_notes_dir": "private"}}, base_dir=tmp_path)
     assert elsewhere.notes_dir_for(sensitive=True) == tmp_path / "private"
+
+
+def test_data_and_state_default_to_the_users_data_folder(tmp_path, xdg_dirs):
+    config = parse_config({}, base_dir=tmp_path)
+    assert config.data_dir == xdg_dirs.data / "review-docket" / "local"
+    assert config.state_dir == xdg_dirs.data / "review-docket" / "shared"
+
+
+def test_relative_paths_are_read_from_the_configuration_files_folder(tmp_path):
+    config = parse_config({"paths": {"data_dir": "var", "state_dir": "~/synced/docket"}}, base_dir=tmp_path)
+    assert config.data_dir == tmp_path / "var"
+    assert config.state_dir == Path.home() / "synced" / "docket"
+
+
+def test_base_directories_follow_xdg_and_ignore_relative_values():
+    assert config_home({}) == Path.home() / ".config" / "review-docket"
+    assert data_home({}) == Path.home() / ".local" / "share" / "review-docket"
+    assert data_home({"XDG_DATA_HOME": "/srv/data"}) == Path("/srv/data/review-docket")
+    # The XDG specification says a relative value is invalid and is to be ignored.
+    assert config_home({"XDG_CONFIG_HOME": "relative/config"}) == Path.home() / ".config" / "review-docket"
+
+
+def test_the_configuration_file_is_the_one_named_then_the_environments_then_the_users(tmp_path):
+    home = {"XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+    assert find_config_path(environ=home) == tmp_path / "xdg" / "review-docket" / "config.toml"
+    named = {**home, "REVIEW_DOCKET_CONFIG": str(tmp_path / "from-env.toml")}
+    assert find_config_path(environ=named) == tmp_path / "from-env.toml"
+    assert find_config_path(str(tmp_path / "from-flag.toml"), environ=named) == tmp_path / "from-flag.toml"
+
+
+def test_the_users_configuration_file_is_read_with_paths_relative_to_it(xdg_dirs):
+    folder = xdg_dirs.config / "review-docket"
+    folder.mkdir(parents=True)
+    (folder / "config.toml").write_text('[server]\nport = 9000\n[paths]\ndata_dir = "here"\n', encoding="utf-8")
+    config = load_config()
+    assert config.server.port == 9000
+    assert config.data_dir == folder / "here"
+
+
+def test_a_config_toml_in_the_current_folder_is_not_read_but_is_pointed_out(tmp_path, monkeypatch, xdg_dirs):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError) as raised:
+        load_config()
+    assert str(xdg_dirs.config / "review-docket" / "config.toml") in str(raised.value)
+    assert "no longer reads" not in str(raised.value)
+
+    (Path.cwd() / "config.toml").write_text("[server]\nport = 9000\n", encoding="utf-8")
+    with pytest.raises(ConfigError) as raised:
+        load_config()
+    assert f"--config {Path.cwd() / 'config.toml'}" in str(raised.value)
+    assert "full paths" in str(raised.value)
 
 
 def test_profiles_carry_their_own_model_effort_and_skills(tmp_path):
@@ -67,9 +121,10 @@ def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     ({"sessions": {"clone_url": "https://example.com/repo.git"}}, "{repo} placeholder"),
     ({"sessions": {"max_running": 0}}, "at least 1"),
     ({"sessions": {"terminal_theme": "sepia"}}, "'dark' or 'light'"),
-    ({"sessions": {"notes_dir": "var/notes"}}, "must not be inside data_dir"),
+    ({"paths": {"data_dir": "var"}, "sessions": {"notes_dir": "var/notes"}}, "must not be inside data_dir"),
     ({"sessions": {"notes_dir": "n", "sensitive_notes_dir": "n/private"}}, "must be apart from notes_dir"),
-    ({"sessions": {"notes_dir": "n", "sensitive_notes_dir": "state/private"}}, "must be apart from state_dir"),
+    ({"paths": {"state_dir": "state"}, "sessions": {"notes_dir": "n", "sensitive_notes_dir": "state/private"}},
+     "must be apart from state_dir"),
     ({"sessions": {"notes_dir": "n", "checkouts_dir": "n/code"}}, "checkouts_dir must not be inside notes_dir"),
     ({"prices": {"claude-x": {"input": 1}}}, "needs output"),
     ({"prices": {"claude-x": {"input": -1, "output": 1}}}, "cannot be negative"),

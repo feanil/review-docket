@@ -1,10 +1,8 @@
-# Local data: the GitHub cache and anything about sensitive pull requests.
+# Where the configuration, data and state used to be kept, inside the checkout. They
+# live outside it now (see "Where things are kept" in the README); these stay ignored
+# so that none of them can be committed from an older checkout, or a --config kept here.
 var/
-
-# Your pins and lane changes. Shared between your machines, but not through this repository.
 state/
-
-# Per-machine configuration (copy config.example.toml to config.toml).
 config.toml
 
 .venv/

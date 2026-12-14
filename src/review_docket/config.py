@@ -1,4 +1,10 @@
-"""Load the per-machine configuration file."""
+"""Load the per-machine configuration file.
+
+Nothing the app keeps lives in its source folder. The configuration file is
+config.toml in the user's configuration folder, and the data goes in the user's
+data folder unless the configuration says otherwise; both follow the XDG base
+directory variables, on a Mac as much as on Linux.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +12,13 @@ import fnmatch
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 CONFIG_ENV_VAR = "REVIEW_DOCKET_CONFIG"
-DEFAULT_CONFIG_NAME = "config.toml"
+CONFIG_FILE_NAME = "config.toml"
+APP_FOLDER = "review-docket"
 
 
 class ConfigError(Exception):
@@ -223,19 +231,40 @@ def _matches_any(repo: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatchcase(lowered, pattern.lower()) for pattern in patterns)
 
 
-def find_config_path(explicit: str | None = None) -> Path:
-    """Pick the configuration file: an explicit path, then the environment, then ./config.toml."""
-    candidate = explicit or os.environ.get(CONFIG_ENV_VAR) or DEFAULT_CONFIG_NAME
-    return Path(candidate).expanduser().resolve()
+def config_home(environ: Mapping[str, str] | None = None) -> Path:
+    """The folder the configuration file is looked for in: $XDG_CONFIG_HOME/review-docket, or ~/.config/review-docket."""
+    return _xdg_home("XDG_CONFIG_HOME", Path(".config"), environ) / APP_FOLDER
+
+
+def data_home(environ: Mapping[str, str] | None = None) -> Path:
+    """The folder data_dir and state_dir are in unless the configuration names others.
+
+    $XDG_DATA_HOME/review-docket, or ~/.local/share/review-docket. data_dir is its
+    "local" folder and state_dir its "shared" one, named for which leaves this machine.
+    """
+    return _xdg_home("XDG_DATA_HOME", Path(".local", "share"), environ) / APP_FOLDER
+
+
+def _xdg_home(variable: str, fallback: Path, environ: Mapping[str, str] | None) -> Path:
+    """A base directory from its XDG variable, which the specification says to ignore unless absolute."""
+    env = os.environ if environ is None else environ
+    value = env.get(variable, "")
+    return Path(value) if value and Path(value).is_absolute() else Path.home() / fallback
+
+
+def find_config_path(explicit: str | None = None, *, environ: Mapping[str, str] | None = None) -> Path:
+    """Pick the configuration file: an explicit path, then $REVIEW_DOCKET_CONFIG, then config.toml in config_home()."""
+    env = os.environ if environ is None else environ
+    candidate = explicit or env.get(CONFIG_ENV_VAR)
+    if candidate:
+        return Path(candidate).expanduser().resolve()
+    return config_home(env) / CONFIG_FILE_NAME
 
 
 def load_config(explicit: str | None = None) -> Config:
     path = find_config_path(explicit)
     if not path.is_file():
-        raise ConfigError(
-            f"No configuration file at {path}. Copy config.example.toml to config.toml, "
-            f"or point --config or ${CONFIG_ENV_VAR} at one."
-        )
+        raise ConfigError(_no_config_message(path))
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as error:
@@ -243,8 +272,25 @@ def load_config(explicit: str | None = None) -> Config:
     return parse_config(raw, base_dir=path.parent)
 
 
-def parse_config(raw: dict, base_dir: Path) -> Config:
-    """Build a Config from parsed TOML, rejecting keys and values we do not understand."""
+def _no_config_message(path: Path) -> str:
+    message = f"No configuration file at {path}. Copy config.example.toml there, or point --config or ${CONFIG_ENV_VAR} at one."
+    # The app used to read config.toml from the folder it was started in, which was its source folder.
+    left_behind = Path.cwd() / CONFIG_FILE_NAME
+    if left_behind.is_file() and left_behind.resolve() != path:
+        message += (
+            f" There is a {CONFIG_FILE_NAME} in this folder, which Review Docket no longer reads by itself."
+            f" Pass --config {left_behind}, or move it to {path}; if you move it, give data_dir and"
+            " state_dir under [paths] as full paths to where your data is now, since relative paths"
+            " are read from the configuration file's own folder."
+        )
+    return message
+
+
+def parse_config(raw: dict, base_dir: Path, *, environ: Mapping[str, str] | None = None) -> Config:
+    """Build a Config from parsed TOML, rejecting keys and values we do not understand.
+
+    Relative paths in it are read from base_dir, the configuration file's folder.
+    """
     known_sections = {
         "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai", "desktop",
     }
@@ -253,8 +299,9 @@ def parse_config(raw: dict, base_dir: Path) -> Config:
         raise ConfigError(f"Unknown configuration section(s): {', '.join(sorted(unknown))}")
 
     paths = _section(raw, "paths", {"data_dir": str, "state_dir": str})
-    data_dir = _resolve(paths.get("data_dir", "var"), base_dir)
-    state_dir = _resolve(paths.get("state_dir", "state"), base_dir)
+    home = data_home(environ)
+    data_dir = _resolve(paths["data_dir"], base_dir) if "data_dir" in paths else home / "local"
+    state_dir = _resolve(paths["state_dir"], base_dir) if "state_dir" in paths else home / "shared"
     if state_dir == data_dir or data_dir in state_dir.parents:
         raise ConfigError("[paths] state_dir must not be inside data_dir: one syncs and the other must not")
 
