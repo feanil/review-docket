@@ -1,0 +1,264 @@
+# Using Review Docket
+
+## The desktop window
+
+`review-docket app` opens Review Docket as a window of its own. It opens with the list
+alone; choose a row's title (or press `Enter` on the row) and that pull request opens on the
+right, and its row is selected. Drag the divider to give either side more room; the window
+remembers its size and the divider's place. Close the last pull request on the right
+(Ctrl+W) and the list has the window to itself again.
+
+**Each pull request has three panels of its own** on the right, as tabs of one place to
+begin with, in this order, with GitHub in front:
+
+| Panel | What it shows |
+|---|---|
+| GitHub | The pull request's page on GitHub. |
+| Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](claude.md#watching-the-first-pass) and [Carrying a review on](claude.md#carrying-a-review-on) below. Before it has one, the panel offers to start a review or a blank session, or to connect a session you already have: see [Connecting a session you have](claude.md#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](claude.md#several-sessions-on-one-pull-request) and [Blank sessions](claude.md#blank-sessions). |
+| Details | Where it stands and why, Claude's reading, and its recent activity. Its Claude sessions are the Claude panel's. |
+
+No panel can be closed, and every pull request has all three. To read the code and talk to
+Claude at once, drag Claude's tab out beside GitHub, and drag the divider between them to share
+out the room.
+
+**The panels can be rearranged.** They are drawn by the
+[Advanced Docking System](https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System)
+(through [PySide6-QtAds](https://github.com/mborgerson/pyside6_qtads)). Drag a panel by its tab
+and arrows appear: on the place under the pointer, to put it beside, above or below that
+place, or in among its tabs, and at the edges of the panels, to give it a whole side. Let go
+on one. Put the details under Claude, say, beside GitHub. A place holds as many tabs as you
+drop on it, and each place keeps the one in front that you chose, underlined in your
+theme's highlight color. Choosing a tab whose place has the keyboard gives the keyboard to
+it, as in a browser. Drag a tab out of its place and the tab you were in before it comes back to
+the front there: drag Claude's out from GitHub's tabs, and GitHub is beside it. Among tabs you
+have not been in yet, GitHub's comes first. The one you dragged is still the panel you are in.
+
+**To put them back as they started**, choose **Reset tabs**, the button at the right end of the
+strip: a window with three tabs along its top and an arrow going round. The pull request's panels
+become tabs of one place again, GitHub, Claude and Details, with GitHub in front, and the
+arrangement you had for it is forgotten. Each panel's page stays as it was, and other pull
+requests keep their own arrangements.
+
+No panel can be dragged out of the window into one of its own. Let go of one outside the
+window and it stays where it was. On Wayland the drag stops at the window's edge instead: the
+docking library would otherwise turn a drag that leaves the window into a window of its own.
+
+The button at the far left of the strip, a window with its side pane, hides the list to give
+the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps.
+That one is for the whole window. The list is always on show when the window opens, and comes
+back if you close the last pull request beside it, since there would be nothing else to show.
+
+**The strip says where the pull request stands**, as its row in the list does, so you can
+still see it with the list put away: in bold, why it is where it is ("You started a review
+4 days ago and have not submitted it."), and then in words how long it has waited and when
+anyone last acted ("Waiting on you for 4 days, last updated 3 days ago"). With little room
+the first is cut short before the second; rest the pointer on either for all of it. It asks
+the app again every 30 seconds, and whenever a page in the window changes something, such
+as a lane moved in the details.
+
+The strip is as tall as the list's own top bar, the one with the search box, so the two make
+one band across the window. Zoom the list (Ctrl with `+` or `-`, or Ctrl and the wheel) and
+the strip grows or shrinks with it; narrow the list until its bar wraps onto a second line,
+and the strip follows that too. It has the list page's background and text color, and the
+line under the bar, whether your desktop is light or dark. The tabs below keep their own
+colors.
+
+**Each pull request comes back as you left it**: with its panels arranged and sized as you
+left them, and the panel you were last in at the front. Each panel's page is kept as you left
+it, too. Open one, go to "Files changed", start a comment, then choose another row: the first
+is not closed, only hidden. Choose it again and it is exactly as it was, the half-written
+comment included. Each pull request's arrangement is remembered from one run of the window to
+the next. One left as it started, tabs of one place with GitHub in front, has nothing to
+remember. In the list, the row on show carries a bar on its right edge, and every other row
+with panes kept open carries a fainter one.
+
+**A panel's page is made the first time you see it**, not before: when its tab comes to the
+front, or when it has a place of its own in the arrangement you left. A tab behind another
+waits. This matters most for Claude, whose page resumes the review's session in a terminal.
+
+- **The keys bring a panel to the front.** With the list in focus, `g` shows the selected row
+  with its GitHub panel in front, `c` with its Claude panel in front (and the keyboard in it:
+  the terminal of the session it showed you last, or the offer to start or connect a session),
+  and `d` with its details in front.
+  Moving up and down the list with `j` and `k` does not change what is on the right; `Enter`
+  does, with the panel you were last in at the front.
+- **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
+  twenty-first and the panes of the one you have not looked at for longest are closed. Each
+  GitHub page is live and takes a few hundred megabytes. **Close** (Ctrl+W) closes the panes
+  of the one on show. A review in a terminal carries on without its pane.
+- **Panes last as long as the window.** Quit the app and they are gone; what you had
+  submitted to GitHub is of course kept there. The arrangements stay.
+- **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
+  and takes it to the comment. Nothing else moves a GitHub page that is already open.
+- **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
+  default. Installing `review-docket[desktop]` brings it, with the docking library; in a
+  clone, `uv run --extra desktop review-docket app` installs it the first time. That
+  library's build is made for one release of Qt, so the extra holds Qt at that release
+  (6.12.0 at present) until the library catches up.
+- **The GitHub panels have their own sign-in.** Sign in to GitHub in one of them once. The
+  sign-in is kept under `desktop/` in `data_dir`, on this machine only; delete that folder to
+  sign out.
+- **Back, forward, reload and home** for the GitHub panel are above it (Alt+Left, Alt+Right,
+  F5, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
+  wherever you have wandered from it. **Open in browser** hands the page to your usual
+  browser. The keys are the panel's only while you are not typing in a terminal, where every
+  key is Claude Code's, or reading the details. Ctrl+W closes the pull request from anywhere
+  but a terminal.
+- **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
+  you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub panels,
+  the terminals and the details each share another. All are saved as you change them and
+  are there the next time you open the window.
+- **It serves itself, and only while it is open.** The window runs the web app on a thread
+  of its own, and quitting stops it: its Claude terminals end (each session is kept, to
+  resume), and so does any reading Claude is doing, which picks up again in a later pass.
+  A review whose first pass is still running carries on, and the window takes it up again
+  the next time it opens.
+- **It takes over from `serve`.** A Review Docket already serving on the window's port, such
+  as a `review-docket serve` left running, is asked to stop, and the window serves in its
+  place. Two servers over the same data would each sync, have Claude read, and watch the
+  reviews. If the one on the port cannot be asked (a Review Docket from before this was
+  added), or something else has the port, the window says so and does not open.
+- **No white flash.** A panel that has not drawn its page yet is the colour that page is
+  about to be (dark when your desktop is dark), and a thin line under the GitHub strip
+  fills as its page loads.
+- **One window at a time.** A second launch says the window is already open and stops,
+  because two windows would share one browser profile.
+
+**In your list of applications.** On a Linux desktop, `review-docket launcher` adds
+Review Docket to the applications GNOME (or any other desktop) lists, with its own icon, so
+it starts and pins like anything else. It writes
+`~/.local/share/applications/review-docket.desktop`, which records where this checkout and
+your configuration file are, and the `PATH` of the terminal you ran it from (a desktop starts
+applications with a shorter one, and the app needs `git`, `gh` and `claude`). A virtual
+environment activated in that terminal is left out of the `PATH`, so that its `python` does
+not come first in the Claude sessions the app starts. It also puts
+the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler drawing made
+for small sizes. Run it again if you move the checkout or the configuration file;
+`review-docket launcher --remove` takes both out.
+
+It has to be a window of its own because GitHub does not allow its pages to be shown
+inside another page. In this window each GitHub panel is a browser view of its own, with
+GitHub as its whole page, so that rule does not apply.
+
+## In a browser
+
+`review-docket serve` is the same list as a web page. A browser has no panels to put beside
+it, so the three views arrive differently. A row's title opens its details in a panel over
+the list. Each row has a **GitHub** link, and every GitHub link loads into one separate
+window, which opens to the right of the list and is reused from one pull request to the
+next. A review's terminal gets a second window of the same kind. Hold Ctrl (Cmd on a Mac)
+as you click to get a browser tab instead.
+
+The search box narrows the list as you type. It only looks through the local cache, so
+it costs nothing and never calls GitHub.
+
+In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
+shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
+Claude panel in the desktop window, the Review button's list in a browser),
+`d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
+the list of lanes to move it to, and `/` jumps
+to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
+list on screen.
+
+Pin and snooze are small pictures on each row, not words: a pushpin, and a "Zz". Each is
+a switch that is outlined when off and colored when on, and says what it does when the
+pointer rests on it.
+
+**To move a row to another lane**, click its lane marker, the two little cells left of its
+title (or press `m` on the selected row). A list of the other lanes opens from it, each
+with its marker; the lane it is in is marked "where it is". Choose one and the row moves
+there. Snoozed is not in the list: the snooze button is that. A lane you choose holds until someone next acts on the pull request, and while it
+does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
+
+## Lanes
+
+Every tracked pull request is in one lane, decided by rules over GitHub's record of who
+did what and when:
+
+| Lane | Meaning |
+|---|---|
+| Your turn | Someone is waiting on you: the author replied or pushed since your review, re-requested it, or you have a review you started and never submitted. On your own pull requests: a reviewer responded, or checks are failing. |
+| Ready to merge | Approved, checks passing, nothing else outstanding. |
+| Their turn | You are waiting on the author, or (on yours) on reviewers. |
+| Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
+| Stalled | It was under review, but nobody has acted for `stalled_after_days`. |
+| Not started | Review has not begun: a request you have not picked up, or your own draft. |
+| Snoozed | You set it aside. It sits at the foot of the page until someone next acts on it, or a week passes. |
+
+The marker beside each row has two cells: the left is you, the right is them, and a
+filled cell has the next move.
+
+Each row gives two times in short, as `2d | 4h`: how long it has been waiting, then how
+long since a person last acted on it. Resting the pointer on them says the same in words.
+Where the two come out the same, the row gives just the one. The wait runs from when the
+pull request came to stand as it does: the author's first reply or push since your
+review, a re-request, a reviewer's first comment on yours, or your own last move when it
+now waits on someone else. A row that cannot tell when that was shows `?` for the wait,
+as `? | 2d`.
+
+Beginning a review does not restart the wait, whether you began it on GitHub or with
+Claude. Nobody else can see a review you have not submitted, so whoever was waiting on you
+is waiting still. The row still says when you began it. Only where nobody was waiting on
+you does the wait run from when you began.
+
+Your turn and Ready to merge put the longest wait first. The other lanes put the most
+recent activity first, except that Not started puts requests for your review ahead of the
+rest.
+
+Every lane opens and closes from its heading, and each row in Blocked starts with the
+names of who or what it waits on, set apart so that you can run an eye down the lane.
+
+A row nobody has touched for four weeks (`fold_after_days`) is folded away at the foot
+of its lane, behind a line that gives the count and opens with a click. Nothing in Your
+turn is ever folded: what waits on you stays in view however long it has waited. Rows you
+pinned, and rows with a Claude session you touched in that time, stay in view too. A search
+looks through folded rows as well. Which lanes and folds you left open is remembered in the
+browser.
+
+The rules cannot read meaning. When an author pushes commits without replying, the rules
+cannot tell "done" from "still working", so that status is marked **unsure**. Activity by
+bots (accounts GitHub marks as bots, plus any listed under `bots`) never passes the turn.
+Reading meaning is what the next section adds.
+
+You can pin a pull request to the top of its lane, and move one to a different lane by
+hand. A lane you choose holds until someone next acts on the pull request.
+
+**Snooze**, the "Zz" on every row, is the quick form of that: it sends the row to Snoozed,
+whatever lane it was in. It comes back to the lane it belongs in when someone next acts on
+the pull request or after a week (`snooze_days`), whichever is first, and sooner if you
+choose the "Zz" again to wake it. A row whose snooze
+ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
+folded away.
+
+A pull request with a Claude session in hand counts as begun: it moves from Not started
+(or Stalled) to Your turn, and stays there for as long as the session has been touched
+within `stalled_after_days`. A session in hand is a review started here, a session of
+yours that GitHub names: in one of your reviews, or in the description of a pull request
+you opened (see [Sessions found on GitHub](claude.md#sessions-found-on-github)), a
+session you connected to it yourself (see
+[Connecting a session you have](claude.md#connecting-a-session-you-have)), or one
+`review-docket match` matched to it as a review. One it matched as work on the pull
+request, such as the session that opened it, is not a review in hand, and leaves the lane
+as it was (see [Matching the sessions you have](claude.md#matching-the-sessions-you-have)).
+
+
+## How it finds things
+
+- **Tracked pull requests**: open ones where a review is requested from you or a team you
+  are on, ones you have reviewed or commented on, ones you wrote, and everything in the
+  repositories and epics you watch.
+- **Epics**: an epic is any issue that has sub-issues, whatever its labels. A pull request
+  belongs to an epic when an issue it is linked to sits under that epic. Formal links
+  ("Closes #12", the Development sidebar) are preferred; mentions in either direction are
+  used when there is no formal link, and are marked as inferred.
+- **Stacks**: GitHub's native stacks, pull requests that target another pull request's
+  branch, "depends on #12" style phrases in descriptions, and cross-repository pairs that
+  mention each other.
+- **Security advisories**: GitHub gives an advisory a private fork to work out its fix in,
+  and names the fork for the repository and the advisory (`owner/repo-ghsa-xxxx-xxxx-xxxx`).
+  A pull request belongs to the advisory whose fork it is in. One that only names an
+  advisory in its title or description does not.
+
+**Group by**, above the lanes, gathers each lane's rows under any of these, or by label or
+repository. Grouped by advisory, a fix and its backports sit together under the advisory's
+ID and the repository it is for, and everything that is not security work comes after.

@@ -1,0 +1,36 @@
+# How the Claude integration works
+
+Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
+
+- **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...
+  --settings '{"permissions": {"additionalDirectories": ["<checkout>"]}}'` starts a
+  session under an ID the app chooses, using the Claude Code login on the machine. The
+  prompt goes in on standard input. The process is detached, so a review keeps running if
+  the web app is restarted, and is picked up again from its log.
+- **Cost**: the run's JSON stream ends with `total_cost_usd`.
+- **Post the review**: when a first pass ends, the app reads the file it wrote and posts it
+  through GitHub's GraphQL API, signed in as the GitHub command-line tool is:
+  `addPullRequestReview` with no `event`, which is what leaves a review pending, and then
+  `addPullRequestReviewThread` for each comment (`pending.py`).
+- **Carry on in a terminal**: `claude --resume <uuid> --model ... --effort ...
+  --permission-mode ...`, with the same `--settings`, runs on a pseudo-terminal that the app's
+  server holds (`terminal.py`). A page draws it with [xterm.js](https://xtermjs.org),
+  which is shipped in `static/vendor/xterm/`, and a WebSocket carries the output one way
+  and the typing the other. The socket is refused to any page that is not this app's own.
+- **Open in the desktop app**: `claude --desktop --resume <uuid>` hands the session over
+  as `local_<uuid>`. It needs a terminal, so the app runs it under a pseudo-terminal. It
+  refuses `--session-id`, `--model`, `--effort` and `--name`, which is why the desktop app
+  cannot start the session itself. On Linux it needs 2.1.335 or later; when the `claude`
+  on the PATH is older, the app uses the copy inside the desktop app for this one step.
+- **Return to it**: opening `claude://claude.ai/epitaxy/local_<uuid>` (with `xdg-open`, or
+  `open` on macOS) brings that session to the front.
+- **Afterwards**: the session's transcript under `~/.claude/projects/` says whether Claude
+  is mid-turn or waiting, and carries the token counts that later costs are estimated from.
+- **Found on GitHub**: Claude Code sets `CLAUDE_CODE_SESSION_ID` for every command it runs,
+  in a terminal, in the desktop app and headless, which is how a session can name itself
+  in what it writes. A session is on this machine when `~/.claude/projects/*/<uuid>.jsonl`
+  exists, and its transcript gives the folder it runs in and the model it used.
+
+The link format and the transcript format are not documented, so they may change. Both are
+read defensively: if either stops working, sessions still start and finish, and only the
+jump back or the live state after hand-off is lost.

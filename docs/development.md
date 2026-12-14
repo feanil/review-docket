@@ -1,0 +1,45 @@
+# Development
+
+```bash
+uv run pytest
+uv run ruff check src tests icons
+```
+
+The tests point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders
+(`tests/conftest.py`), so they never read your configuration or write to your data. The
+desktop window's tests are skipped unless the `desktop` extra is installed
+(`uv sync --extra desktop`). Ruff checks a fixed set of rules, listed in
+`pyproject.toml`, so that a newer ruff does not bring new ones with it.
+
+Commit messages follow [OEP-51](https://docs.openedx.org/projects/openedx-proposals/en/latest/best-practices/oep-0051-bp-conventional-commits.html),
+Open edX's conventional commits: `feat: …`, `fix: …`, `docs: …` and the rest. On GitHub,
+CI runs ruff and the tests on Python 3.11 to 3.14 (`.github/workflows/ci.yml`), and checks
+a pull request's commit messages with the workflow every Open edX repository uses
+(`.github/workflows/commitlint.yml`).
+
+| Module | Job |
+|---|---|
+| `sync.py`, `queries.py`, `github.py` | Fetch from GitHub into the cache (`db.py`) |
+| `refs.py`, `grouping.py` | Find references in text; work out epics, stacks and security advisories |
+| `status.py` | The lane rules, and how far a reading may change them |
+| `ai.py` | What Claude is shown, how it is asked, and the pass that keeps readings current |
+| `state.py` | Pins and lane changes, split between the shared and local stores |
+| `checkout.py` | Check a pull request out without touching your own clones |
+| `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
+| `sessions.py` | The list of review sessions, and the manager that starts and watches them |
+| `pending.py` | Read the review a first pass drafted, and post it to GitHub as a pending review |
+| `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
+| `views.py` | Shape all of that for display |
+| `web.py`, `templates/`, `static/` | The web app |
+| `desktop.py` | The desktop window: the list, with a pull request's panels beside it (GitHub, its review's terminal, its details) |
+| `launcher.py` | The entry in the desktop's list of applications |
+| `config.py`, `config.example.toml` | Find, read and check the configuration; the example `init` writes |
+| `doctor.py` | Check this machine's setup for `review-docket doctor` |
+| `cli.py` | The `review-docket` command |
+
+`icons/` holds the drawings the app's icon is made from: a full one, and a simpler one for
+48 pixels and under. The window, the launcher and the pages' favicon all use the files that
+`icons/build_icons.py` makes from them in `src/review_docket/static/icons/`. After changing
+a drawing, run `uv run --extra desktop python icons/build_icons.py` and commit what it
+writes there. It also makes a Mac app-bundle icon in `icons/macos/`, which is not committed
+because nothing uses it yet.

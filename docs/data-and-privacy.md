@@ -1,0 +1,47 @@
+# Data and privacy
+
+## Where things are kept
+
+The configuration file is `~/.config/review-docket/config.toml`, or wherever `--config` or
+`REVIEW_DOCKET_CONFIG` says. Everything else is in three folders, which `[paths]` and
+`[sessions]` can move. Relative paths there are read from the configuration file's folder.
+
+| Folder | Holds | Leaves this machine? |
+|---|---|---|
+| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; and, for sensitive pull requests, your pins, lane changes and review notes | Never |
+| `state_dir`, by default `~/.local/share/review-docket/shared/` | Your pins and lane changes for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
+| `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
+
+When `XDG_DATA_HOME` is set, the two defaults are under `$XDG_DATA_HOME/review-docket/`
+instead.
+
+## Sensitive pull requests
+
+Pull requests in private repositories (and any repositories you list under `[sensitive]`)
+are treated as sensitive. Nothing about them is written to `state_dir`, not even their names.
+The web app and `list` hide both the repository and the title unless you ask to see them,
+because the name of an advisory fork is itself a disclosure. On the command line that is
+`--show-sensitive`. In the web app it is the eye on the top bar, beside Sync now, which is
+there while anything is masked: struck through while names are masked (rest the pointer on it
+for how many), and open and outlined while they are shown. Click it to switch between the two. Set `track = false` under `[sensitive]` on a
+machine that should not fetch them at all.
+
+Grouping by advisory keeps to the same rule. While names are masked, each advisory's group
+is headed "Security advisory 1", "Security advisory 2" and so on, and nothing in the page
+carries the advisory's ID. An advisory has the same number in every lane.
+
+A masked row's GitHub link still opens the pull request's own page. It goes by way of this
+app (`/pr/<id>/github`), which sends the browser on, so that the address shown when the
+pointer rests on the link does not name the repository either.
+
+Claude reads the conversations of sensitive pull requests only when `sensitive = true` is
+set under `[ai]`. The readings stay in `data_dir`, and while names are masked the page shows
+where a reading put the pull request but not what it said.
+
+A Claude review of a sensitive pull request works the same way, with three differences:
+it starts in a notes folder inside `data_dir` (`sensitive_notes_dir`) rather than in the one
+you share, its session name leaves out the pull request's title, and while names are
+masked the page shows its state and cost but not what Claude is doing.
+
+The web app listens on the loopback address only, refuses requests addressed to any other
+host name, and refuses writes that come from another site.

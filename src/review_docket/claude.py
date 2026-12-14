@@ -670,7 +670,7 @@ def _asked(message) -> str | None:
 # ------------------------------------------------------------ sessions named on GitHub
 
 # How a pull request's description, or a review, names the Claude Code session behind it: a line
-# of its own at the end of the "Claude usage details" block, Session: `<id>`. See the README.
+# of its own, anywhere in it, Session: `<id>`. See "Sessions found on GitHub" in docs/claude.md.
 SESSION_LINE = re.compile(
     r"^[ \t>]*(?:Claude(?: Code)? )?Session(?: ID)?:[ \t]*`?"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`?[ \t\r]*$",

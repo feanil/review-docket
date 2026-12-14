@@ -1,5 +1,5 @@
 # Where the configuration, data and state used to be kept, inside the checkout. They
-# live outside it now (see "Where things are kept" in the README); these stay ignored
+# live outside it now (see docs/data-and-privacy.md); these stay ignored
 # so that none of them can be committed from an older checkout, or a --config kept here.
 var/
 state/
