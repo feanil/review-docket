@@ -42,6 +42,9 @@ class ShellInstead:
     def note_opened(self, session_id):
         self.manager.note_opened(session_id)
 
+    def note_seen(self, session_id):
+        self.manager.note_seen(session_id)
+
 
 @pytest.fixture
 def site(plain_site, tmp_path):  # noqa: F811
@@ -193,6 +196,32 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
     board = client.get("/").text
     assert "in-terminal" not in board and ", in a terminal here" not in board
     assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204     # nothing to end: no error
+
+
+def test_the_page_says_when_it_has_the_keyboard_and_that_is_what_you_have_looked_at(site):
+    client, world, terminals, session = site
+    with socket(client, session.id) as ws:
+        ws.send_json({"type": "start", "cols": 80, "rows": 24})
+        assert ws.receive_json() == {"type": "live", "fresh": True}
+        read_until(ws, b"ready at")
+        # The terminal opened, on show or not, but nobody has looked: the first pass is still news.
+        assert world.manager.store.get(session.id).seen_at is None and world.view(session.id).label == "Review ready"
+
+        ws.send_json({"type": "focus", "focused": True})
+        assert wait_for(lambda: terminals.has_keyboard(session.id))
+        assert wait_for(lambda: world.manager.store.get(session.id).seen_at == world.now)
+        assert world.view(session.id).label == "Idle"
+        assert world.manager.has_keyboard(session.id)                # the watcher of transcripts is told the same
+        ws.send_json({"type": "focus", "focused": False})            # you click the list
+        assert wait_for(lambda: not terminals.has_keyboard(session.id))
+        ws.send_json({"type": "focus", "focused": "yes"})            # only a plain true counts
+        ws.send_bytes(b"ping\n")
+        read_until(ws, b"got:ping")
+        assert not terminals.has_keyboard(session.id)
+        ws.send_json({"type": "focus", "focused": True})
+        assert wait_for(lambda: terminals.has_keyboard(session.id))
+    # The page goes away without a word, as when its pane is closed: it does not have the keyboard any more.
+    assert wait_for(lambda: not terminals.has_keyboard(session.id))
 
 
 def test_a_page_that_comes_back_joins_the_same_terminal(site):

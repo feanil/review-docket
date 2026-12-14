@@ -313,7 +313,7 @@ def _session_summary(sessions: list[SessionView]) -> str:
     """One line on what Claude is doing across the board, or nothing when it is doing nothing."""
     counts = [
         (sum(1 for s in sessions if s.kind in ("preparing", "running", "working")), "working"),
-        (sum(1 for s in sessions if s.kind in ("ready", "asking")), "ready for you"),
+        (sum(1 for s in sessions if s.kind in ("ready", "asking", "done")), "ready for you"),
         (sum(1 for s in sessions if s.kind == "quiet"), "to check on"),
     ]
     return ", ".join(f"{count} {words}" for count, words in counts if count)

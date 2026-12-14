@@ -251,6 +251,16 @@ def test_the_terminal_page_watches_a_first_pass_until_it_can_carry_it_on():
     assert "textContent" in draw and "innerHTML" not in draw
 
 
+def test_the_terminal_page_says_when_it_has_the_keyboard_not_only_when_it_is_on_show():
+    """A terminal on screen beside what you are reading, with nobody in it, has not been looked at."""
+    assert 'socket.send(JSON.stringify({ type: "focus", focused: now }));' in TERMINAL_SCRIPT
+    assert "const now = !document.hidden && document.hasFocus();" in TERMINAL_SCRIPT
+    assert 'window.addEventListener("blur", tellFocus);' in TERMINAL_SCRIPT
+    # Each socket is a page of its own to the app, which has heard nothing on a new one.
+    joined = TERMINAL_SCRIPT.split('if (said.type === "live") {')[1].split("} else if")[0]
+    assert "hadKeyboard = null;" in joined and "tellFocus();" in joined
+
+
 def test_a_reviews_model_and_effort_are_shown_and_sent_only_for_other():
     """A profile says its own model and effort. Other, whose value is no profile, needs both chosen."""
     other = PANEL_SCRIPT.split("function showOther(form) {")[1].split("\n  }\n")[0]

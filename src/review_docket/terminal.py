@@ -210,6 +210,7 @@ class TerminalManager:
         self._which = which
         self._lock = threading.Lock()
         self._open: dict[str, Terminal] = {}
+        self._typing: dict[str, set] = {}      # the pages whose terminal for a session has the keyboard right now
         self.revision = 0            # goes up whenever a terminal opens or closes, so pages know to redraw
 
     def open(self, session_id: str, cols: int, rows: int) -> tuple[Terminal, bool]:
@@ -245,6 +246,31 @@ class TerminalManager:
         """The sessions that have a terminal running."""
         with self._lock:
             return frozenset(session_id for session_id, terminal in self._open.items() if terminal.alive)
+
+    def focus(self, session_id: str, page, focused: bool) -> None:
+        """Note that a page showing a session's terminal has taken the keyboard, or let go of it.
+
+        Either way you have seen what Claude has said in it so far: you are in it, or you were
+        until this moment. Being on show is not enough: a terminal can be on screen beside what
+        you are reading, or in a window behind another, with nobody looking at it. `page` is
+        anything that stands for the one page.
+        """
+        with self._lock:
+            pages = self._typing.setdefault(session_id, set())
+            had = page in pages
+            if focused:
+                pages.add(page)
+            else:
+                pages.discard(page)
+            if not pages:
+                del self._typing[session_id]
+        if focused or had:
+            self._sessions.note_seen(session_id)
+
+    def has_keyboard(self, session_id: str) -> bool:
+        """Say whether any page's terminal for this session has the keyboard at the moment."""
+        with self._lock:
+            return bool(self._typing.get(session_id))
 
     def close(self, session_id: str) -> bool:
         """End a session's terminal and wait for it to go. Returns whether there was one."""

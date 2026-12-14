@@ -65,7 +65,8 @@ request's Claude panel, where you can choose a model and effort yourself. Choosi
 The row shows what is happening, and in the desktop window the pull request's **Claude**
 panel shows it at once. Click the row's session button, or bring the panel to the front, to
 watch the first pass as Claude works. When it ends, the row turns to **Review ready**, and the same
-panel carries the session on in a terminal beside the list.
+panel carries the session on in a terminal beside the list. The row stays **Review ready** until
+you look at it (see [What counts as looking](#what-counts-as-looking)).
 
 ### Watching the first pass
 
@@ -115,16 +116,38 @@ to, and submit or discard.
 | On the row | Meaning |
 |---|---|
 | Checking out, Reviewing | The first pass is under way. Click it to watch, and to stop it if you want. |
-| Review ready | The first pass finished, and you have not opened it. |
+| Review ready | The first pass finished, and you have not looked at it yet. |
 | Claude working | You carried the session on, and Claude is mid-turn. |
 | Input needed | Claude asked you something and is waiting for your answer: a question, a plan to approve, or, in the Claude desktop app, a turn it ended saying its work cannot go on until you answer. A turn that ends on an offer, such as "Commit this?", is not one. |
 | Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Idle | The session is there to carry on, and nothing is going on in it: Claude finished its turn, you opened its first pass, it is a blank session, or it is a session of yours from elsewhere. Point at it to see which. |
+| Claude finished | You carried the session on, and Claude has finished a turn you have not looked at since. A turn taken in the Claude desktop app never shows this: the desktop app marks what you have not read there itself. |
+| Idle | The session is there to carry on, nothing is going on in it, and there is nothing new to look at: you have looked at what Claude last finished, it is a blank session, or it is a session of yours from elsewhere. Point at it to see which. |
 | Stopped, Failed | Nothing is waiting. Click a failed one for why. |
+
+Review ready, Input needed and Claude finished are in your theme's highlight color, and count
+toward "ready for you" over the list. When a pull request has several sessions, the row shows one
+that is in motion first, then one that is waiting on you or that you have not looked at, then the
+newest.
 
 A dot before the label means the session is running in a terminal here now. Beside the button
 is what all the pull request's sessions have cost together: "$3.20" as Claude Code reported it,
 "~$3.20" where some of it is estimated. A session on several pull requests counts toward each.
+
+### What counts as looking
+
+Review ready and Claude finished say that Claude has finished something you have not seen.
+They clear once you look at the session, which means one of these:
+
+- **Its terminal here has the keyboard**: you click into it or type in it, or click the row's
+  session button or press `c`, which shows the session and puts the keyboard there. In a browser,
+  the terminal's window has to be the one in front.
+- **You open it in the Claude desktop app**, with **Open in desktop app** or **Move to desktop
+  app**. A turn taken there clears by itself as it ends, since you are there to see it.
+
+A terminal that is only on screen does not count. The Claude panel starts the terminal by itself
+when a first pass ends, if the panel is on show then, and that can be beside the GitHub panel you
+are reading, or in a window behind another app, with nobody looking at it. A turn that ends while
+you are in its terminal is seen as it ends.
 
 ### Carrying a review on
 
@@ -142,7 +165,8 @@ use slash commands and skills.
 - **The row says when Claude is waiting on your answer.** While Claude waits for you to
   answer something it asked, the row says **Input needed**, wherever you carried the
   session on: in a terminal here or in the Claude desktop app. It stays so until you
-  answer. A turn that simply ends turns the row from Claude working to **Idle**.
+  answer. A turn that simply ends turns the row from Claude working to **Claude finished**,
+  or to **Idle** if you are in its terminal as it ends, or took the turn in the desktop app.
 - **The session keeps running when you look elsewhere.** Switching to another row, or
   bringing another tab in front of the terminal, hides it and nothing more. Reloading it, or
   its pane being closed to make room, joins the same process again. It ends when you choose
@@ -186,8 +210,8 @@ then what the session on show has cost, and its ⋯ menu.
   the terminal's window does the same. While another of the sessions is waiting on you, the
   count is in your theme's highlight color.
 - **A session's state is named only when there is something to say**: Reviewing, Checking
-  out, Claude working, Input needed, Review ready, Check on Claude, Failed or Stopped. An
-  idle one says nothing; a dot before it means its terminal is running here.
+  out, Claude working, Input needed, Review ready, Claude finished, Check on Claude, Failed or
+  Stopped. An idle one says nothing; a dot before it means its terminal is running here.
 - **What a session is**: for a review started here, how it was started ("Full review, with
   claude-fable-5-2 at high effort"). For a blank session, the name you gave it. For a session
   of yours from elsewhere, found on GitHub, connected or matched, the name Claude Code gives

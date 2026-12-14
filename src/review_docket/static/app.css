@@ -391,8 +391,8 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .move-choices .is-current:hover { background: none; }
 .move-note { margin: 0.3rem 0.6rem 0.15rem; max-width: 14rem; color: var(--ink-3); font-size: 0.87rem; }
 
-.claude-ready, .claude-asking { color: var(--iris); font-weight: 650; }
-.claude.claude-ready, .claude.claude-asking { border-color: var(--iris); }
+.claude-ready, .claude-asking, .claude-done { color: var(--iris); font-weight: 650; }
+.claude.claude-ready, .claude.claude-asking, .claude.claude-done { border-color: var(--iris); }
 .claude-quiet { color: var(--amber); }
 .claude.claude-quiet { border-color: color-mix(in srgb, var(--amber) 45%, transparent); border-style: dashed; }
 /* A session with a terminal running here: a steady dot, where one at work shows a pulsing one. */

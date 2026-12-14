@@ -86,6 +86,7 @@
   }).observe(screenBox);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) fitToRoom();
+    tellFocus();
     watch();      // a page that was put away during the first pass catches up, and may find it over
   });
 
@@ -97,6 +98,7 @@
   let settled = false;     // ended on purpose, or refused: do not try again unasked
   let leaving = false;     // on the way out: what the server says now is of no interest
   let tries = 0;
+  let hadKeyboard = null;  // whether this page last told the app it had the keyboard, on this socket
 
   function say(words) {
     stateLine.textContent = words;
@@ -138,6 +140,8 @@
         tries = 0;
         say("");
         term.focus();
+        hadKeyboard = null;      // a socket of its own: the app has heard nothing on it yet
+        tellFocus();
       } else if (said.type === "exit") {
         finish("Claude has exited", "The session is kept. Resume it here, or carry on in the Claude desktop app.");
       } else if (said.type === "error") {
@@ -157,6 +161,16 @@
 
   function send(bytes) {
     if (live && socket.readyState === WebSocket.OPEN) socket.send(bytes);
+  }
+
+  // Say whether this page has the keyboard: whether you are in the terminal, and not only that it is on show.
+  // That is how the list knows what you have looked at. A turn Claude finishes while you are in it is not news;
+  // one it finishes while you are elsewhere is, even with the terminal on screen beside what you are reading.
+  function tellFocus() {
+    const now = !document.hidden && document.hasFocus();
+    if (!live || socket.readyState !== WebSocket.OPEN || now === hadKeyboard) return;
+    hadKeyboard = now;
+    socket.send(JSON.stringify({ type: "focus", focused: now }));
   }
 
   term.onData((typed) => send(encoder.encode(typed)));
@@ -426,7 +440,11 @@
     else if (button?.matches("[data-leave]")) leave();
   });
 
-  window.addEventListener("focus", () => { if (live) term.focus(); });
+  window.addEventListener("focus", () => {
+    if (live) term.focus();
+    tellFocus();
+  });
+  window.addEventListener("blur", tellFocus);
   if (watching) watch();
   else connect();
 })();

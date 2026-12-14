@@ -13,6 +13,8 @@ Once the first pass has finished, the session can be carried on by hand: in a
 terminal beside the list (see terminal.py), or in the Claude desktop app. From
 then on this module only watches the session's transcript, to say whether Claude
 is working, waiting on you, or done for now, and to estimate what later turns cost.
+It also keeps track of when you last looked at each session, so that the list can
+say when Claude has finished something you have not seen.
 
 A session can also start blank: no prompt and no first pass, only Claude Code in a
 terminal with a fresh checkout of the pull request, for whatever you want of it, such as
@@ -48,7 +50,7 @@ from . import claude, db, pending
 from .config import EFFORTS, MODEL_NAME, Config, Profile
 from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -86,6 +88,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     later_unpriced    TEXT,                  -- models used later that have no known price
     activity          TEXT NOT NULL DEFAULT '[]',
     revision          INTEGER NOT NULL DEFAULT 0,
+    seen_at           TEXT,                  -- when you last looked at it: its terminal here had the keyboard, or you opened it in the desktop app
     posted_at         TEXT,                  -- when its draft went to GitHub as a pending review
     post_note         TEXT,                  -- how that went, or why it was not done
     found_in          TEXT                   -- for one not started here: 'description' or 'review', where GitHub named it, 'connected' by you, or 'matched' or 'worked' from what it says
@@ -117,7 +120,11 @@ CREATE TABLE IF NOT EXISTS used_sessions (
 );
 """
 # Columns added since the first version, for a file made before them.
-ADDED_COLUMNS = (("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
+ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
+# The schema version that began keeping track of what you have looked at. A file from before it has nothing
+# to say about that, so each of its sessions counts as looked at, as of the upgrade, except a first pass that
+# nobody has opened, which was news then and still is. Values left from when the app last kept track are replaced.
+SEEN_FROM_VERSION = 5
 # How often, in ticks of the watcher, to look on GitHub for sessions of yours. A tick is a second.
 NAMED_EVERY = 30
 # Where GitHub named a session, as the page says it. A session you connected yourself was named by you.
@@ -133,6 +140,8 @@ BLANK = "(blank)"
 BLANK_LABEL = "Blank session"
 # What a session's row says when it is there to carry on and nothing is going on in it.
 IDLE = "Idle"
+# What it says when Claude has finished a turn in it that you have not looked at yet.
+UNREAD = "Claude finished"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -187,10 +196,30 @@ class Session:
     posted_at: str | None = None
     post_note: str | None = None
     found_in: str | None = None       # 'description' or 'review' for a session found on GitHub, not started here
+    seen_at: str | None = None        # when you last looked at it
 
     @property
     def is_active(self) -> bool:
         return self.state in ACTIVE_STATES
+
+    @property
+    def unread(self) -> bool:
+        """Whether Claude has finished something in it that you have not looked at since.
+
+        That is a first pass started here, or the latest turn after it, once it has ended. A
+        session found on GitHub, connected or matched, or started blank, has no first pass to be
+        news: only a later turn can be. Looking at it means its terminal here having the keyboard,
+        or opening it in the desktop app. A turn taken in the desktop app is never news here: the
+        watcher counts it as looked at as it ends, since the desktop app keeps track of what you
+        have read there itself.
+        """
+        if self.later_state == "waiting":
+            ended = _plain_time(self.later_at)
+        elif self.later_state is None and self.state == "finished" and self.profile != BLANK and self.found_in is None:
+            ended = self.finished_at
+        else:
+            return False
+        return bool(ended) and not (self.seen_at and self.seen_at >= ended)
 
     @property
     def worked_at(self) -> str:
@@ -250,6 +279,12 @@ class SessionStore:
                         for column, kind in ADDED_COLUMNS:
                             if column not in have:
                                 conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
+                        if version < SEEN_FROM_VERSION:
+                            conn.execute(
+                                "UPDATE sessions SET seen_at = ? WHERE NOT (state = 'finished' AND opened_at IS NULL "
+                                "AND later_state IS NULL AND found_in IS NULL AND profile != ?)",
+                                (now_utc(), BLANK),
+                            )
                         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                     self._ready = True
             yield conn
@@ -264,11 +299,15 @@ class SessionStore:
             conn.execute(f"INSERT INTO sessions ({columns}, revision) VALUES ({marks}, 1)", list(values.values()))
         return self.get(values["id"])
 
-    def update(self, session_id: str, **values) -> None:
+    def update(self, session_id: str, *, redraw: bool | None = None, **values) -> None:
+        """Change a session's record. `redraw` says whether open pages should redraw what they show of it; left
+        out, they do if any field the board shows changes."""
         if not values:
             return
         assignments = ", ".join(f"{column} = ?" for column in values)
-        bump = ", revision = revision + 1" if BOARD_FIELDS & set(values) else ""
+        if redraw is None:
+            redraw = bool(BOARD_FIELDS & set(values))
+        bump = ", revision = revision + 1" if redraw else ""
         with self._db() as conn:
             conn.execute(f"UPDATE sessions SET {assignments}{bump} WHERE id = ?", [*values.values(), session_id])
 
@@ -412,7 +451,6 @@ class SessionStore:
 def _session(row: sqlite3.Row) -> Session:
     values = dict(row)
     values.pop("revision")
-    values.pop("seen_at", None)       # a file from when the app kept track of what you had seen has it, unused
     values["is_sensitive"] = bool(values["is_sensitive"])
     try:
         values["activity"] = tuple((at, text) for at, text in json.loads(values["activity"] or "[]"))
@@ -518,6 +556,9 @@ class SessionManager:
         self._elsewhere: set[str] = set()       # sessions GitHub names that are not on this machine
         self._stop = threading.Event()
         self._ticks = 0
+        # Says whether a session's terminal here has the keyboard at this moment: a turn that ends then is one you
+        # saw end. Whoever keeps the terminals sets this; until then none has.
+        self.has_keyboard = lambda session_id: False
 
     # ----------------------------------------------------------- starting
 
@@ -808,6 +849,7 @@ class SessionManager:
         if not opened.ok:
             raise SessionError(opened.message or "The Claude desktop app did not open the session.")
         self.note_opened(session.id)
+        self.note_seen(session.id)          # it is in front of you there
 
     def terminal_command(self, session_id: str) -> tuple[list[str], Path]:
         """The command that carries a session on in a terminal, and the folder to run it in.
@@ -844,10 +886,23 @@ class SessionManager:
         return command, cwd
 
     def note_opened(self, session_id: str) -> None:
-        """Record that you have opened a session, the first time you do."""
+        """Record that you have opened a session, the first time you do.
+
+        Opening it is not looking at it: a Claude panel on show opens its session's terminal by
+        itself when a first pass ends, whether or not you are there. See note_seen.
+        """
         session = self.store.get(session_id)
         if session is not None and not session.opened_at:
             self.store.update(session_id, opened_at=self._now())
+
+    def note_seen(self, session_id: str) -> None:
+        """Record that you have looked at a session: whatever Claude has finished in it so far, you have seen.
+
+        Its row is redrawn only if that changes what it says.
+        """
+        session = self.store.get(session_id)
+        if session is not None:
+            self.store.update(session_id, seen_at=self._now(), redraw=session.unread or None)
 
     def as_claude_has_them(self, session_ids) -> dict[str, claude.LocalSession]:
         """What Claude Code's own record says of each of these sessions that is on this machine: the name it
@@ -1125,9 +1180,15 @@ class SessionManager:
         }
         if state != session.later_state:
             values["later_state"] = state
+        if state == "waiting" and (reading.last_from == claude.DESKTOP_APP or self.has_keyboard(session.id)):
+            # A turn that ended where you are: in the terminal here you are typing in, or in the Claude desktop
+            # app, which keeps track of what you have read there itself.
+            values["seen_at"] = self._now()
         if reading.activity:
             values["activity"] = _activity_json(reading)
-        self.store.update(session.id, **values)
+        # A turn that begins and ends between two looks leaves the state as it was, but is news all the same.
+        after = replace(session, **{key: values[key] for key in ("later_state", "later_at", "seen_at") if key in values})
+        self.store.update(session.id, redraw=True if after.unread != session.unread else None, **values)
 
 
 @dataclass(frozen=True)
@@ -1263,7 +1324,7 @@ class SessionView:
     """A session, in the words the pages use."""
 
     id: str
-    kind: str                 # preparing, running, ready, working, asking, quiet, open, failed, stopped
+    kind: str                 # preparing, running, ready, working, asking, quiet, done, open, failed, stopped
     in_terminal: bool         # whether it is running in a terminal here now
     label: str                # two or three words, for a row
     sentence: str             # what is going on, in full
@@ -1333,7 +1394,7 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         posted=session.posted_at is not None,
         post_note=session.post_note,
         live=session.is_active or kind == "working",
-        needs_you=kind in ("ready", "asking", "quiet"),
+        needs_you=kind in ("ready", "asking", "quiet", "done"),
         touched_at=session.touched_at,
         began_at=session.created_at,
         activity=tuple((_brief_age(at, now) if at else "", text) for at, text in session.activity),
@@ -1371,8 +1432,11 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
         return "working", "Claude working", "Claude is working in this session."
     if session.later_state == "asking":
         return "asking", "Input needed", f"Claude asked you something {age(session.later_at, now)} ago, and is waiting for your answer."
-    # From here on the session is there to carry on, and nothing is going on in it: idle, however it came to be here.
+    # From here on the session is there to carry on, and nothing is going on in it. Claude may have finished
+    # something in it that you have not looked at yet; otherwise it is idle, however it came to be here.
     if session.later_state == "waiting":
+        if session.unread:
+            return "done", UNREAD, f"Claude finished its turn {age(session.later_at, now)} ago. You have not looked at it since."
         return "open", IDLE, f"Claude finished its turn {age(session.later_at, now)} ago."
     if blank and session.found_in is None:
         return (
@@ -1395,9 +1459,9 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
     if session.found_in:
         where = FOUND_IN_WORDS.get(session.found_in, "GitHub")
         return "open", IDLE, f"Named in {where}. Claude last worked in it {age(session.finished_at, now)} ago."
-    if session.opened_at:
-        return "open", IDLE, f"The first pass finished {age(session.finished_at, now)} ago, and you have opened it."
-    return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not opened it yet."
+    if session.unread:
+        return "ready", "Review ready", f"Claude finished a first pass {age(session.finished_at, now)} ago. You have not looked at it yet."
+    return "open", IDLE, f"The first pass finished {age(session.finished_at, now)} ago, and you have looked at it."
 
 
 def _cost(session: Session) -> tuple[str | None, str | None, float | None, bool]:
@@ -1456,8 +1520,9 @@ def _brief_age(timestamp: str, now: datetime) -> str:
 
 
 def foremost(views: list[SessionView]) -> SessionView | None:
-    """The session a row should show when a pull request has several: anything in motion, else the newest."""
-    for wanted in (("preparing", "running"), ("working", "quiet"), ("ready", "asking")):
+    """The session a row should show when a pull request has several: anything in motion, else anything waiting on
+    you or that you have not looked at, else the newest."""
+    for wanted in (("preparing", "running"), ("working", "quiet"), ("ready", "asking", "done")):
         for view in views:
             if view.kind in wanted:
                 return view

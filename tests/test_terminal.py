@@ -224,6 +224,7 @@ class Sessions:
         self.refuse = None
         self.asked = []
         self.opened = []
+        self.seen = []
 
     def terminal_command(self, session_id):
         self.asked.append(session_id)
@@ -234,6 +235,8 @@ class Sessions:
     def note_opened(self, session_id):
         self.opened.append(session_id)
 
+    def note_seen(self, session_id):
+        self.seen.append(session_id)
 
 
 def test_a_session_has_one_terminal_however_often_it_is_opened(tmp_path):
@@ -259,6 +262,27 @@ def test_a_session_has_one_terminal_however_often_it_is_opened(tmp_path):
     finally:
         manager.close_all()
     assert manager.live() == frozenset()
+
+
+def test_the_manager_knows_whether_a_terminal_has_the_keyboard(tmp_path):
+    """A turn Claude finishes while you are in its terminal is not news. Being on screen is not being in it."""
+    sessions = Sessions(tmp_path)
+    manager = TerminalManager(sessions)
+    one_page, another = object(), object()
+    assert not manager.has_keyboard("s1")
+    manager.focus("s1", one_page, False)             # a page that never had the keyboard lets go of it: nothing to note
+    assert sessions.seen == [] and not manager.has_keyboard("s1")
+
+    manager.focus("s1", one_page, True)              # it takes the keyboard: you have seen what is there
+    assert manager.has_keyboard("s1") and sessions.seen == ["s1"] and not manager.has_keyboard("s2")
+    manager.focus("s1", another, True)               # the same terminal in a second window
+    manager.focus("s1", one_page, False)
+    assert manager.has_keyboard("s1")                # still in the other
+    manager.focus("s1", another, False)
+    # You go elsewhere. You had seen everything up to this moment, and that is noted as you leave.
+    assert not manager.has_keyboard("s1") and sessions.seen == ["s1", "s1", "s1", "s1"]
+    manager.focus("s1", another, False)              # said twice: nothing more
+    assert sessions.seen == ["s1", "s1", "s1", "s1"]
 
 
 def test_a_terminal_that_exits_by_itself_is_forgotten(tmp_path):

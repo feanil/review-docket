@@ -257,6 +257,7 @@ def create_app(
     manager = sync_manager or SyncManager(config)
     sessions = session_manager or SessionManager(config)
     terminals = terminal_manager or TerminalManager(sessions)
+    sessions.has_keyboard = terminals.has_keyboard      # a turn that ends in the terminal you are typing in is not news
     store = StateStore(config.state_dir, config.local_state_dir)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
@@ -848,6 +849,7 @@ def create_app(
 
         loop = asyncio.get_running_loop()
         heard: asyncio.Queue = asyncio.Queue()
+        page = object()                            # stands for this page, among those showing the terminal
 
         def tell(data: bytes | None) -> None:      # called on the terminal's own thread
             try:
@@ -877,6 +879,9 @@ def create_app(
                     continue
                 if isinstance(said, dict) and said.get("type") == "resize":
                     await run_in_threadpool(terminal.resize, said.get("cols"), said.get("rows"))
+                elif isinstance(said, dict) and said.get("type") == "focus":
+                    # The page has the keyboard, or has let go of it: how the app knows what you have looked at.
+                    await run_in_threadpool(terminals.focus, session_id, page, said.get("focused") is True)
 
         backlog, alive = terminal.watch(tell)
         try:
@@ -906,6 +911,9 @@ def create_app(
             pass                                   # the page went away mid-sentence
         finally:
             terminal.unwatch(tell)
+            # A page that goes without a word, as when its pane is closed, has let go of the keyboard. Not awaited:
+            # this has to happen even when the handler is being torn down around it.
+            terminals.focus(session_id, page, False)
             try:
                 await websocket.close()
             except (WebSocketDisconnect, RuntimeError):

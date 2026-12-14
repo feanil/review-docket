@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from review_docket import claude
-from review_docket.claude import Follower, Reading, Usage, estimate_cost
+from review_docket.claude import DESKTOP_APP, Follower, Reading, Usage, estimate_cost
 from review_docket.config import Price
 
 
@@ -127,6 +127,20 @@ def test_a_question_set_aside_is_not_waiting():
     reading.feed(asked("m1"))
     reading.feed(user([text("[Request interrupted by user for tool use]")]))
     assert not reading.asking and reading.last_kind == "ended"
+
+
+def test_a_reading_knows_where_the_latest_message_was_written():
+    """A turn taken in the Claude desktop app is marked as such, and the watcher of sessions counts it as seen."""
+    reading = Reading()
+    reading.feed(user([text("Look at this.")], entrypoint="cli"))
+    assert reading.last_from == "cli"
+    reading.feed(user([text("And this.")], entrypoint=DESKTOP_APP))
+    reading.feed(assistant("m1", [text("Done.")], stop="end_turn", entrypoint=DESKTOP_APP))
+    assert reading.last_from == DESKTOP_APP
+    reading.feed(assistant("h1", [text("A helper.")], stop="end_turn", entrypoint="cli", isSidechain=True))
+    assert reading.last_from == DESKTOP_APP          # a helper's word is not where you are
+    reading.feed(assistant("m2", [text("No mark.")], stop="end_turn"))
+    assert reading.last_from == DESKTOP_APP          # a message with no mark leaves it as it was
 
 
 def test_a_helper_asking_something_is_not_claude_asking_you():

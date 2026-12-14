@@ -287,6 +287,8 @@ class Activity:
 QUESTION_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 # The Claude desktop app's tool for ending a turn. Called with `blocked`, it says Claude's work stops until you answer.
 WRAP_UP_TOOL = "mcp__ccd_turn__wrap_up"
+# How a transcript marks what was written in the Claude desktop app. A terminal's is "cli"; a headless run's, "sdk-cli".
+DESKTOP_APP = "claude-desktop"
 
 
 @dataclass
@@ -302,6 +304,7 @@ class Reading:
     activity: deque = field(default_factory=lambda: deque(maxlen=ACTIVITY_KEPT))
     last_kind: str | None = None             # 'ended', 'tool', or 'prompt': how the latest message left things
     last_at: str | None = None
+    last_from: str | None = None             # where the latest message was written, as the transcript says: see DESKTOP_APP
     model: str | None = None
     result: dict | None = None
     _open_id: str | None = None
@@ -379,6 +382,7 @@ class Reading:
             elif stop:
                 self.last_kind = "ended"
             self.last_at = at or self.last_at
+            self.last_from = entry.get("entrypoint") or self.last_from
         elif not sidechain:
             answered = [block.get("tool_use_id") for block in blocks if isinstance(block, dict) and block.get("type") == "tool_result"]
             if answered:
@@ -392,6 +396,7 @@ class Reading:
             )
             self.last_kind = "ended" if "[Request interrupted" in text else "prompt"
             self.last_at = at or self.last_at
+            self.last_from = entry.get("entrypoint") or self.last_from
 
     def _note_asked(self, block) -> None:
         """Note a tool call in Claude's reply that asks something of you."""
