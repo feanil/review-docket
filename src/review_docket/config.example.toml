@@ -48,7 +48,7 @@ snooze_days = 7
 # Labels that mean "blocked on something outside this review" (glob patterns).
 blocked_labels = ["*blocked*"]
 # Accounts to treat as bots, on top of the ones GitHub already marks as bots.
-bots = []
+bots = []                 # e.g. ["openedx-webhooks", "edx-status-bot"] for Open edX
 
 [ai]
 # Have Claude read each pull request's conversation and say who has the next move.

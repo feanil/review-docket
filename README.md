@@ -10,6 +10,10 @@ sessions from the list.
 
 ## Setup
 
+Review Docket is made and tested on Linux. It should work on a Mac, but nobody has tried it
+there yet, and the launcher (`review-docket launcher`) is for Linux desktops only. It does
+not run on Windows: it runs Claude Code on a pseudo-terminal, which Windows does not have.
+
 You need:
 
 - Python 3.11 or later, and [uv](https://docs.astral.sh/uv/).
@@ -48,6 +52,31 @@ what it may do, Claude Code and its version, and whether the desktop window is i
 It says how to fix each thing it finds, and changes nothing itself. It sends one request,
 to GitHub, to learn whose the token is. It does not check Claude Code's sign-in, since the
 only way to is to ask Claude something.
+
+### Before you turn Claude on
+
+Both of the app's uses of Claude are off until the configuration turns them on. Know this
+first:
+
+- **Readings send pull request conversations to Anthropic.** With `enabled = true` under
+  `[ai]`, Claude reads the description, reviews and recent comments of each pull request
+  that changed, through your Claude Code login. A reading costs about a cent with the
+  default model. Sensitive pull requests are left out unless `sensitive = true` is set
+  there too. See [Claude's readings](#claudes-readings).
+- **A review runs Claude Code unattended, on code written by strangers.** Nobody is there
+  to approve what the first pass does, so the profile's `permission_mode` decides, and the
+  example's profiles use `auto`, where Claude Code judges for itself what is safe. A
+  review that runs a pull request's tests runs its author's code on your machine. The
+  pull request's code, and whatever else Claude reads, goes to Anthropic as in any Claude
+  Code session, a sensitive pull request's included if you start a review of one. See
+  [Things to know](#things-to-know).
+- **Reviews cost what Claude Code costs.** The example's profile uses `fable`, the most
+  expensive model, at high effort. `max_budget_usd` in a profile stops a first pass that
+  has cost that much.
+- **A finished review goes to GitHub as a pending review**, a draft that only you can see,
+  which you submit or discard yourself. The app posts it; Claude is never given a way to
+  post. `post_reviews = false` keeps it as a file instead. See
+  [The pending review](#the-pending-review).
 
 ## Use
 
@@ -558,18 +587,32 @@ request that has no session yet.
 
 ### Sessions found on GitHub
 
-A session need not start here to be on a pull request's list. When Claude writes the
-description of a pull request you open, or a review you post, it ends it with a collapsed
-"Claude usage details" block whose last line names the session that did the work:
+A session need not start here to be on a pull request's list. When the description of a
+pull request you open, or a review you post, has a line of its own naming the Claude Code
+session that did the work, the app finds the session from that line:
 
 ```markdown
 Session: `6db8e408-6e67-4b78-b1f3-04d3adb48dc6`
 ```
 
-That is an instruction in your own Claude Code setup (`~/.claude/CLAUDE.md`, and the
-review-style skill), not something this app adds. Claude reads the ID from
-`CLAUDE_CODE_SESSION_ID`, which Claude Code sets for every command it runs. A pull request
-whose code a later session changes gets that session's ID in place of the old one.
+This app does not write that line. Claude does, when your own Claude Code setup asks it
+to, and it can read the ID from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for every
+command it runs. To have it, put something like this in `~/.claude/CLAUDE.md`:
+
+```markdown
+When you write the description of a pull request I open, or a review I will post, end it
+with the Claude Code session's ID on a line of its own, in exactly this form:
+
+    Session: `<session-id>`
+
+Read the ID with `echo "$CLAUDE_CODE_SESSION_ID"`; if that is empty, leave the line out.
+A pull request's description has only one Session line: when a later session pushes to
+the pull request, put that session's ID in place of the old one.
+```
+
+The line can sit inside a collapsed `<details>` block, to keep it out of the way. Without
+any of this, a session still gets on a pull request's list when it starts here, when you
+connect it yourself, or when `review-docket match` finds it.
 
 About every 30 seconds the app looks for that line in two places: the description of
 each pull request you opened, and each review of yours, whether you have submitted it or
