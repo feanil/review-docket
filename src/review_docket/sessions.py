@@ -1310,8 +1310,6 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
     kind, label, sentence = _standing(session, now, age)
     if session.posted_at:
         sentence += " Its review is on GitHub as a pending review."
-    if in_terminal:
-        sentence += " It is running in a terminal here."
     cost, cost_detail, cost_usd, cost_estimated = _cost(session)
     has_run = session.started_at is not None
     return SessionView(

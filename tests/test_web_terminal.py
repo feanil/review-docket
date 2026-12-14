@@ -172,9 +172,14 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
         assert client.get("/sessions/status").json()["version"] != before
         row = client.get("/").text
         assert f'data-terminal="{session.id}"' in row and "in-terminal" in row
-        assert "It is running in a terminal here." in row
+        assert "It is running in a terminal here." not in row                   # the mark says so, and the words need not
+        assert '<span class="visually-hidden">, in a terminal here</span></a>' in row     # but a screen reader cannot see it
         menu = client.get("/pr/PR2/claude/picker", params={"session": session.id}).text
         assert "in-terminal" in menu and ">Move to desktop app<" in menu and ">End session<" in menu
+        # A mark with a label has the dot beside the label, and the words for a screen reader after it.
+        world.manager.store.update(session.id, later_state="working")
+        menu = client.get("/pr/PR2/claude/picker", params={"session": session.id}).text
+        assert 'in-terminal">Claude working<span class="visually-hidden">, in a terminal here</span></span>' in menu
 
         # The page's own button ends it. The page is told, and the session is kept.
         assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204
@@ -184,7 +189,8 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
         assert json.loads(message["text"]) == {"type": "exit", "code": 7}        # hung up, as a closed window would
     assert terminals.live() == frozenset()
     assert world.manager.store.get(session.id) is not None
-    assert "in-terminal" not in client.get("/").text
+    board = client.get("/").text
+    assert "in-terminal" not in board and ", in a terminal here" not in board
     assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204     # nothing to end: no error
 
 

@@ -8,7 +8,7 @@
    current and makes its choices work, in the desktop window and in a browser alike. #}
 {% macro mark(session) -%}
 {%- if session.kind != "open" -%}
-<span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}</span>
+<span class="claude-mark claude-{{ session.kind }}{% if session.in_terminal %} in-terminal{% endif %}">{{ session.label }}{% if session.in_terminal %}<span class="visually-hidden">, in a terminal here</span>{% endif %}</span>
 {%- elif session.in_terminal -%}
 <span class="claude-mark claude-open in-terminal" role="img" aria-label="In a terminal here" title="In a terminal here"></span>
 {%- endif -%}

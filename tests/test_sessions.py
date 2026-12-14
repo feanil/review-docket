@@ -522,8 +522,10 @@ def test_opening_in_a_terminal_counts_as_opening_and_says_so(world):
     assert world.get(session.id).opened_at == first
     world.manager.note_opened("no-such-session")             # and a session that has gone is no error
 
-    running = describe(world.get(session.id), datetime(2030, 1, 1, 13, tzinfo=timezone.utc), in_terminal=True)
-    assert running.in_terminal and running.sentence.endswith("It is running in a terminal here.")
+    at = datetime(2030, 1, 1, 13, tzinfo=timezone.utc)
+    running = describe(world.get(session.id), at, in_terminal=True)
+    # The page marks a session in a terminal on its own. Its sentence does not say so again.
+    assert running.in_terminal and running.sentence == describe(world.get(session.id), at).sentence
     assert running.label == "Idle"                           # the label is its standing, as before
 
     assert world.manager.also_in_desktop(session.id) is False

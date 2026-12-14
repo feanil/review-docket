@@ -79,8 +79,9 @@
 
 {# The way to a session's terminal: a pane beside the list in the desktop window, a window of its own in a browser.
    `pr` is the pull request whose session it is there: a session can be on several. #}
+{# A session with a terminal here shows a dot, which a screen reader cannot see, so the words are there for it. #}
 {% macro terminal_link(session, classes, text, title, pr) -%}
-<a class="{{ classes }}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</a>
+<a class="{{ classes }}" href="/session/{{ session.id }}/terminal?pr={{ pr | urlencode }}" target="_blank" rel="noopener" data-terminal="{{ session.id }}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}{% if session.in_terminal %}<span class="visually-hidden">, in a terminal here</span>{% endif %}</a>
 {%- endmacro %}
 
 {# The row's way into Claude: start a review, or show the session that matters most in its Claude tab: as Claude
