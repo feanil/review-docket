@@ -874,6 +874,12 @@ desktop window's tests are skipped unless the `desktop` extra is installed
 (`uv sync --extra desktop`). Ruff checks a fixed set of rules, listed in
 `pyproject.toml`, so that a newer ruff does not bring new ones with it.
 
+Commit messages follow [OEP-51](https://docs.openedx.org/projects/openedx-proposals/en/latest/best-practices/oep-0051-bp-conventional-commits.html),
+Open edX's conventional commits: `feat: …`, `fix: …`, `docs: …` and the rest. On GitHub,
+CI runs ruff and the tests on Python 3.11 to 3.14 (`.github/workflows/ci.yml`), and checks
+a pull request's commit messages with the workflow every Open edX repository uses
+(`.github/workflows/commitlint.yml`).
+
 | Module | Job |
 |---|---|
 | `sync.py`, `queries.py`, `github.py` | Fetch from GitHub into the cache (`db.py`) |
