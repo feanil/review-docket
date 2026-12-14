@@ -60,7 +60,7 @@ def configure(xdg_dirs):
 def a_machine(env, *, api=None, **overrides):
     values = dict(
         environ=env, which=on_path(), run=runner(), transport=httpx.MockTransport(api or github()),
-        has_module=lambda name: True, bundled_claudes=lambda: [], platform="linux",
+        has_module=lambda name: True, bundled_claudes=lambda: [], platform="linux", from_checkout=True,
     )
     values.update(overrides)
     return Machine(**values)
@@ -222,10 +222,20 @@ def test_claude_code_is_asked_its_version_as_the_app_would_start_it(env, configu
     assert "CLAUDECODE" not in asked["env"] and asked["env"]["PATH"] == "/usr/bin"
 
 
-def test_the_desktop_window_is_optional(env, configure):
+def test_the_desktop_window_is_optional_and_installed_as_the_app_was(env, configure):
     configure()
-    found = by_topic(diagnose(machine=a_machine(env, has_module=lambda name: name != "PySide6QtAds")))
+    without_qt = dict(has_module=lambda name: name != "PySide6QtAds")
+    found = by_topic(diagnose(machine=a_machine(env, **without_qt)))
     assert found["Desktop window"].status == NOTE and found["Desktop window"].fix == "uv sync --extra desktop"
+
+    found = by_topic(diagnose(machine=a_machine(env, from_checkout=False, **without_qt)))
+    assert found["Desktop window"].fix == 'uv tool install "review-docket[desktop] @ git+https://github.com/ormsbee/review-docket"'
+
+
+def test_a_long_path_is_never_broken_to_wrap_a_line():
+    path = "/tmp/a-folder-with-a-long-name/xdg/config/review-docket/config.toml"
+    printed = report([Finding(OK, "Configuration", f"There is no configuration file at {path}, and that is fine.")])
+    assert path in printed
 
 
 def test_the_report_puts_each_fix_under_its_finding_and_ends_with_a_verdict():

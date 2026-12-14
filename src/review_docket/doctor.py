@@ -34,6 +34,7 @@ GH_INSTALL = "Install the GitHub CLI (https://cli.github.com), then run: gh auth
 DESKTOP_HANDOFF = (2, 1, 335)
 # What the desktop window is made of: Qt's web view, and the docking library.
 DESKTOP_MODULES = ("PySide6.QtWebEngineWidgets", "PySide6QtAds")
+REPOSITORY = "https://github.com/ormsbee/review-docket"
 REPORT_WIDTH = 100
 
 
@@ -52,6 +53,11 @@ def _has_module(name: str) -> bool:
         return False
 
 
+def _from_checkout() -> bool:
+    """Whether this is a clone being run with uv run, rather than an installed tool. The launcher tells them apart the same way."""
+    return (Path(__file__).resolve().parents[2] / "pyproject.toml").is_file()
+
+
 @dataclass
 class Machine:
     """What the checks look at, gathered in one place so that tests can stand in for any of it."""
@@ -63,6 +69,7 @@ class Machine:
     has_module: Callable[[str], bool] = _has_module
     bundled_claudes: Callable[[], list[str]] = claude.bundled_claudes
     platform: str = sys.platform
+    from_checkout: bool = field(default_factory=_from_checkout)
 
 
 def diagnose(explicit: str | None = None, machine: Machine | None = None) -> list[Finding]:
@@ -86,7 +93,11 @@ def report(findings: list[Finding]) -> str:
     for finding in findings:
         lead = f"{finding.status:<4}  {finding.topic:<{width}}  "
         hang = " " * len(lead)
-        lines.append(textwrap.fill(finding.said, REPORT_WIDTH, initial_indent=lead, subsequent_indent=hang))
+        # Never inside a word, so that a path such as ~/.config/review-docket stays whole to copy.
+        lines.append(textwrap.fill(
+            finding.said, REPORT_WIDTH, initial_indent=lead, subsequent_indent=hang,
+            break_on_hyphens=False, break_long_words=False,
+        ))
         if finding.fix:
             lines.append(f"{hang}Fix: {finding.fix}")
     failed = sum(finding.status == FAIL for finding in findings)
@@ -286,10 +297,15 @@ def _claude(config: Config | None, machine: Machine) -> list[Finding]:
 def _desktop(machine: Machine) -> Finding:
     if all(machine.has_module(name) for name in DESKTOP_MODULES):
         return Finding(OK, "Desktop window", "Qt's web view and the docking library are installed.")
+    if machine.from_checkout:
+        fix = "uv sync --extra desktop"
+    else:
+        # Installing again with the extra changes the tool that is there.
+        fix = f'uv tool install "review-docket[desktop] @ git+{REPOSITORY}"'
     return Finding(
         NOTE, "Desktop window",
         "Not installed. The web app and the command line work without it; the window needs Qt's web view, about 700 MB.",
-        "uv sync --extra desktop",
+        fix,
     )
 
 
