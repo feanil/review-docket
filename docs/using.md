@@ -240,6 +240,9 @@ session you connected to it yourself (see
 `review-docket match` matched to it as a review. One it matched as work on the pull
 request, such as the session that opened it, is not a review in hand, and leaves the lane
 as it was (see [Matching the sessions you have](claude.md#matching-the-sessions-you-have)).
+A row that a session moves says what its session is doing ("Claude finished a first pass
+10m ago"), except when the session is the one your own pull request's description names.
+That row keeps the status the rules give it, such as "Your draft. It is not in review yet."
 
 
 ## How it finds things

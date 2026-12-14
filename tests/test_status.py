@@ -405,6 +405,13 @@ def test_a_claude_review_in_hand_means_the_review_has_begun():
     assert status.since == day(9)
 
 
+def test_a_session_with_no_sentence_moves_the_row_but_keeps_the_rules_words():
+    not_started = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
+    status = apply_session(not_started, "open", None, day(11, 11), SETTINGS, NOW)
+    assert (status.lane, status.was, status.waiting_on) == ("your_turn", "not_started", ("you",))
+    assert status.reason == not_started.reason
+
+
 def test_a_session_leaves_lanes_the_rules_are_sure_of_alone():
     theirs = status_of(
         asked_me(day(8)), my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old")

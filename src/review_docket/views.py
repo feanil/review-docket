@@ -361,8 +361,11 @@ def _load_views(
         # description of a pull request of yours. A session matched to it as work on it, not a review, is none.
         reviewing = foremost([view for view in session_views if view.reviews])
         if reviewing:
+            # A session that your own pull request's description names moves the row as any other does. But its
+            # sentence says only where GitHub named it, so the row keeps the rules' own words for where it stands.
+            sentence = None if reviewing.found_in == "description" else reviewing.sentence
             status = apply_session(
-                status, reviewing.kind, reviewing.sentence, reviewing.touched_at, config.status, now, reviewing.began_at
+                status, reviewing.kind, sentence, reviewing.touched_at, config.status, now, reviewing.began_at
             )
         status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
         chips = tuple(

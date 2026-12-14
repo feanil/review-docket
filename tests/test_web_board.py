@@ -772,6 +772,40 @@ def test_any_session_of_yours_tied_to_a_pull_request_is_one_in_hand(tmp_path, fo
     assert next(found.key for found in board.lanes for group in found.groups for row in group.rows if row.id == "PR3") == lane
 
 
+@pytest.mark.parametrize(
+    ("found_in", "says"),
+    [("review", "Named in a review of yours. Claude last worked in it"), ("description", None)],
+)
+def test_a_session_your_description_names_leaves_the_rules_words_on_the_row(tmp_path, found_in, says):
+    """Where GitHub named a session says nothing about where the pull request stands, so the row keeps the rules' words."""
+    from review_docket.sessions import SessionStore
+
+    _, config, conn = some_waits(tmp_path)
+    store = StateStore(config.state_dir, config.local_state_dir)
+
+    def pr3(sessions):
+        board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions)
+        return next(
+            (found.key, row.status.reason)
+            for found in board.lanes for group in found.groups for row in group.rows if row.id == "PR3"
+        )
+
+    lane, rules_words = pr3({})
+    assert lane == "not_started"
+    sessions = SessionStore(config.sessions_db_path)
+    sessions.add(
+        id="s1", pr_id="PR3", repo=CORE, number=3, name="", profile="", profile_label="", model="opus", effort="",
+        permission_mode="", state="finished", cwd=str(tmp_path), created_at="2026-12-11T10:00:00Z",
+        started_at="2026-12-11T10:00:00Z", finished_at="2026-12-11T11:00:00Z", found_in=found_in,
+    )
+    lane, words = pr3(sessions.by_pr())
+    assert lane == "your_turn"
+    if says:
+        assert words.startswith(says)
+    else:
+        assert words == rules_words
+
+
 def test_sync_now_is_a_picture_with_its_name_for_the_pointer_and_screen_readers(tmp_path):
     client, _, _ = a_board(tmp_path)
     bar = client.get("/").text.split('id="sync"')[1].split("</div>")[0]

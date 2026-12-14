@@ -291,7 +291,9 @@ request, or one for a session on another machine, finds nothing.
   Claude panel flags it: see [Several sessions on one pull request](#several-sessions-on-one-pull-request).
 - **A found session is a session in hand**, as a review started here is, wherever it was
   named: in your own pull request's description, or in a review of yours, submitted or
-  pending.
+  pending. One named in your own description moves the row but leaves its status as the
+  rules give it, since where the session was found says nothing about where the pull
+  request stands.
 - **Its cost is an estimate** of its whole transcript, its helpers included, and grows as
   you carry it on.
 - **Removing it from a pull request's list** keeps it off that one, though the pull request

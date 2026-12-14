@@ -403,7 +403,7 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
 def apply_session(
     status: Status,
     kind: str | None,
-    sentence: str,
+    sentence: str | None,
     touched_at: str | None,
     settings: StatusConfig,
     now: datetime,
@@ -414,7 +414,8 @@ def apply_session(
     `kind` and `sentence` describe the pull request's Claude session, `touched_at` is
     when anything last happened in it, and `began_at` when you asked for it. A session
     nobody has touched for as long as it takes a pull request to stall no longer counts.
-    Like a review begun on GitHub, it does not restart the wait.
+    Like a review begun on GitHub, it does not restart the wait. With no `sentence`,
+    the row keeps the rules' own words for where it stands.
     """
     if kind is None or kind in ("failed", "stopped") or status.lane not in ("not_started", "stalled"):
         return status
@@ -424,7 +425,7 @@ def apply_session(
         status,
         lane="your_turn",
         was=status.was or status.lane,
-        reason=sentence,
+        reason=sentence or status.reason,
         since=wait_despite_review(status, began_at or touched_at),
         waiting_on=("you",),
         confidence="high",
