@@ -21,7 +21,7 @@ Pull requests in private repositories (and any repositories you list under `[sen
 are treated as sensitive. Nothing about them is written to `state_dir`, not even their names.
 The web app and `list` hide both the repository and the title unless you ask to see them,
 because the name of an advisory fork is itself a disclosure. On the command line that is
-`--show-sensitive`. In the web app it is the eye on the top bar, beside Sync now, which is
+`--show-sensitive`. In the web app it is the eye at the right end of the top bar, which is
 there while anything is masked: struck through while names are masked (rest the pointer on it
 for how many), and open and outlined while they are shown. Click it to switch between the two. Set `track = false` under `[sensitive]` on a
 machine that should not fetch them at all.

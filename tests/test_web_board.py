@@ -845,11 +845,12 @@ def fresh_switch(redrawn):
     return redrawn.split('<template id="mask-fresh">')[1].split("</template>")[0] or None
 
 
-def test_the_switch_that_masks_sensitive_pull_requests_is_a_picture_beside_sync_now(tmp_path):
+def test_the_switch_that_masks_sensitive_pull_requests_is_a_picture_at_the_end_of_the_bar(tmp_path):
     client, _, _ = a_board(tmp_path)
     html = client.get("/").text
     bar = html.split('<header class="bar">')[1].split("</header>")[0]
-    assert bar.index('class="sync-now"') < bar.index('<div class="mask" id="mask">')
+    # Last of all: a setting for the whole window, after Sync now and the @, not part of syncing.
+    assert bar.index('class="sync-now"') < bar.index('id="mentions-place"') < bar.index('<div class="mask" id="mask">')
     # The rail at the side no longer has a way to do it.
     assert 'class="sensitive"' not in html and "Mask them" not in html and ">Show names<" not in html
     switch = mask_switch(html)

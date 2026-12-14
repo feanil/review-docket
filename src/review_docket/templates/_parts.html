@@ -107,7 +107,7 @@
 
 {# The way to the list of mentions of you, on the list's top bar: an at sign, with a count of the issues and pull
    requests that mentioned you since you last opened it. A link to a page of its own, which the page's script opens
-   as a dialog over the list instead. Like the switch beside it, a redraw of the list brings a fresh one. #}
+   as a dialog over the list instead. Like the masking switch after it, a redraw of the list brings a fresh one. #}
 {% macro mentions_button(count) -%}
 <a class="mentions-open" href="/mentions" data-mentions aria-haspopup="dialog" aria-keyshortcuts="Shift+2" aria-label="Mentions{% if count %}, {{ count }} new{% endif %}" title="Mentions of you{% if count %}: {{ count }} new since you last looked{% endif %} (@)">{{ icon("mention") }}{% if count %}<span class="mentions-count" aria-hidden="true">{{ "9+" if count > 9 else count }}</span>{% endif %}</a>
 {%- endmacro %}

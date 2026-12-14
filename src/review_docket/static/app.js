@@ -714,7 +714,7 @@
     }).catch(() => {});
   }
 
-  // The @ on the bar, with its count, comes fresh with each redraw of the list, as the switch beside it does.
+  // The @ on the bar, with its count, comes fresh with each redraw of the list, as the masking switch after it does.
   function redrawMentionsButton() {
     const fresh = board.querySelector("template#mentions-fresh");
     if (!fresh) return;
