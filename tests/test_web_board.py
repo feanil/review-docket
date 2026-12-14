@@ -96,6 +96,23 @@ def test_every_lane_with_rows_can_be_collapsed_and_remembers_itself_by_name(tmp_
     assert '<details class="lane lane-your_turn"' not in html
 
 
+def test_expand_all_and_collapse_all_are_pictures_beside_group_by(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    view = html.split('<div class="view">')[1]
+    assert view.index('aria-label="Group each lane by"') < view.index(
+        '<div class="fold-all" role="group" aria-label="Expand or collapse the lanes">'
+    )
+    # What each does is said to the pointer and to a screen reader, not on show.
+    assert ('<button type="button" data-fold-all="open" aria-label="Expand all" title="Expand all: open every lane and group">'
+            '<svg class="icon icon-expand-all"') in view
+    assert ('<button type="button" data-fold-all="closed" aria-label="Collapse all" title="Collapse all: close every lane and group">'
+            '<svg class="icon icon-collapse-all"') in view
+    assert ">Expand all<" not in html and ">Collapse all<" not in html
+    # With no rows on show, there is nothing to open or close.
+    assert "data-fold-all" not in client.get("/", params={"q": "no such pull request"}).text
+
+
 # ------------------------------------------------------------------- fold
 
 

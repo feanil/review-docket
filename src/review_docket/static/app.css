@@ -169,6 +169,15 @@ select {
 .segmented a { padding: 0.15rem 0.55rem; border-radius: 5px; text-decoration: none; color: var(--ink-2); }
 .segmented a:hover { color: var(--ink); }
 .segmented a[aria-current="true"] { background: var(--ink); color: var(--paper); }
+.view { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+/* Expand all and collapse all are pictures, like Sync now: out of the way until the pointer is on them. */
+.fold-all { display: flex; gap: 0.1rem; }
+.fold-all button {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-3); border-color: transparent; background: none; padding: 0.25rem;
+}
+.fold-all button:hover, .fold-all button:focus-visible { color: var(--ink); border-color: var(--rule); }
+.fold-all .icon { width: 1.05rem; height: 1.05rem; }
 
 .empty-state { margin: 2rem 0; max-width: 60ch; color: var(--ink-2); }
 

@@ -54,6 +54,11 @@
 <path d="M3.26 5.45A7 7 0 0 0 1.5 8A7 7 0 0 0 9.93 12.13M6.07 3.87A7 7 0 0 1 14.5 8A7 7 0 0 1 12.74 10.55M2.5 2.5l11 11"/>
 {%- elif name == "about" -%}
 <circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6M8 4.9v.05"/>
+{#- Two chevrons pointing apart: open everything out. Pointing together: fold everything in. -#}
+{%- elif name == "expand-all" -%}
+<path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5 11.5 10"/>
+{%- elif name == "collapse-all" -%}
+<path d="M4.5 2.5 8 6 11.5 2.5M4.5 13.5 8 10 11.5 13.5"/>
 {%- endif -%}
 </svg>
 {%- endmacro %}

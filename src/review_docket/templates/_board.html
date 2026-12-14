@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, pr_row, facet_list, mask_switch %}
+{% from "_parts.html" import court, pr_row, facet_list, mask_switch, icon %}
 <div class="shell" data-sessions="{{ sessions_version }}">
   <nav class="rail" id="filters" aria-label="Filters">
     <ul class="plain">
@@ -33,12 +33,22 @@
         {% if board.session_summary %}<a class="claude-summary" href="{{ link(session='1') }}">Claude: {{ board.session_summary }}</a>{% endif %}
         <a class="to-filters" href="#filters">Filters</a>
       </p>
-      <div class="segmented" role="group" aria-label="Group each lane by">
-        <span class="segmented-label">Group by</span>
-        {% set group_names = {"none": "Nothing", "epic": "Epic", "stack": "Stack", "advisory": "Advisory", "label": "Label", "repo": "Repository"} %}
-        {% for name in groupings %}
-        <a href="{{ link(group=None if name == 'none' else name) }}"{% if filters.group_by == name %} aria-current="true"{% endif %}>{{ group_names[name] }}</a>
-        {% endfor %}
+      <div class="view">
+        <div class="segmented" role="group" aria-label="Group each lane by">
+          <span class="segmented-label">Group by</span>
+          {% set group_names = {"none": "Nothing", "epic": "Epic", "stack": "Stack", "advisory": "Advisory", "label": "Label", "repo": "Repository"} %}
+          {% for name in groupings %}
+          <a href="{{ link(group=None if name == 'none' else name) }}"{% if filters.group_by == name %} aria-current="true"{% endif %}>{{ group_names[name] }}</a>
+          {% endfor %}
+        </div>
+        {# Pictures, not words, as Sync now is. Expanding opens every lane and group, but leaves the folds of long-quiet
+           rows shut, since they are folded to keep out of the way. Collapsing shuts the lot. The page's script does it. #}
+        {% if board.shown %}
+        <div class="fold-all" role="group" aria-label="Expand or collapse the lanes">
+          <button type="button" data-fold-all="open" aria-label="Expand all" title="Expand all: open every lane and group">{{ icon("expand-all") }}</button>
+          <button type="button" data-fold-all="closed" aria-label="Collapse all" title="Collapse all: close every lane and group">{{ icon("collapse-all") }}</button>
+        </div>
+        {% endif %}
       </div>
     </div>
 

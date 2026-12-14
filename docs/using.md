@@ -207,6 +207,9 @@ rest.
 
 Every lane opens and closes from its heading, and each row in Blocked starts with the
 names of who or what it waits on, set apart so that you can run an eye down the lane.
+Beside **Group by** are two chevron buttons. Expand all (chevrons pointing apart) opens every
+lane and group, but leaves long-quiet rows folded away. Collapse all (chevrons pointing
+together) closes every lane, group and fold.
 
 A row nobody has touched for four weeks (`fold_after_days`) is folded away at the foot
 of its lane, behind a line that gives the count and opens with a click. Nothing in Your

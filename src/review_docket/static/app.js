@@ -101,6 +101,19 @@
     else localStorage.setItem(key, details.open ? "open" : "closed");
   }, true);
 
+  // Expand all and collapse all, over the lanes. Expanding opens every lane and group, and leaves the folds of
+  // long-quiet rows as they are: they are folded away to keep out of sight. Collapsing closes the lot. Each one
+  // changed is remembered, as one changed by hand is.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-fold-all]");
+    if (!button) return;
+    const open = button.dataset.foldAll === "open";
+    const kinds = open ? ["lane", "group"] : ["lane", "group", "fold"];
+    for (const details of document.querySelectorAll(kinds.map((kind) => `#board details.${kind}`).join(", "))) {
+      details.open = open;
+    }
+  });
+
   // ------------------------------------------------------------ search
 
   // Search only looks through what is already on this machine, so it can answer as you type.

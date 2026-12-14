@@ -258,6 +258,15 @@ def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_i
     assert "q: words" in part and "if (mine !== localAsked) return;" in part
 
 
+def test_expand_all_leaves_quiet_rows_folded_and_collapse_all_closes_everything():
+    part = SCRIPT.split('event.target.closest?.("[data-fold-all]")')[1].split("\n  });\n")[0]
+    assert 'const open = button.dataset.foldAll === "open";' in part
+    assert 'const kinds = open ? ["lane", "group"] : ["lane", "group", "fold"];' in part
+    assert "`#board details.${kind}`" in part and "details.open = open;" in part
+    # Each change sets off a toggle, and that is what remembers it, as for one made by hand.
+    assert 'localStorage.setItem(key, details.open ? "open" : "closed");' in SCRIPT
+
+
 def test_m_opens_the_selected_rows_lanes_and_a_lane_chosen_closes_them():
     """A row's lane marker opens its list of lanes. Its key is m, and it is listed with the others."""
     assert 'event.key === "m" && current' in SCRIPT and 'current.querySelector(".move-menu")' in SCRIPT
