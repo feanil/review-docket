@@ -818,8 +818,6 @@ The link format and the transcript format are not documented, so they may change
 read defensively: if either stops working, sessions still start and finish, and only the
 jump back or the live state after hand-off is lost.
 
-`spikes/session_spike.py` is the experiment that first proved these pieces.
-
 ## Development
 
 ```bash
@@ -852,8 +850,6 @@ desktop window's tests are skipped unless the `desktop` extra is installed
 | `config.py`, `config.example.toml` | Find, read and check the configuration; the example `init` writes |
 | `doctor.py` | Check this machine's setup for `review-docket doctor` |
 | `cli.py` | The `review-docket` command |
-
-`spikes/` holds throwaway experiments.
 
 `icons/` holds the drawings the app's icon is made from: a full one, and a simpler one for
 48 pixels and under. The window, the launcher and the pages' favicon all use the files that
