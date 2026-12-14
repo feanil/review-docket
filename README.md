@@ -127,6 +127,7 @@ review-docket serve                   # the web app alone, at http://127.0.0.1:8
 review-docket sync                    # fetch from GitHub into the local cache
 review-docket list                    # the same lanes, in the terminal
 review-docket list --group-by stack   # or: epic, advisory, label, repo
+review-docket list --json             # the same pull requests as JSON, for a script
 review-docket show openedx/openedx-core#978
 review-docket sessions                # Claude review sessions started here, with their cost
 review-docket read                    # have Claude read the conversations that changed

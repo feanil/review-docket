@@ -613,6 +613,72 @@ A row that a session moves says what its session is doing ("Claude finished a fi
 That row keeps the status the rules give it, such as "Your draft. It is not in review yet."
 
 
+## For a script
+
+`review-docket list --json` prints what the lanes hold as JSON, for a script to read. It
+takes the filters `list` takes (`--lane`, `--role`, `--repo`, `--label`, `--author`), and
+reads only the local cache, as `list` does.
+
+```json
+{
+  "viewer": "you",
+  "last_sync": "2026-12-11T12:00:00Z",
+  "total": 61,
+  "masked": 2,
+  "pull_requests": [
+    {
+      "id": "PR_kwDO...",
+      "repo": "openedx/openedx-core",
+      "number": 978,
+      "url": "https://github.com/openedx/openedx-core/pull/978",
+      "title": "Fix the parser",
+      "masked": false,
+      "author": "alice",
+      "draft": false,
+      "labels": [],
+      "ci": "pass",
+      "pinned": false,
+      "snoozed": false,
+      "role": "reviewer",
+      "lane": "your_turn",
+      "reason": "Claude finished a first pass 10m ago.",
+      "confidence": "high",
+      "waiting_on": ["you"],
+      "blockers": [],
+      "notes": [],
+      "moved_by_you": false,
+      "reading": null,
+      "was": "not_started",
+      "since": "2026-12-09T00:00:00Z",
+      "last_activity_at": "2026-12-10T00:10:00Z",
+      "sessions": 1,
+      "session": {"id": "6db8e408-...", "state": "ready", "needs_you": true, "is_review": true,
+                  "touched_at": "2026-12-10T00:10:00Z"}
+    }
+  ]
+}
+```
+
+- **Each pull request is there once**, in the order of the lanes, whatever `--group-by` says.
+  Rows you snoozed, which the page folds away at the foot of their lane, are there like any
+  other, in that lane, with `snoozed` true.
+- **`lane`** is one of `your_turn`, `ready`, `their_turn`, `blocked`, `stalled` and
+  `not_started`.
+- **`ci`** is `pass`, `fail` or `running`, or `null` where the pull request has no checks.
+- **What put it in its lane**: `moved_by_you` for a lane you chose by hand, and
+  `reading` for Claude's reading, which `moved` it, `settled` it or only `noted` something.
+  `was` is the lane it would otherwise be in, when a move of yours, a reading, a Claude
+  session in hand or a stall took it out of one.
+- **Times are as GitHub gave them**: `since` is when the wait began, and is `null` where that
+  cannot be told; `last_activity_at` is when a person last acted.
+- **`session`** is the one session the row shows, of the `sessions` it has, or `null`. Its
+  `state` is `preparing`, `running`, `ready`, `working`, `asking`, `quiet`, `done`, `open`,
+  `failed` or `stopped`. Sessions are as the app last recorded them.
+- **A masked pull request** has `null` for its `repo`, `number`, `url` and `title`, unless
+  you add `--show-sensitive`.
+- **Before a first sync** it prints nothing on standard output, says so on standard error,
+  and exits with 1.
+
 ## How it finds things
 
 - **Tracked pull requests**: open ones where a review is requested from you or a team you

@@ -23,7 +23,7 @@ from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStor
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer
-from .views import GROUPINGS, ROLES, Filters, PrView, build_board, build_detail, short_age
+from .views import GROUPINGS, ROLES, Board, Filters, PrView, build_board, build_detail, short_age
 
 TITLE_WIDTH = 64
 SERVER_LOCK = "server.lock"     # in data_dir: held by the one process that serves the app over it
@@ -79,6 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     listing.add_argument("--label", help="only pull requests with this label")
     listing.add_argument("--author", help="only pull requests by this user")
     listing.add_argument("--show-sensitive", action="store_true", help="name sensitive pull requests instead of hiding them")
+    listing.add_argument(
+        "--json", action="store_true", dest="as_json",
+        help="print the pull requests as JSON, one object each, for a script to read",
+    )
 
     show = commands.add_parser("show", help="show one pull request in detail")
     show.add_argument("ref", help="owner/repo#number")
@@ -125,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
             return run_read(config, conn, ref=args.ref, everything=args.all, dry_run=args.dry_run, show_case=args.show_case)
         store = StateStore(config.state_dir, config.local_state_dir)
         if args.command == "list":
-            return run_list(conn, config, store, args)
+            return run_list(conn, config, store, args, as_json=args.as_json)
         return run_show(conn, config, store, args)
     except (ConfigError, GitHubError, launcher.LauncherError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -649,10 +653,12 @@ def serve_in_background(config: Config, port: int, background_sync: bool) -> Bac
 
 
 def run_list(
-    conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace, *, now: datetime | None = None
+    conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace, *,
+    as_json: bool = False, now: datetime | None = None,
 ) -> int:
+    """Print the lanes, or with `as_json` the same pull requests as JSON for a script."""
     filters = Filters(
-        group_by=args.group_by,
+        group_by="none" if as_json else args.group_by,    # the JSON is one flat list, in the lanes' own order
         role=args.role,
         repo=args.repo,
         label=args.label,
@@ -662,8 +668,12 @@ def run_list(
     sessions = SessionStore(config.sessions_db_path).by_pr()
     board = build_board(conn, config, store, filters, show_sensitive=args.show_sensitive, sessions=sessions, now=now)
     if not board.last_sync:
-        print("Nothing synced yet. Run `review-docket sync` first.")
+        # Kept off standard output for a script, which is expecting JSON there.
+        print("Nothing synced yet. Run `review-docket sync` first.", file=sys.stderr if as_json else sys.stdout)
         return 1
+    if as_json:
+        print(json.dumps(board_json(board, lane=args.lane), indent=2))
+        return 0
 
     print(f"{board.shown} of {board.total} pull requests, synced {synclog.ago(board.last_sync, datetime.now(timezone.utc))}.")
     for lane in board.lanes:
@@ -697,6 +707,71 @@ def _row_text(row: PrView, indent: str) -> str:
         f"{indent}{row.ref}  {title}  @{row.author or '?'}  {row.updated} ago{waiting}{tail}\n"
         f"{indent}    {row.status.reason}"
     )
+
+
+def board_json(board: Board, *, lane: str | None = None) -> dict:
+    """The board for a script: each pull request once, in the order of the lanes, with where it stands.
+
+    A flat list, where the board itself is lanes of groups and shows a row under every group it
+    belongs to. Rows you snoozed, folded away at the foot of their lane, are here like any other. Times are as GitHub gave
+    them, for the script to work ages out from. A masked pull request has no repository, number,
+    address or title, as in the lanes the command prints.
+    """
+    rows: dict[str, PrView] = {}
+    for each in board.lanes:
+        if lane and each.key != lane:
+            continue
+        for group in (*each.groups, *each.snoozed):
+            for row in group.rows:
+                rows.setdefault(row.id, row)
+    return {
+        "viewer": board.viewer,
+        "last_sync": board.last_sync,
+        "total": board.total,
+        "masked": board.hidden_count,
+        "pull_requests": [_row_json(row) for row in rows.values()],
+    }
+
+
+def _row_json(row: PrView) -> dict:
+    status, session = row.status, row.session
+    return {
+        "id": row.id,
+        "repo": None if row.hidden else row.repo,
+        "number": None if row.hidden else int(row.ref.rpartition("#")[2]),
+        "url": None if row.hidden else row.url,
+        "title": None if row.hidden else row.title,
+        "masked": row.hidden,
+        "author": row.author,
+        "draft": row.is_draft,
+        "labels": list(row.labels),
+        "ci": row.ci,
+        "pinned": row.pinned,
+        "snoozed": row.snoozed,
+        "role": status.role,
+        "lane": status.lane,
+        "reason": status.reason,
+        "confidence": status.confidence,
+        "waiting_on": list(status.waiting_on),
+        "blockers": list(row.blockers),
+        "notes": list(status.notes),
+        # What put it in its lane: a move of yours, Claude's reading ('moved', 'settled' or 'noted'),
+        # and the lane it would otherwise be in, when something took it out of one.
+        "moved_by_you": status.overridden,
+        "reading": status.read,
+        "was": status.was,
+        "since": status.since,
+        "last_activity_at": row.updated_at,
+        "sessions": row.session_count,
+        # The session the row shows, of however many it has.
+        "session": session and {
+            "id": session.id,
+            "state": session.kind,
+            "needs_you": session.needs_you,
+            "is_review": session.reviews,
+            "touched_at": session.touched_at,
+        },
+    }
 
 
 def run_show(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
