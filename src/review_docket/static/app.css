@@ -133,6 +133,7 @@ select {
 /* Names on show is the state to notice, above all before you share the screen: an open eye, outlined, in the
    one saturated color. Masked, the eye is struck through and keeps out of the way. */
 .mask-names[aria-pressed="true"] { color: var(--iris); border-color: var(--iris); }
+/* A notice with a way back, such as Undo once a row has gone: a link-like button inside the notice's words. */
 /* The way to the list of mentions: a picture, as Sync now is, with a count of what is new in the one saturated
    colour. Nothing new, and it has no count, and keeps out of the way like the buttons beside it. */
 .mentions-place { display: contents; }
@@ -274,6 +275,10 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .chip { color: var(--ink-3); text-decoration: none; }
 .chip:hover { color: var(--ink); text-decoration: underline; }
 .chip-label::before { content: "#"; opacity: 0.6; }
+/* Binoculars before the sentence of a row you only watch, neither its author nor a reviewer: 16 pixels, in the
+   quiet gray of the line under it, centered on the words. The pointer on them says why it is on your list. */
+.watching { display: inline-flex; vertical-align: middle; margin: -0.2em 0.35em 0 0; color: var(--ink-3); cursor: help; }
+.watching .icon { width: 16px; height: 16px; }
 
 /* Who a blocked pull request waits on. Set apart at the same place on every row, so
    that running an eye down the lane reads as a list of names. */
@@ -450,6 +455,9 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   border-bottom: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
 }
 .notice[hidden] { display: none; }
+/* Word that something you asked for is done, with a way back (Undo): not a failure, so not in red. */
+.notice.is-done { color: var(--ink); border-bottom-color: var(--rule); }
+.notice .undo { margin-left: 0.6rem; padding: 0.05rem 0.5rem; font-weight: 650; }
 
 /* -------------------------------------------------------- court marker */
 

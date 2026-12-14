@@ -1333,6 +1333,16 @@ class DocketWindow(QMainWindow):
         self.reset_tabs.setIcon(_tabs_reset(words))
         self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
+        quiet = QColor(words)
+        quiet.setAlphaF(0.7)
+        self._draw_watching(quiet)
+
+    def _draw_watching(self, colour: QColor) -> None:
+        """The binoculars for a pull request you only watch: 16 pixels beside words of 14, as on the list's row,
+        and as much bigger as the list's zoom makes the strip's words."""
+        pixels = self.reason.font().pixelSize()
+        side = round(pixels * 16 / 14) if pixels > 0 else 16
+        self.watching.setPixmap(_binoculars(colour).pixmap(QSize(side, side), self.devicePixelRatioF()))
 
     def _list_bar_said(self, said) -> None:
         """Take the list's page's word for its top bar: its height in its own pixels, and its colours.
@@ -1424,9 +1434,12 @@ class DocketWindow(QMainWindow):
             value = (status or {}).get(name)
             return value if isinstance(value, str) else ""
 
-        self.status = {name: said(name) for name in ("reason", "said")} if status else None
+        self.status = {name: said(name) for name in ("reason", "said", "watching")} if status else None
         self.reason.setText(said("reason"))
         self.times.setText(said("said"))
+        watching = said("watching")
+        self.watching.setVisible(bool(watching))
+        self.watching.setToolTip(f"Watching. {watching}" if watching else "")
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one in the GitHub panel."""
@@ -1540,6 +1553,11 @@ class DocketWindow(QMainWindow):
         # Where the pull request on show stands, in bold, then how long it has waited and since anyone acted, in
         # words: what its row in the list says, so the strip says it with the list put away. Squeezed, the first is
         # cut short before the second.
+        # Binoculars before it for a pull request you only watch, as before the row's sentence in the list.
+        self.watching = QLabel()
+        self.watching.setContentsMargins(0, 0, 6, 0)
+        self.watching.hide()
+        row.addWidget(self.watching)
         self.reason = Elided()
         font = self.reason.font()
         font.setBold(True)
@@ -1978,6 +1996,27 @@ def _sidebar(colour: QColor) -> QIcon:
     painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.drawRoundedRect(QRect(6, 10, 52, 44), 7, 7)                 # the window
     painter.drawLine(QPointF(26, 12), QPointF(26, 52))                  # where the pane ends
+    painter.end()
+    return QIcon(picture)
+
+
+def _binoculars(colour: QColor) -> QIcon:
+    """Binoculars, as the list draws them before the sentence of a pull request you only watch: two lenses a little
+    above the middle, the barrels above them, and the bridge between. Drawn on the list's 16-unit grid, four times
+    over, in the colour given."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(side / 16, side / 16)
+    painter.setPen(QPen(colour, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for middle in (4.25, 11.75):
+        painter.drawEllipse(QPointF(middle, 9.25), 2.75, 2.75)
+    painter.drawPolyline(QPolygonF([QPointF(1.6, 8.7), QPointF(3.1, 2.75), QPointF(5.6, 2.75), QPointF(7, 8.6)]))
+    painter.drawPolyline(QPolygonF([QPointF(14.4, 8.7), QPointF(12.9, 2.75), QPointF(10.4, 2.75), QPointF(9, 8.6)]))
+    painter.drawLine(QPointF(6.3, 5.75), QPointF(9.7, 5.75))
     painter.end()
     return QIcon(picture)
 

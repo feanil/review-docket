@@ -50,6 +50,22 @@ EVENT_WORDS = {
     "closed": "closed it",
     "reopened": "reopened it",
 }
+# Why a pull request you track by hand would stay on your list if you stopped: the other reasons it is tracked,
+# most telling first, as the lane marker's menu says them.
+KEPT_BY = (
+    ("authored", "you opened it"),
+    ("review_requested", "your review is requested"),
+    ("engaged", "you have reviewed or commented on it"),
+    ("watched_repo", "you watch its repository"),
+    ("watched_epic", "you watch an epic it is under"),
+)
+# Why a pull request you only watch is on your list, for the pointer on the binoculars before its sentence: the
+# first of these that holds. You are neither its author nor one of its reviewers.
+WATCHED_BY = (
+    ("followed", "You track it by hand, from the list of mentions."),
+    ("watched_repo", "You watch its repository."),
+    ("watched_epic", "You watch an epic it is under."),
+)
 REVIEW_WORDS = {
     "APPROVED": "approved",
     "CHANGES_REQUESTED": "requested changes",
@@ -140,6 +156,11 @@ class PrView:
     # The security advisory whose private fork it is in. As much a secret as the repository's
     # name: nothing may show it while the row is hidden.
     advisory: grouping.Advisory | None = None
+    followed: bool = False                # you track it by hand, from the list of mentions
+    # Why it is on your list when you only watch it, neither its author nor a reviewer: said by the binoculars
+    # before its sentence. Empty for any other row.
+    watching: str = ""
+    kept_by: str = ""                     # what keeps it on your list besides that, in words: "you opened it"
 
     @property
     def lane(self) -> str:
@@ -354,6 +375,9 @@ def _load_views(
         row = pr_facts.row
         hidden = bool(row["is_sensitive"]) and not show_sensitive
         choice = choices.get(f"{row['repo']}#{row['number']}".lower(), PrState())
+        reasons = set(json.loads(row["tracked_because"] or "[]"))
+        if reasons == {"followed"} and not choice.followed:
+            continue          # you have just stopped tracking it by hand: it goes now, not at the next sync
         session_views = [
             describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())
         ]
@@ -404,6 +428,12 @@ def _load_views(
             cost_detail=cost_detail,
             blockers=status.blockers if status.lane == "blocked" else (),
             advisory=grouping.advisory_of(row["repo"]),
+            followed=choice.followed,
+            kept_by=next((words for reason, words in KEPT_BY if reason in reasons), ""),
+            watching=(
+                next((words for reason, words in WATCHED_BY if reason in reasons), "You are neither its author nor a reviewer.")
+                if status.role == "watching" else ""
+            ),
         )
     return views, groups
 
@@ -765,7 +795,9 @@ def build_detail(
         stack=stack,
         threads=threads,
         events=events,
-        tracked_because=json.loads(row["tracked_because"] or "[]"),
+        tracked_because=[
+            "tracked by hand" if reason == "followed" else reason for reason in json.loads(row["tracked_because"] or "[]")
+        ],
         sessions=[describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())],
         launch=launch_options(config),
         reading=_reading_view(conn, config, view, bool(row["is_sensitive"]), now),

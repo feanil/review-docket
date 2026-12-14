@@ -362,3 +362,14 @@ def test_what_is_not_on_your_list_opens_in_your_browser_from_the_desktop_window(
     outside = MENTIONS.split("function openOutside(href) {")[1].split("\n  }\n")[0]
     assert 'if (inDesktop) askWindow("browser", { url: address });' in outside
     assert "else openBeside(address, BESIDE);" in outside
+
+
+def test_stopping_tracking_a_row_offers_an_undo_that_sends_the_form_back_the_other_way():
+    submit = SCRIPT.split('document.addEventListener("submit", async (event) => {')[1].split("\n  });\n")[0]
+    assert "if (form.dataset.undo) offerUndo(form);" in submit
+    undo = SCRIPT.split("function offerUndo(form) {")[1].split("\n  }\n")[0]
+    assert 'back.set(name, value === "0" ? "1" : "0")' in undo
+    assert "notice.replaceChildren(form.dataset.undo, undo);" in undo     # words as text, never as markup
+    assert 'notice.classList.add("is-done");' in undo
+    say = SCRIPT.split("function say(text) {")[1].split("\n  }\n")[0]
+    assert 'notice.classList.remove("is-done");' in say                  # a failure after it is in red again

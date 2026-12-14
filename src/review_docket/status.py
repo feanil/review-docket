@@ -647,8 +647,8 @@ def _not_started_as_reviewer(c: _Context, notes: tuple[str, ...]) -> Status:
             "not_started", "", f"{asked}; you have not started.{draft}",
             waiting_on=("you",), since=latest.at if latest else None, notes=notes,
         )
-    reason = "You follow this, and nobody has asked for your review."
-    return Status("not_started", "", reason, notes=notes)
+    # That you only watch it, the row's binoculars say before this.
+    return Status("not_started", "", "Nobody has asked for your review.", notes=notes)
 
 
 def _after_my_approval(c: _Context, pushed: bool, what: str, notes: tuple[str, ...]) -> Status:

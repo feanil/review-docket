@@ -1,4 +1,4 @@
-{% from "_parts.html" import court %}
+{% from "_parts.html" import court, icon %}
 {% set view = detail.view %}
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}" data-changes="{{ changes }}">
@@ -10,7 +10,7 @@
   <section class="standing" aria-label="Where it stands">
     <p class="standing-lane">{{ court(view.lane) }}{{ detail.lanes[view.lane] }}{% if status.overridden %} <span class="tag">{{ "snoozed by you" if view.lane == "snoozed" else "moved by you" }}</span>{% elif status.read == "moved" %} <span class="tag tag-read">Claude's reading</span>{% endif %}{% if status.confidence == "low" %} <span class="tag tag-unsure">unsure</span>{% endif %}</p>
     {% if view.blockers %}<p class="blockers" aria-label="Blocked on"><span class="blockers-label">Waiting on</span>{% for name in view.blockers %}<strong class="blocker">{{ name }}</strong>{% endfor %}</p>{% endif %}
-    <p class="standing-reason">{{ status.reason }}</p>
+    <p class="standing-reason">{% if view.watching %}<span class="watching" role="img" aria-label="Watching" title="Watching. {{ view.watching }}">{{ icon("binoculars") }}</span>{% endif %}{{ status.reason }}</p>
     {% if status.evidence %}
     <ul class="evidence">
       {% for item in status.evidence %}

@@ -107,7 +107,8 @@ Fill in the rest of the answer like this:
 - reason: what the person you are reading for needs to know, saying who said or did
   what. Two sentences at most, about thirty words; it is shown in a dense list. Address
   them as "you". Leave out what they can already see from the pull request's status, and
-  do not mention the rules or the dashboard.
+  do not mention the rules or the dashboard. Do not say that they only follow it, or that
+  nobody has asked for their review: the dashboard marks that already.
 - evidence: the numbers of the items your reading rests on, most telling first, three
   at most. Leave it empty if nothing in particular shows it.
 """

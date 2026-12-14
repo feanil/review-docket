@@ -219,10 +219,17 @@ def test_the_days_the_list_covers_are_checked():
 # ------------------------------------------------------------------- the list
 
 
-def an_app(tmp_path, github=None, **settings):
-    """The app over a cache holding one tracked pull request and mentions of you in it and three other places."""
+def an_app(tmp_path, github=None, followed=(), **settings):
+    """The app over a cache holding one tracked pull request and mentions of you in it and three other places.
+
+    `followed` holds pull requests you track by hand, each (number, the searches that find it as well).
+    """
     config = parse_config({"sensitive": {"repos": ["*-ghsa-*"]}, **settings}, base_dir=tmp_path)
     github = github or FakeGitHub()
+    store = StateStore(config.state_dir, config.local_state_dir)
+    for number, found_by in followed:
+        github.add_pr(pr_node(f"PR{number}", CORE, number, title=f"Followed {number}"), *found_by)
+        store.set_followed(CORE, number, sensitive=False, followed=True)
     github.add_pr(pr_node("PR1", CORE, 1, title="Tracked one"), "review-requested:@me")
     github.add_mention_thread(thread_node("PR1", CORE, 1, comments=[comment_node("C1", "bob", "@me in the tracked one", "2026-12-10T08:00:00Z")]))
     github.add_mention_thread(thread_node(
@@ -398,3 +405,70 @@ def test_a_sync_can_be_queued_behind_one_that_is_running_but_only_once(tmp_path)
     while (len(ran) < 2 or manager.snapshot(None)["running"]) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert len(ran) == 2 and not manager.snapshot(None)["running"]
+
+
+# ------------------------------------------------- tracking by hand, from the list
+
+
+def board_row(html, pr_id):
+    return html.split(f'data-id="{pr_id}"', 1)[1].split("</article>", 1)[0]
+
+
+def test_a_row_tracked_by_hand_says_so_and_its_lane_marker_can_take_it_off_at_once(tmp_path):
+    client, config, _, started = an_app(tmp_path, followed=[(6, ())])
+    page = client.get("/").text
+    row = board_row(page, "PR6")
+    assert '<p class="reason"><span class="watching" role="img" aria-label="Watching" title="Watching. You track it by hand' in row
+    assert 'action="/pr/PR6/track" data-async data-syncs data-undo="Stopped tracking openedx/openedx-core#6."' in row
+    assert ">Stop tracking</button>" in row and "It stays on your list" not in row
+    assert 'class="watching"' not in board_row(page, "PR1") and "/pr/PR1/track" not in board_row(page, "PR1")
+    assert "tracked by hand" in client.get("/pr/PR6?partial=1").text      # in the details' "Tracked because"
+
+    assert client.post("/pr/PR6/track", data={"followed": "0"}, headers=FETCH).status_code == 204
+    assert StateStore(config.state_dir, config.local_state_dir).followed() == [] and started == [True]
+    assert 'data-id="PR6"' not in client.get("/").text            # gone now, not at the next sync
+
+    # Undo: the same form, the other way round.
+    assert client.post("/pr/PR6/track", data={"followed": "1"}, headers=FETCH).status_code == 204
+    assert 'data-id="PR6"' in client.get("/").text and len(started) == 2
+    assert client.post("/pr/nothing/track", data={"followed": "1"}, headers=FETCH).status_code == 404
+
+
+def test_a_row_something_else_keeps_says_so_and_stays(tmp_path):
+    client, *_ = an_app(tmp_path, followed=[(7, ("commenter:@me",))])
+    row = board_row(client.get("/").text, "PR7")
+    assert ">Stop tracking by hand</button>" in row and "data-undo" not in row
+    assert "It stays on your list: you have reviewed or commented on it." in row
+
+    client.post("/pr/PR7/track", data={"followed": "0"}, headers=FETCH)
+    row = board_row(client.get("/").text, "PR7")
+    assert 'class="watching"' not in row and "/pr/PR7/track" not in row
+
+
+def test_the_list_of_mentions_agrees_that_a_row_you_stopped_tracking_has_gone(tmp_path):
+    client, *_ = an_app(tmp_path, followed=[(2, ())])
+    assert "data-show-in-list" in row_of(client.get("/mentions?partial=1").text, "PR2")
+    client.post("/pr/PR2/track", data={"followed": "0"}, headers=FETCH)
+    row = row_of(client.get("/mentions?partial=1").text, "PR2")
+    assert "data-show-in-list" not in row and "/mentions/PR2/track" in row
+
+
+def test_a_row_you_only_watch_has_binoculars_before_its_sentence_and_says_why(tmp_path):
+    client, *_ = an_app(tmp_path, followed=[(6, ())], track={"watch_repos": ["openedx/watched"]})
+    page = client.get("/").text
+    assert 'title="Watching. You track it by hand, from the list of mentions."' in board_row(page, "PR6")
+    assert "icon-binoculars" in board_row(page, "PR6") and "icon-binoculars" not in board_row(page, "PR1")
+    # The binoculars say you only watch it, so its sentence does not say so again.
+    assert "</span>Nobody has asked for your review.</p>" in board_row(page, "PR6") and "follow" not in board_row(page, "PR6").split('class="reason"')[1].split("</p>")[0].split("</span>")[-1]
+    # The details say so too, and so does the status the desktop window's strip shows.
+    assert 'class="standing-reason"><span class="watching"' in client.get("/pr/PR6?partial=1").text
+    assert client.get("/pr/PR6/status").json()["watching"] == "You track it by hand, from the list of mentions."
+    assert client.get("/pr/PR1/status").json()["watching"] == ""
+
+
+def test_a_row_from_a_watched_repository_says_that_is_why(tmp_path):
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR8", "openedx/watched", 8, title="In a watched repository"), "repo:openedx/watched")
+    client, *_ = an_app(tmp_path, github=github, track={"watch_repos": ["openedx/watched"]})
+    row = board_row(client.get("/").text, "PR8")
+    assert 'title="Watching. You watch its repository."' in row and "/pr/PR8/track" not in row

@@ -443,6 +443,7 @@
     if (!done) return;
     form.closest(".move-menu")?.removeAttribute("open");     // moved: the list of lanes has done its work
     if (form.matches("[data-syncs]")) watchSync(true);     // the server started a sync: follow it, and redraw when done
+    if (form.dataset.undo) offerUndo(form);
     // A form marked quiet changes nothing the page shows by itself (it opens another app).
     if (!form.matches("[data-quiet]")) {
       await refreshBoard();
@@ -476,6 +477,45 @@
 
   let noticeTimer = null;
 
+  // Say that something you did has happened, with a way to undo it for a while: the same form, sent with each of
+  // its "0"s and "1"s the other way round. Stopping tracking a row by hand takes it off the list at once, so the
+  // way back is here.
+  function offerUndo(form) {
+    if (!notice) return;
+    clearTimeout(noticeTimer);
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "undo";
+    undo.textContent = "Undo";
+    undo.addEventListener("click", async () => {
+      const back = new URLSearchParams(new FormData(form));
+      for (const [name, value] of [...back]) if (value === "0" || value === "1") back.set(name, value === "0" ? "1" : "0");
+      say("");
+      let response;
+      try {
+        response = await fetch(form.action, {
+          method: "POST",
+          headers: { "X-Requested-With": "fetch", "Content-Type": "application/x-www-form-urlencoded" },
+          body: back,
+        });
+      } catch {
+        say("Could not reach the app. Is it still running?");
+        return;
+      }
+      if (!response.ok) {
+        say((await response.text()).slice(0, 600) || `The server answered ${response.status}.`);
+        return;
+      }
+      watchSync(true);
+      await refreshBoard();
+      if (inDesktop) askWindow("changed");
+    });
+    notice.replaceChildren(form.dataset.undo, undo);
+    notice.classList.add("is-done");
+    notice.hidden = false;
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 12000);
+  }
+
   function say(text) {
     if (mentionsDialog?.open) {
       mentionsError.textContent = text;
@@ -484,6 +524,7 @@
     }
     if (!notice) return;
     clearTimeout(noticeTimer);
+    notice.classList.remove("is-done");
     notice.textContent = text;
     notice.hidden = !text;
     if (text) noticeTimer = setTimeout(() => { notice.hidden = true; }, 12000);

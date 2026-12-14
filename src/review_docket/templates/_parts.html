@@ -9,7 +9,9 @@
 
 {# A row's lane marker, as the button that moves it to another lane: it opens the list of lanes, hung from
    its left. The lane it is in is marked and not offered. Snoozed is left to the snooze button. A lane you
-   chose can be handed back to the rules. "m" opens the list for the selected row. #}
+   chose can be handed back to the rules. A pull request you track by hand, from the list of mentions, can be
+   taken off it here: it goes at once, with a way to undo that, unless something else keeps it on your list.
+   "m" opens the list for the selected row. #}
 {% macro move_menu(row) -%}
 {% set here = lane_titles[row.lane] %}
 <details class="move-menu">
@@ -32,6 +34,13 @@
     </form>
     {% endif %}
     <p class="move-note">A lane you choose holds until someone next acts on the pull request.</p>
+    {% if row.followed %}
+    <form method="post" action="/pr/{{ row.id }}/track" data-async data-syncs{% if not row.kept_by %} data-undo="Stopped tracking {{ 'a sensitive pull request' if row.hidden else row.ref }}."{% endif %}>
+      <input type="hidden" name="followed" value="0">
+      <button type="submit" class="choice choice-more" title="{% if row.kept_by %}Stop tracking it by hand. It stays on your list: {{ row.kept_by }}.{% else %}Take it off your list. You tracked it by hand, and nothing else puts it there.{% endif %}">Stop tracking{% if row.kept_by %} by hand{% endif %}</button>
+    </form>
+    {% if row.kept_by %}<p class="move-note">It stays on your list: {{ row.kept_by }}.</p>{% endif %}
+    {% endif %}
   </div>
 </details>
 {%- endmacro %}
@@ -59,6 +68,10 @@
 <path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5 11.5 10"/>
 {%- elif name == "collapse-all" -%}
 <path d="M4.5 2.5 8 6 11.5 2.5M4.5 13.5 8 10 11.5 13.5"/>
+{#- Binoculars, for a pull request you only watch: two lenses, the barrels above them, and the bridge between. The
+    lenses, which the eye takes for the whole, sit a little above the middle, so that it looks level with words. -#}
+{%- elif name == "binoculars" -%}
+<circle cx="4.25" cy="9.25" r="2.75"/><circle cx="11.75" cy="9.25" r="2.75"/><path d="M1.6 8.7 3.1 2.75h2.5L7 8.6M14.4 8.7 12.9 2.75h-2.5L9 8.6M6.3 5.75h3.4"/>
 {#- An at sign, for the list of mentions of you. -#}
 {%- elif name == "mention" -%}
 <circle cx="8" cy="8" r="2.5"/><path d="M10.5 5.5V9a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.14 4.6"/>
@@ -222,7 +235,7 @@
       {% for note in row.status.notes if not note.startswith("checks ") %}<span class="tag{% if note == 'merge conflicts' %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}
     </p>
     {% if row.blockers %}<p class="blockers" aria-label="Blocked on"><span class="blockers-label">Waiting on</span>{% for name in row.blockers %}<strong class="blocker">{{ name }}</strong>{% endfor %}</p>{% endif %}
-    <p class="reason">{{ row.status.reason }}{% if row.status.confidence == "low" %} <span class="tag tag-unsure" title="The rules cannot tell whether the author is finished.">unsure</span>{% endif %}{% if row.status.read %} <span class="tag tag-read" title="{% if row.status.read == 'moved' %}Claude's reading of the conversation decided this lane.{% elif row.status.read == 'settled' %}Claude's reading settled a case the rules were unsure of.{% else %}From Claude's reading of the conversation. The lane is the rules' own.{% endif %}{% if not row.hidden %} The rules alone say: {{ row.status.rules_reason }}{% endif %}">Claude's reading</span>{% endif %}</p>
+    <p class="reason">{% if row.watching %}<span class="watching" role="img" aria-label="Watching" title="Watching. {{ row.watching }}">{{ icon("binoculars") }}</span>{% endif %}{{ row.status.reason }}{% if row.status.confidence == "low" %} <span class="tag tag-unsure" title="The rules cannot tell whether the author is finished.">unsure</span>{% endif %}{% if row.status.read %} <span class="tag tag-read" title="{% if row.status.read == 'moved' %}Claude's reading of the conversation decided this lane.{% elif row.status.read == 'settled' %}Claude's reading settled a case the rules were unsure of.{% else %}From Claude's reading of the conversation. The lane is the rules' own.{% endif %}{% if not row.hidden %} The rules alone say: {{ row.status.rules_reason }}{% endif %}">Claude's reading</span>{% endif %}</p>
     <p class="sub">
       <span class="ref">{{ row.ref }}</span>
       {% if row.author %}<a class="chip" href="{{ link(author=row.author) }}">@{{ row.author }}</a>{% endif %}

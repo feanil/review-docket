@@ -13,6 +13,7 @@ are left out.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Sequence
@@ -242,8 +243,13 @@ def build_mentions(
     viewer = viewer[0] if viewer else ""
     seen = store.mentions_seen_at() or ""
     since = window_start(config, now)
-    on_list = {row[0] for row in conn.execute("SELECT id FROM pull_requests WHERE tracked = 1 AND state = 'OPEN'")}
     choices = store.all()
+    # On your list as the list shows it: one you have just stopped tracking by hand has gone from it already.
+    on_list = set()
+    for row in conn.execute("SELECT id, repo, number, tracked_because FROM pull_requests WHERE tracked = 1 AND state = 'OPEN'"):
+        choice = choices.get(f"{row['repo']}#{row['number']}".lower())
+        if json.loads(row["tracked_because"] or "[]") != ["followed"] or (choice and choice.followed):
+            on_list.add(row["id"])
     requested = set(requested)
     threads = {row["id"]: row for row in conn.execute("SELECT * FROM mention_threads")}
     by_thread: dict[str, list[sqlite3.Row]] = {}

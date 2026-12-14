@@ -2472,6 +2472,14 @@ def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, 
         assert on_screen(window.times).endswith("…") and window.times.toolTip() == standing["said"]
         assert window.times.geometry().right() <= strip.width()
 
+        # Binoculars only for a pull request you only watch, saying why when the pointer rests on them.
+        assert window.watching.isHidden()
+        window._show_status({**standing, "watching": "You watch its repository."})
+        assert not window.watching.isHidden() and window.watching.toolTip() == "Watching. You watch its repository."
+        assert window.watching.pixmap().deviceIndependentSize().width() >= 16
+        window._show_status(standing)
+        assert window.watching.isHidden()
+
         # Going to another pull request clears the strip until the server answers for it, and nothing at all
         # with nothing on show. Damaged or missing words say nothing rather than something wrong.
         window.close_row()

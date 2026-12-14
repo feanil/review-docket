@@ -56,7 +56,8 @@ back if you close the last pull request beside it, since there would be nothing 
 still see it with the list put away: in bold, why it is where it is ("You started a review
 4 days ago and have not submitted it."), and then in words how long it has waited and when
 anyone last acted ("Waiting on you for 4 days, last updated 3 days ago"). With little room
-the first is cut short before the second; rest the pointer on either for all of it. It asks
+the first is cut short before the second; rest the pointer on either for all of it. A pull
+request you only watch has binoculars before the first, as its row does. It asks
 the app again every 30 seconds, and whenever a page in the window changes something, such
 as a lane moved in the details.
 
@@ -174,6 +175,19 @@ with its marker; the lane it is in is marked "where it is". Choose one and the r
 there. Snoozed is not in the list: the snooze button is that. A lane you choose holds until someone next acts on the pull request, and while it
 does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
 
+**To take off a pull request you track by hand** (with Track, from the list of mentions),
+choose **Stop tracking** at the foot of the same list. The row goes at once, and the notice
+under the top bar offers **Undo** for a few seconds. If something else also puts the pull request on
+your list (you have commented on it, say), the list says so, offers **Stop tracking by
+hand**, and the row stays. A pull request on your list only because you watch its
+repository or epic is taken off in the configuration file, not here.
+
+**Binoculars before a row's sentence** mean you only watch it: you are neither its author
+nor one of its reviewers, and it is on your list because you track it by hand, or watch its
+repository or an epic it is under. Rest the pointer on them to see which. They are there
+whatever the sentence says, so a lane can be scanned for them, and the rail's **Watching**,
+under "Your part", lists just those rows.
+
 ## Mentions of you
 
 The lanes are for the review cycle, so they leave out much of where people ask for you: an
@@ -214,8 +228,8 @@ out, so a reply that quotes an old mention does not count it again.
 
 - **Track** follows it on your list without telling GitHub anything. It joins the list
   with a sync that starts at once, in whatever lane the rules give a pull request you
-  watch, and stays while it is open. **Stop tracking**, on its row in the list of mentions, takes it
-  off again, unless something else puts it there.
+  watch, and stays while it is open. **Stop tracking**, on its row in the list of mentions
+  or in its lane marker's list, takes it off again, unless something else puts it there.
 - **I'll review** asks GitHub to add you as a reviewer, as the Reviewers box on its
   page would. The author can see that you did, and it joins your list as a request for
   your review. It is offered only where you may ask for reviews (triage access or more),

@@ -416,3 +416,10 @@ def test_readings_go_when_their_pull_request_is_purged(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM pr_verdicts").fetchone()[0] == 3
     conn.execute("DELETE FROM pull_requests WHERE id = 'PR4'")
     assert conn.execute("SELECT COUNT(*) FROM pr_verdicts").fetchone()[0] == 2
+
+
+def test_claude_is_told_not_to_repeat_that_you_only_follow_a_pull_request():
+    """A reading once ended "You only follow this PR.", which the row's binoculars already say."""
+    from review_docket.ai import SYSTEM_PROMPT
+
+    assert "Do not say that they only follow it" in " ".join(SYSTEM_PROMPT.split())

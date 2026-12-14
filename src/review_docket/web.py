@@ -528,6 +528,8 @@ def create_app(
         return JSONResponse({
             "tracked": True, "lane": view.lane, "lane_title": LANE_TITLES[view.lane], "reason": view.status.reason,
             "times": short, "said": said, "review": review, "github": safe_url(data.row["url"]) or "",
+            # Why it is on your list, when you only watch it: the strip shows binoculars, as the row does.
+            "watching": view.watching,
         })
 
     def picker(request: Request, pr_id: str, current: str) -> dict:
@@ -1002,6 +1004,25 @@ def create_app(
         followed = (await _form(request)).get("followed", "1") == "1"
         row = open_pull(thread_id) if followed else mention_thread(thread_id)
         if row is None:
+            return PlainTextResponse("Only an open pull request can be tracked.", status_code=404)
+        store.set_followed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), followed=followed)
+        manager.start(again=True)
+        return _done(request)
+
+    @app.post("/pr/{pr_id}/track")
+    async def track_pull(request: Request, pr_id: str):
+        """Track a pull request by hand, or stop: the lane marker's list on a row, and its Undo.
+
+        Stopping takes the row off the list at once, unless something else keeps it there; the sync that starts
+        brings the cache up to date. Tracking again needs it open.
+        """
+        followed = (await _form(request)).get("followed") == "1"
+        conn = open_db()
+        try:
+            row = conn.execute("SELECT repo, number, is_sensitive, state FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+        finally:
+            conn.close()
+        if row is None or followed and row["state"] != "OPEN":
             return PlainTextResponse("Only an open pull request can be tracked.", status_code=404)
         store.set_followed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), followed=followed)
         manager.start(again=True)
