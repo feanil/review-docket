@@ -1,8 +1,4 @@
-# Check that a pull request's commit messages follow OEP-51, Open edX's conventional commits:
-# https://docs.openedx.org/projects/openedx-proposals/en/latest/best-practices/oep-0051-bp-conventional-commits.html
-#
-# This uses the workflow every Open edX repository uses, which takes its rules from edx-lint.
-# It is pinned to a commit of openedx/.github rather than following its master branch.
+# Check that a pull request's commit messages follow the rules in commitlint.config.mjs.
 
 name: Lint Commit Messages
 
@@ -11,7 +7,16 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read       # the action reads the pull request's commits through the API
 
 jobs:
   commitlint:
-    uses: openedx/.github/.github/workflows/commitlint.yml@ccf9500c5d7e71a391d0689ffc0d46477615f88f # master on 2026-12-13
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the commit messages
+        uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6.2.1

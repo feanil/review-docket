@@ -11,11 +11,12 @@ desktop window's tests are skipped unless the `desktop` extra is installed
 (`uv sync --extra desktop`). Ruff checks a fixed set of rules, listed in
 `pyproject.toml`, so that a newer ruff does not bring new ones with it.
 
-Commit messages follow [OEP-51](https://docs.openedx.org/projects/openedx-proposals/en/latest/best-practices/oep-0051-bp-conventional-commits.html),
-Open edX's conventional commits: `feat: …`, `fix: …`, `docs: …` and the rest. On GitHub,
-CI runs ruff and the tests on Python 3.11 to 3.14 (`.github/workflows/ci.yml`), and checks
-a pull request's commit messages with the workflow every Open edX repository uses
-(`.github/workflows/commitlint.yml`).
+Commit messages are [conventional commits](https://www.conventionalcommits.org): a type,
+then what the commit does, as in `fix: keep the wait when you begin a review`, with a body
+that says why. The types are `feat`, `fix`, `perf`, `docs`, `test`, `build`, `refactor`,
+`style`, `chore`, `revert` and `temp`; `commitlint.config.mjs` has the rules. On GitHub, CI
+runs ruff and the tests on Python 3.11 to 3.14 (`.github/workflows/ci.yml`), and commitlint
+checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 
 | Module | Job |
 |---|---|
