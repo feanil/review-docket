@@ -5,8 +5,12 @@
 `review-docket app` opens Review Docket as a window of its own. It opens with the list
 alone; choose a row's title (or press `Enter` on the row) and that pull request opens on the
 right, and its row is selected. Drag the divider to give either side more room; the window
-remembers its size and the divider's place. Close the last pull request on the right
-(Ctrl+W) and the list has the window to itself again.
+remembers its size and the divider's place. The list keeps the width you left it at, so if
+the window opens narrower than it was then (put back from maximized, say, or narrowed while
+the list had it to itself), the first pull request you open widens it again, as far as the
+screen allows, to give the panels their room. A maximized or full-screen window is left as
+it is. Close the last pull request on the right (Ctrl+W) and the list has the window to
+itself again.
 
 **Each pull request has three panels of its own** on the right, as tabs of one place to
 begin with, in this order, with GitHub in front:

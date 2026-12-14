@@ -417,6 +417,84 @@ def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_once_n
 
 
 @needs_qt
+def test_the_first_pull_request_widens_a_window_left_too_narrow_for_the_divider(qt, tmp_path):
+    """The list keeps the width it was left at, so a window narrower than the two had together would squeeze the panels.
+
+    The first time they come, the window grows to fit them. After that, its size is yours.
+    """
+    window = a_window(tmp_path)
+    try:
+        handle = window.splitter.handleWidth()
+        room = window.screen().availableGeometry()       # the small screen that Qt pretends to have here
+        window.move(room.topLeft())
+        window.resize(500, 400)
+        window._sizes = [200, 450]                       # placed while the window was wider: maximized, say
+        window.show()
+        qt.processEvents()
+        assert window.width() == 500                     # the list alone asks for no more
+        window.show_row("PR1")
+        qt.processEvents()
+        assert (window.width(), window.height()) == (200 + handle + 450, 400)
+        assert window.splitter.sizes() == [200, 450] and window.frameGeometry().left() == room.left()
+
+        # Only the first time: a window made narrower afterwards is left so.
+        window.close_row()
+        window.resize(500, 400)
+        qt.processEvents()
+        window.show_row("PR2")
+        qt.processEvents()
+        assert window.width() == 500 and window.splitter.sizes()[0] == 200
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_window_widened_for_the_panels_stays_on_its_screen(qt, tmp_path):
+    room = None
+    # Room to grow, but not to the right: it goes left as well. Then not room enough: it takes the screen's width.
+    for name, left, width, sizes in (("left", 400, 300, [100, 400]), ("most", 100, 500, [300, 2000])):
+        window = a_window(tmp_path / name)
+        try:
+            room = window.screen().availableGeometry()
+            window.resize(width, 400)
+            window.move(room.left() + left, room.top())
+            window._sizes = sizes
+            window.show()
+            qt.processEvents()
+            window.show_row("PR1")
+            qt.processEvents()
+            frame = window.frameGeometry()
+            assert frame.right() == room.right() and frame.left() >= room.left(), name
+            assert window.splitter.sizes()[0] == sizes[0], name      # the list keeps its width
+        finally:
+            window.close()
+            window.release()
+    assert frame.width() == room.width()                 # the last could not have all it asked for
+
+
+@needs_qt
+def test_a_maximized_or_full_screen_window_is_not_resized_for_the_panels(qt, tmp_path):
+    from PySide6.QtCore import Qt
+
+    for state in (Qt.WindowState.WindowMaximized, Qt.WindowState.WindowFullScreen):
+        window = a_window(tmp_path / state.name)
+        try:
+            window.resize(500, 400)
+            window._sizes = [300, 2000]
+            window.setWindowState(state)
+            window.show()
+            qt.processEvents()
+            size = window.size()
+            window.show_row("PR1")
+            qt.processEvents()
+            assert window.windowState() == state and window.size() == size, state.name
+        finally:
+            window.close()
+            window.release()
+
+
+@needs_qt
 def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_panel_that_is_put_away(qt, tmp_path):
     """The list's keys work from the start. Qt's own choice was the address in the strip."""
     window = a_window(tmp_path)

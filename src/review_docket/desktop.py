@@ -427,6 +427,7 @@ class DocketWindow(QMainWindow):
         self._list_bar: dict | None = None
         # The divider's place while the list and the panels were both on show: before either was put away.
         self._sizes: list[int] | None = None
+        self._widened = False              # set once the panels have first come beside the list: see _widen_for_panels
         self._told_panels: list[str] = []               # the panels the list was last told you can see
         self.setWindowTitle(APP_NAME)
 
@@ -739,6 +740,7 @@ class DocketWindow(QMainWindow):
         if wanted:
             self.beside.setHidden(False)
             if self._sizes and not self.list.isHidden():
+                self._widen_for_panels()
                 self.splitter.setSizes(self._sizes)
             return
         if not self.list.isHidden() and self.isVisible():
@@ -747,6 +749,33 @@ class DocketWindow(QMainWindow):
         if self.list.isHidden():
             self.list.setHidden(False)
             self._refresh_list_toggle()
+
+    def _widen_for_panels(self) -> None:
+        """Widen the window, the first time the panels come beside the list, to give them the room they last had.
+
+        The list keeps the width it was left at beside the panels, and the panels take what is left
+        over. A window that opens narrower than it was when the divider was last placed, put back from
+        being maximized, say, or narrowed while the list had it to itself, would leave them a sliver.
+        So the first time they come in a run, the window grows to the width the two had together, as
+        far as its screen allows: to the right, and to the left as well if there is no more room on
+        the right. A window that is maximized or full screen is left as it is, and so is one that is
+        wide enough already. After that, the window's size is yours.
+        """
+        if self._widened or not self.isVisible():
+            return
+        self._widened = True
+        if self.isMaximized() or self.isFullScreen() or not self._sizes:
+            return
+        short = sum(self._sizes) + self.splitter.handleWidth() - self.splitter.width()
+        frame = self.frameGeometry()
+        border = frame.width() - self.width()                    # the window manager's frame, if it has one
+        room = self.screen().availableGeometry()
+        width = min(self.width() + short, room.width() - border)
+        if width <= self.width():
+            return
+        self.resize(width, self.height())
+        if frame.left() + width + border > room.right() + 1:
+            self.move(max(room.left(), room.right() + 1 - width - border), frame.top())
 
     def _fill(self) -> None:
         """Have each panel hold its pane of what is on show, made now for one you can see that has none yet.
@@ -1751,11 +1780,16 @@ class DocketWindow(QMainWindow):
         if not (sizes and len(sizes) == 2 and min(sizes) > 0 and self.restoreGeometry(geometry)):
             screen = QApplication.primaryScreen().availableGeometry()
             self.resize(int(screen.width() * 0.92), int(screen.height() * 0.9))
-            sizes = [int(self.width() * LIST_SHARE), int(self.width() * (1 - LIST_SHARE))]
+            sizes = self.divided(self.width())
         # Where the divider goes once something is beside the list. Until then the list has the window to itself,
         # and so it is never put away to begin with, whatever it was left as.
         self._sizes = sizes
         self.splitter.setSizes(sizes)
+
+    def divided(self, width: int) -> list[int]:
+        """Where the divider goes in a window this wide until it is moved: the list's share of it, and the panels the rest."""
+        across = width - self.splitter.handleWidth()
+        return [round(across * LIST_SHARE), across - round(across * LIST_SHARE)]
 
     def _save_state(self, *, layout: bool) -> None:
         """Write down the zoom and how each pull request's panels are arranged; and with `layout` the
@@ -1997,7 +2031,7 @@ def _check(app: QApplication, window: DocketWindow, picture: Path) -> None:
     # A window of an ordinary size, whatever screen (or none) this runs on. It is not your layout to keep.
     window.remember = False
     window.resize(1680, 1000)
-    window._sizes = [int(1680 * LIST_SHARE), int(1680 * (1 - LIST_SHARE))]       # once the pull request is beside the list
+    window._sizes = window.divided(1680)       # once the pull request is beside the list, which leaves the window as it is
 
     def list_loaded(ok: bool) -> None:
         if found["list_loaded"]:
