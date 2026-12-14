@@ -122,8 +122,10 @@ class SyncManager:
                     self.generation += 1
                     self.progress = None
                     self._current = self._jobs.pop(0) if self._jobs else None
-                    if self._current is None:
-                        return
+                    idle = self._current is None
+            # Out here, not in the finally: there a return would swallow whatever the job raised.
+            if idle:
+                return
 
     def _do_sync(self, full: bool) -> None:
         try:

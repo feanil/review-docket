@@ -14,8 +14,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ai, db, doctor, matching
-from . import launcher
+from . import ai, db, doctor, launcher, matching
 from .config import Config, ConfigError, find_config_path, load_config, write_starter_config
 from .github import GitHubClient, GitHubError, find_token
 from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStore, describe

@@ -1,10 +1,9 @@
 """Matching your Claude sessions on this machine to the tracked pull requests that have none: `review-docket match`."""
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-
-from dataclasses import replace
 
 from review_docket import cli, matching
 from review_docket.claude import LocalSession

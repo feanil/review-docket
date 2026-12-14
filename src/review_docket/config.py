@@ -528,7 +528,7 @@ def _profiles(raw: dict) -> tuple[Profile, ...]:
         "max_budget_usd": (int, float),
     }
     profiles = []
-    for name, table in tables.items():
+    for name in tables:
         where = f"profiles.{name}"
         if not PROFILE_NAME.fullmatch(name):
             raise ConfigError(f"Profile names use lowercase letters, digits, '-' and '_', not {name!r}")
@@ -568,7 +568,7 @@ def _prices(raw: dict) -> tuple[tuple[str, Price], ...]:
     number = (int, float)
     schema = {"input": number, "output": number, "cache_read": number, "cache_write_5m": number, "cache_write_1h": number}
     prices = []
-    for model, table in tables.items():
+    for model in tables:
         where = f'prices."{model}"'
         _check_model(model, f"[{where}]")
         values = _section(tables, model, schema, where=where)

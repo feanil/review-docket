@@ -12,7 +12,17 @@ from review_docket.config import parse_config
 from review_docket.github import GitHubError
 from review_docket.pending import Comment, Draft, Outcome
 from review_docket.sessions import (
-    BLANK, PullRequest, SessionError, SessionManager, SessionStore, describe, draft_of, for_tab, foremost, render_prompt, review_file,
+    BLANK,
+    PullRequest,
+    SessionError,
+    SessionManager,
+    SessionStore,
+    describe,
+    draft_of,
+    for_tab,
+    foremost,
+    render_prompt,
+    review_file,
 )
 
 PR = PullRequest(

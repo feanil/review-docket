@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 
 from . import queries
 from .config import Config
@@ -590,7 +591,7 @@ class Syncer:
                 "DELETE FROM pr_relations WHERE kind = 'stack_native' AND (from_pr = ? OR to_pr = ?)",
                 (member_id, member_id),
             )
-        for (_, below), (_, above) in zip(members, members[1:]):
+        for (_, below), (_, above) in pairwise(members):
             self._relate(above, below, "stack_native")
 
     # ----------------------------------------------------------- small rows

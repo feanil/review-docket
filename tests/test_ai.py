@@ -6,8 +6,17 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from review_docket import ai, db
-from review_docket.ai import AnalystError, Answer, ClaudeAnalyst, ReadingPass, build_case, load_verdict, load_verdicts, parse_answer
+from review_docket import db
+from review_docket.ai import (
+    AnalystError,
+    Answer,
+    ClaudeAnalyst,
+    ReadingPass,
+    build_case,
+    load_verdict,
+    load_verdicts,
+    parse_answer,
+)
 from review_docket.config import parse_config
 from review_docket.sync import Syncer
 

@@ -1,9 +1,18 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from review_docket.config import StatusConfig
-from dataclasses import dataclass
-
-from review_docket.status import Event, PrFacts, Review, Thread, apply_override, apply_session, apply_verdict, blockers_in, compute_status
+from review_docket.status import (
+    Event,
+    PrFacts,
+    Review,
+    Thread,
+    apply_override,
+    apply_session,
+    apply_verdict,
+    blockers_in,
+    compute_status,
+)
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 SETTINGS = StatusConfig()

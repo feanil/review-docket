@@ -824,10 +824,14 @@ jump back or the live state after hand-off is lost.
 
 ```bash
 uv run pytest
+uv run ruff check src tests icons
 ```
 
 The tests point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders
-(`tests/conftest.py`), so they never read your configuration or write to your data.
+(`tests/conftest.py`), so they never read your configuration or write to your data. The
+desktop window's tests are skipped unless the `desktop` extra is installed
+(`uv sync --extra desktop`). Ruff checks a fixed set of rules, listed in
+`pyproject.toml`, so that a newer ruff does not bring new ones with it.
 
 | Module | Job |
 |---|---|

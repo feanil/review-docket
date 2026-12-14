@@ -23,8 +23,11 @@ desktop = [
 
 [dependency-groups]
 dev = [
+    # Not imported here: Starlette's TestClient, which the web app's tests use, runs on it,
+    # and warns that plain httpx is deprecated for that when it is missing.
     "httpx2>=2.18.1",
     "pytest>=8",
+    "ruff>=0.17.7",
 ]
 
 [build-system]
@@ -36,3 +39,17 @@ packages = ["src/review_docket"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 130
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# A fixed set, so that a newer ruff does not bring rules of its own choosing: pycodestyle's
+# errors and warnings (but not line length), pyflakes, bugbear, and the order of imports.
+select = ["E4", "E7", "E9", "W", "F", "B", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# A test names a fixture imported from another test module, which pyflakes takes for a redefinition.
+"tests/*" = ["F811"]

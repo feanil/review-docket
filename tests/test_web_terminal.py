@@ -13,10 +13,13 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from review_docket.terminal import TerminalManager
-from review_docket.web import create_app, SyncManager
+from review_docket.web import SyncManager, create_app
 
 from .test_sessions import said
-from .test_web_sessions import ADVISORY, FETCH, only_session, site as plain_site  # noqa: F401 - a fixture, used by name
+from .test_web_sessions import ADVISORY, FETCH, only_session
+
+# A fixture, which the tests name as an argument rather than use as an import.
+from .test_web_sessions import site as plain_site  # noqa: F401
 
 ORIGIN = {"origin": "http://testserver"}
 SCRIPT = 'trap "exit 7" HUP; echo "ready at $(stty size)"; while :; do read -r line && echo "got:$line"; done'

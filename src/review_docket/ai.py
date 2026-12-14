@@ -426,7 +426,7 @@ def _describe_commits(entry: dict, who: str) -> None:
     commits = entry["commits"]
     shown = "; ".join(f'"{message}"' for message in commits[-6:])
     count = f"{len(commits)} commits" if len(commits) > 1 else "a commit"
-    earlier = f" (the last 6 of them)" if len(commits) > 6 else ""
+    earlier = " (the last 6 of them)" if len(commits) > 6 else ""
     entry.update(what=f"{who} pushed {count}{earlier}: {shown}", plain=f"pushed {count}")
 
 

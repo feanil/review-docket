@@ -975,7 +975,7 @@ def test_no_tab_can_be_closed_by_a_button_or_a_middle_click(qt, tmp_path):
     window = a_shown_window(qt, tmp_path)
     try:
         window.show_row("PR1", "details")
-        for panel, dock in window.docks.items():
+        for dock in window.docks.values():
             assert not dock.features() & closable
             button = dock.tabWidget().findChild(QAbstractButton, "tabCloseButton")
             assert button is None or button.isHidden()
@@ -1846,7 +1846,7 @@ def test_the_window_icon_has_a_drawing_of_its_own_for_each_small_size(qt):
 
     def differ(a: QImage, b: QImage) -> int:
         assert a.size() == b.size()
-        return max(abs(x - y) for x, y in zip(pixels(a), pixels(b)))
+        return max(abs(x - y) for x, y in zip(pixels(a), pixels(b), strict=True))
 
     icon, svg = app_icon(), QIcon(str(ICONS / "review-docket.svg"))
     assert sorted(small_icons()) == [16, 22, 24, 32, 48]

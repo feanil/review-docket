@@ -7,11 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from review_docket import db
-from review_docket.ai import PassStats, ReadingPass
+from review_docket.ai import ReadingPass
 from review_docket.sync import Syncer
 from review_docket.web import SyncManager, create_app
 
-from .test_ai import ADVISORY, CORE, FakeAnalyst, a_cache, comment
+from .test_ai import CORE, FakeAnalyst, a_cache, comment
 
 FETCH = {"X-Requested-With": "fetch"}
 # The conversations in the cache are from early December 2026. Without a fixed clock these

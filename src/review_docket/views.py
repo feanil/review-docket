@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from . import ai, db, grouping
 from .config import EFFORTS, Config, Profile
