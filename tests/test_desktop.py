@@ -1368,6 +1368,36 @@ def test_home_takes_the_github_pane_back_to_its_own_pull_request(qt, tmp_path):
 
 
 @needs_qt
+def test_the_github_strip_looks_like_chromes_and_its_address_shows_a_text_cursor(qt, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon
+
+    def strongest(action, mode) -> int:
+        picture = action.icon().pixmap(20, 20, mode).toImage()
+        return max(picture.pixelColor(x, y).alpha() for x in range(picture.width()) for y in range(picture.height()))
+
+    window = a_window(tmp_path)
+    try:
+        buttons = (window.back, window.forward, window.reload, window.home)
+        for action in buttons:
+            # Pictures of our own, a little quieter than the words, and fainter while the button cannot be used.
+            assert 0 < strongest(action, QIcon.Mode.Disabled) < strongest(action, QIcon.Mode.Normal) < 255, action.text()
+            assert "border-radius: 15px" in window.bar.widgetForAction(action).styleSheet()      # a circle on hover
+        # Open in browser keeps its words, in a pill as tall as the circles. Closing has a key and no button.
+        assert window.bar.widgetForAction(window.outside).text() == "Open in browser"
+        assert "padding: 5px 12px" in window.bar.widgetForAction(window.outside).styleSheet()
+        assert window.bar.widgetForAction(window.close_action) is None and window.close_action in window.actions()
+        # The desktop goes from light to dark: the pictures are drawn again, in the words' new color.
+        before = [action.icon().cacheKey() for action in buttons]
+        window._tint_all()
+        assert all(action.icon().cacheKey() != key for action, key in zip(buttons, before, strict=True))
+        # The address cannot be typed in, but its words can be picked out to copy.
+        assert window.address.isReadOnly() and window.address.cursor().shape() == Qt.CursorShape.IBeamCursor
+    finally:
+        window.release()
+
+
+@needs_qt
 def test_only_so_many_pull_requests_keep_their_panes_and_the_longest_unseen_goes_first(qt, tmp_path):
     window = a_window(tmp_path, keep_open=2)
     try:
@@ -1633,7 +1663,7 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
             return [[key.toString() for key in action.shortcuts()] for action in keys]
 
         assert shortcuts() == [[], [], [], [], []]       # Ctrl+R too: it is Claude Code's search of what you typed before
-        assert all(action.isEnabled() for action in (window.reload, window.home, window.close_action))   # the buttons still work
+        assert all(action.isEnabled() for action in (window.reload, window.home))   # the buttons still work
 
         window.show_row("PR1", "details")            # in front of the terminal, which lets the keyboard go to it
         qt.processEvents()
@@ -1642,6 +1672,30 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
         window.list.setFocus()
         qt.processEvents()
         assert shortcuts() == [["Alt+Left"], ["Alt+Right"], ["F5", "Ctrl+R"], ["Alt+Home"], ["Ctrl+W"]]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_ctrl_w_closes_the_pull_request_on_show_with_no_button_for_it(qt, tmp_path):
+    """The strip has no Close button: the key is the way, pressed as you would, in the GitHub page."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")
+        pane = window.panes["github:PR1"]
+        assert wait_for(lambda: pane.focusProxy() is not None)
+        pane.setFocus()
+        qt.processEvents()
+        assert has_keyboard(window, pane)
+        QTest.keyClick(pane.focusProxy(), Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+        assert wait_for(lambda: window.current is None)
+        assert window.beside.isHidden() and has_keyboard(window, window.list)
     finally:
         window.close()
         window.release()

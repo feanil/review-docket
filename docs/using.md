@@ -88,8 +88,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   does, with the panel you were last in at the front.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
   twenty-first and the panes of the one you have not looked at for longest are closed. Each
-  GitHub page is live and takes a few hundred megabytes. **Close** (Ctrl+W) closes the panes
-  of the one on show. A review in a terminal carries on without its pane.
+  GitHub page is live and takes a few hundred megabytes. Ctrl+W closes the panes of the one
+  on show. A review in a terminal carries on without its pane.
 - **Panes last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there. The arrangements stay.
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front

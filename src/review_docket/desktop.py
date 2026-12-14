@@ -98,7 +98,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
-    QStyle,
     QToolBar,
     QToolButton,
     QToolTip,
@@ -1288,7 +1287,7 @@ class DocketWindow(QMainWindow):
     def _tint_all(self) -> None:
         for view in (self.list, *self.panes.values()):
             self._tint(view, view.property("side"))
-        self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
+        self._style_browsing()
         self._style_strip()                         # the list's page says its own new colours when it changes
         # ADS loads its style sheet anew when the desktop goes from light to dark, and perhaps only once
         # this has run: lay this window's additions over it after that.
@@ -1645,11 +1644,11 @@ class DocketWindow(QMainWindow):
         """
         bar = self.bar = QToolBar()
         bar.setMovable(False)
-        style = self.style()
+        bar.setIconSize(QSize(20, 20))            # Chrome's size; the buttons' pictures are drawn in _style_browsing
         self._keys: list[tuple[QAction, list[QKeySequence]]] = []
 
-        def action(text: str, tip: str, run, icon=None, keys=()) -> QAction:
-            made = QAction(style.standardIcon(icon), text, self) if icon else QAction(text, self)
+        def action(text: str, tip: str, run, keys=(), *, button: bool = True) -> QAction:
+            made = QAction(text, self)
             made.setToolTip(tip)
             made.triggered.connect(run)
             if keys:
@@ -1658,23 +1657,23 @@ class DocketWindow(QMainWindow):
                 made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
                 self.addAction(made)
                 self._keys.append((made, sequences))
-            bar.addAction(made)
+            if button:
+                bar.addAction(made)
             return made
 
-        self.back = action("Back", "Back (Alt+Left)", lambda: self._browse("back"),
-                           QStyle.StandardPixmap.SP_ArrowBack, (Qt.Modifier.ALT | Qt.Key.Key_Left,))
-        self.forward = action("Forward", "Forward (Alt+Right)", lambda: self._browse("forward"),
-                              QStyle.StandardPixmap.SP_ArrowForward, (Qt.Modifier.ALT | Qt.Key.Key_Right,))
+        self.back = action("Back", "Back (Alt+Left)", lambda: self._browse("back"), (Qt.Modifier.ALT | Qt.Key.Key_Left,))
+        self.forward = action("Forward", "Forward (Alt+Right)", lambda: self._browse("forward"), (Qt.Modifier.ALT | Qt.Key.Key_Right,))
         # Either of the keys a browser reloads with.
         self.reload = action("Reload", "Reload (F5 or Ctrl+R)", lambda: self._browse("reload"),
-                             QStyle.StandardPixmap.SP_BrowserReload, (Qt.Key.Key_F5, Qt.Modifier.CTRL | Qt.Key.Key_R))
-        self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home,
-                           keys=(Qt.Modifier.ALT | Qt.Key.Key_Home,))
-        self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
+                             (Qt.Key.Key_F5, Qt.Modifier.CTRL | Qt.Key.Key_R))
+        self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home, (Qt.Modifier.ALT | Qt.Key.Key_Home,))
 
         # Where the pane is, to read and to copy. It is not a place to type: the list is how you get around.
         self.address = QLineEdit()
         self.address.setReadOnly(True)
+        # A box that cannot be typed in shows the arrow, but its words can still be picked out to copy, so the
+        # pointer says so, as Chrome's address does.
+        self.address.setCursor(Qt.CursorShape.IBeamCursor)
         self.address.setFrame(False)
         self.address.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.address.setStyleSheet("background: transparent; padding: 0 8px;")
@@ -1682,13 +1681,12 @@ class DocketWindow(QMainWindow):
         bar.addWidget(self.address)
 
         self.outside = action("Open in browser", "Open this page in your usual browser", self._open_outside)
+        # Closing the pull request on show has a key and no button. What you had open on GitHub is forgotten;
+        # a review in a terminal carries on.
         self.close_action = action(
-            "Close",
-            "Close this pull request's panels (Ctrl+W). What you had open on GitHub is forgotten. "
-            "A review in a terminal carries on.",
-            self.close_row,
-            keys=(Qt.Modifier.CTRL | Qt.Key.Key_W,),
+            "Close", "Close this pull request's panels (Ctrl+W)", self.close_row, (Qt.Modifier.CTRL | Qt.Key.Key_W,), button=False
         )
+        self._style_browsing()
 
         # A line under the strip that fills as the GitHub pane loads. It keeps its place when idle,
         # so nothing below it jumps.
@@ -1709,6 +1707,30 @@ class DocketWindow(QMainWindow):
         layout.addWidget(self.progress)
         layout.addWidget(self.stacks["github"], 1)
         return panel
+
+    def _style_browsing(self) -> None:
+        """Make the GitHub panel's buttons look like Chrome's. Back, forward, reload and home are plain pictures,
+        a little quieter than the words around them and fainter on a button that cannot be used just then, each in
+        a circle that shows as the pointer comes over it. Open in browser keeps its words, in a pill as tall as the
+        circles, faintly filled in so that it is not taken for more of the address, and a step deeper under the
+        pointer. Done again when the desktop goes from light to dark, for the color of its words."""
+        words = self.palette().color(QPalette.ColorRole.ButtonText)
+        tint = f"{words.red()}, {words.green()}, {words.blue()}"
+        under_pointer = (
+            f"QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
+            f"QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
+        )
+        circle = "QToolButton { border: 0; border-radius: 15px; padding: 5px; margin: 0 1px; background: transparent; }"
+        for name, icon in _browsing(words).items():
+            action = getattr(self, name)
+            action.setIcon(icon)
+            self.bar.widgetForAction(action).setStyleSheet(circle + under_pointer)
+        pill = (
+            "QToolButton { border: 0; border-radius: 15px; padding: 5px 12px; min-height: 20px;"
+            " margin: 0 4px 0 1px; background: transparent; }"
+            f"QToolButton:enabled {{ background: rgba({tint}, 0.05); }}"
+        )
+        self.bar.widgetForAction(self.outside).setStyleSheet(pill + under_pointer)
 
     def _refresh_bar(self) -> None:
         """Make the strip describe the GitHub panel's pane. While it holds none, there is nothing to describe."""
@@ -1870,23 +1892,61 @@ def app_icon() -> QIcon:
     return icon
 
 
-def _house(colour: QColor) -> QIcon:
-    """A small house, for the way home. Drawn here, in the colour of the words beside it,
-    because the picture the style offers under that name is a folder."""
+def _browsing(colour: QColor) -> dict[str, QIcon]:
+    """The pictures for back, forward, reload and home, in the shapes Chrome gives them: an arrow each way, a
+    circle not quite closed with a head on one end, and a house. Drawn here, in the color of the words beside
+    them, because a style's own may be anything: solid triangles, a blue swirl for reload, a folder for home.
+
+    Like Chrome's, each is a little quieter than the words, and fainter still while its button cannot be used.
+    Each is drawn solid and then faded as a whole, so that where its strokes cross is no darker than the rest.
+    """
+
+    def lines(*outlines):
+        def paint(painter: QPainter) -> None:
+            for outline in outlines:
+                painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
+
+        return paint
+
+    def reload(painter: QPainter) -> None:
+        # Most of a circle, from its top right round against the clock to a little below its right, and on the
+        # end it started from, a head that points on round it.
+        painter.drawArc(QRectF(13, 13, 38, 38), 45 * 16, 300 * 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(colour)
+        painter.drawPolygon(QPolygonF([QPointF(35, 29.5), QPointF(53.5, 29.5), QPointF(53.5, 11)]))
+
+    shapes = {
+        "back": lines([(31, 13), (12, 32), (31, 51)], [(12, 32), (52, 32)]),          # a head pointing left, and its shaft
+        "forward": lines([(33, 13), (52, 32), (33, 51)], [(52, 32), (12, 32)]),
+        "reload": reload,
+        "home": lines(
+            [(7, 33), (32, 10), (57, 33)],                    # the roof
+            [(15, 27), (15, 55), (49, 55), (49, 27)],         # the walls
+            [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
+        ),
+    }
     side = 64
-    picture = QPixmap(side, side)
-    picture.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(picture)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(colour, 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    for outline in (
-        [(7, 33), (32, 10), (57, 33)],                    # the roof
-        [(15, 27), (15, 55), (49, 55), (49, 27)],         # the walls
-        [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
-    ):
-        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
-    painter.end()
-    return QIcon(picture)
+    icons = {}
+    for name, paint in shapes.items():
+        drawn = QPixmap(side, side)
+        drawn.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(drawn)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(colour, 5.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        paint(painter)
+        painter.end()
+        icon = QIcon()
+        for mode, strength in ((QIcon.Mode.Normal, 0.8), (QIcon.Mode.Disabled, 0.3)):
+            faded = QPixmap(side, side)
+            faded.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(faded)
+            painter.setOpacity(strength)
+            painter.drawPixmap(0, 0, drawn)
+            painter.end()
+            icon.addPixmap(faded, mode)
+        icons[name] = icon
+    return icons
 
 
 def _sidebar(colour: QColor) -> QIcon:
