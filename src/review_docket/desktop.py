@@ -1639,32 +1639,37 @@ class DocketWindow(QMainWindow):
 
         The strip has what a browser tab would have given: back, forward, reload, and a way home.
         Its keys are taken away while you type in a terminal or read the details; see _scope_keys.
+
+        Qt's web view has no keys of its own for any of these: in Chrome they belong to the browser
+        around the page, not to the page, so each one this window has is one the strip gives it here.
         """
         bar = self.bar = QToolBar()
         bar.setMovable(False)
         style = self.style()
-        self._keys: list[tuple[QAction, QKeySequence]] = []
+        self._keys: list[tuple[QAction, list[QKeySequence]]] = []
 
-        def action(text: str, tip: str, run, icon=None, keys=None) -> QAction:
+        def action(text: str, tip: str, run, icon=None, keys=()) -> QAction:
             made = QAction(style.standardIcon(icon), text, self) if icon else QAction(text, self)
             made.setToolTip(tip)
             made.triggered.connect(run)
             if keys:
-                made.setShortcut(QKeySequence(keys))
+                sequences = [QKeySequence(each) for each in keys]
+                made.setShortcuts(sequences)
                 made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
                 self.addAction(made)
-                self._keys.append((made, QKeySequence(keys)))
+                self._keys.append((made, sequences))
             bar.addAction(made)
             return made
 
         self.back = action("Back", "Back (Alt+Left)", lambda: self._browse("back"),
-                           QStyle.StandardPixmap.SP_ArrowBack, Qt.Modifier.ALT | Qt.Key.Key_Left)
+                           QStyle.StandardPixmap.SP_ArrowBack, (Qt.Modifier.ALT | Qt.Key.Key_Left,))
         self.forward = action("Forward", "Forward (Alt+Right)", lambda: self._browse("forward"),
-                              QStyle.StandardPixmap.SP_ArrowForward, Qt.Modifier.ALT | Qt.Key.Key_Right)
-        self.reload = action("Reload", "Reload (F5)", lambda: self._browse("reload"),
-                             QStyle.StandardPixmap.SP_BrowserReload, Qt.Key.Key_F5)
+                              QStyle.StandardPixmap.SP_ArrowForward, (Qt.Modifier.ALT | Qt.Key.Key_Right,))
+        # Either of the keys a browser reloads with.
+        self.reload = action("Reload", "Reload (F5 or Ctrl+R)", lambda: self._browse("reload"),
+                             QStyle.StandardPixmap.SP_BrowserReload, (Qt.Key.Key_F5, Qt.Modifier.CTRL | Qt.Key.Key_R))
         self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home,
-                           keys=Qt.Modifier.ALT | Qt.Key.Key_Home)
+                           keys=(Qt.Modifier.ALT | Qt.Key.Key_Home,))
         self.home.setIcon(_house(self.palette().color(QPalette.ColorRole.ButtonText)))
 
         # Where the pane is, to read and to copy. It is not a place to type: the list is how you get around.
@@ -1682,7 +1687,7 @@ class DocketWindow(QMainWindow):
             "Close this pull request's panels (Ctrl+W). What you had open on GitHub is forgotten. "
             "A review in a terminal carries on.",
             self.close_row,
-            keys=Qt.Modifier.CTRL | Qt.Key.Key_W,
+            keys=(Qt.Modifier.CTRL | Qt.Key.Key_W,),
         )
 
         # A line under the strip that fills as the GitHub pane loads. It keeps its place when idle,
@@ -1729,7 +1734,7 @@ class DocketWindow(QMainWindow):
     def _scope_keys(self) -> None:
         """Give the strip its keys only where they cannot be meant for the page you are in.
 
-        In a terminal every key is Claude Code's: Ctrl+W, F5 and the Alt arrows included.
+        In a terminal every key is Claude Code's: Ctrl+W, F5, Ctrl+R and the Alt arrows included.
         The details are one page of this app, with nothing to go back to or reload; there
         Ctrl+W still closes the pull request. The strip's buttons work whatever has the keyboard.
         """
@@ -1741,9 +1746,9 @@ class DocketWindow(QMainWindow):
         in_terminal, in_details = side == "claude", side == "details"      # the details, or a Claude panel with no review
         for action, keys in self._keys:
             off = in_terminal or (in_details and action is not self.close_action)
-            wanted = QKeySequence() if off else keys
-            if action.shortcut() != wanted:
-                action.setShortcut(wanted)
+            wanted = [] if off else keys
+            if action.shortcuts() != wanted:
+                action.setShortcuts(wanted)
 
     def go_home(self) -> None:
         """Take the GitHub pane back to its pull request's own page, wherever it has wandered."""

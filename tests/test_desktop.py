@@ -1628,16 +1628,49 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
         qt.processEvents()
         assert has_keyboard(window, window.panes[CLAUDE])
         keys = (window.back, window.forward, window.reload, window.home, window.close_action)
-        assert all(action.shortcut().isEmpty() for action in keys)
+
+        def shortcuts():
+            return [[key.toString() for key in action.shortcuts()] for action in keys]
+
+        assert shortcuts() == [[], [], [], [], []]       # Ctrl+R too: it is Claude Code's search of what you typed before
         assert all(action.isEnabled() for action in (window.reload, window.home, window.close_action))   # the buttons still work
 
         window.show_row("PR1", "details")            # in front of the terminal, which lets the keyboard go to it
         qt.processEvents()
         assert has_keyboard(window, window.panes["details:PR1"])
-        assert [action.shortcut().toString() for action in keys] == ["", "", "", "", "Ctrl+W"]
+        assert shortcuts() == [[], [], [], [], ["Ctrl+W"]]
         window.list.setFocus()
         qt.processEvents()
-        assert [action.shortcut().toString() for action in keys] == ["Alt+Left", "Alt+Right", "F5", "Alt+Home", "Ctrl+W"]
+        assert shortcuts() == [["Alt+Left"], ["Alt+Right"], ["F5", "Ctrl+R"], ["Alt+Home"], ["Ctrl+W"]]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+@pytest.mark.parametrize("key", ["Ctrl+R", "F5"])
+def test_a_browsers_reload_keys_reload_the_github_pane_that_has_the_keyboard(qt, tmp_path, key):
+    """Qt's web view has no reload key of its own: these are the strip's, pressed as you would, in the page."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")
+        pane = window.panes["github:PR1"]
+        finished, started = [], []
+        pane.loadFinished.connect(finished.append)
+        assert wait_for(lambda: finished and pane.focusProxy() is not None)
+        pane.loadStarted.connect(lambda: started.append(True))
+        pane.setFocus()
+        qt.processEvents()
+        assert has_keyboard(window, pane)
+        pressed = {"Ctrl+R": (Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier), "F5": (Qt.Key.Key_F5, Qt.KeyboardModifier.NoModifier)}
+        QTest.keyClick(pane.focusProxy(), *pressed[key])
+        assert wait_for(lambda: started)
+        assert has_keyboard(window, pane)               # it reloads where you are, and the keyboard stays there
     finally:
         window.close()
         window.release()

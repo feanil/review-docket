@@ -189,7 +189,7 @@ use slash commands and skills.
   included, opens in your usual browser. The links you can click are the ones Claude Code marks
   as links; an address that is only text is not one. In a browser, a link opens in a new tab.
 - **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
-  it, Ctrl+W and F5 included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
+  it, Ctrl+W, F5 and Ctrl+R included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
   selected, and Ctrl+Shift+V pastes. Click the list to use its keys again.
 - **Its zoom is its own.** Ctrl with + or − while a terminal is on show sizes the
   terminals only, and is remembered like the others.

@@ -103,7 +103,7 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   sign-in is kept under `desktop/` in `data_dir`, on this machine only; delete that folder to
   sign out.
 - **Back, forward, reload and home** for the GitHub panel are above it (Alt+Left, Alt+Right,
-  F5, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
+  F5 or Ctrl+R, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
   wherever you have wandered from it. **Open in browser** hands the page to your usual
   browser. The keys are the panel's only while you are not typing in a terminal, where every
   key is Claude Code's, or reading the details. Ctrl+W closes the pull request from anywhere
