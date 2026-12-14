@@ -272,6 +272,14 @@ def test_a_reviews_model_and_effort_are_shown_and_sent_only_for_other():
     assert ".start label[hidden] { display: none; }" in (STATIC / "app.css").read_text()
 
 
+def test_a_claude_panel_with_no_review_has_the_words_and_sizes_of_the_details():
+    """Its page goes by the same name as the row's Review button, which alone is quiet."""
+    css = (STATIC / "app.css").read_text()
+    assert "summary.claude-start { color: var(--ink-3); }" in css
+    assert not re.search(r"^\.claude-start\s*\{", css, re.MULTILINE)          # not every word of the page
+    assert ".detail h1, .claude-start h1 {" in css and ".detail h2, .claude-start h2 {" in css
+
+
 def test_the_claude_panel_lists_your_sessions_as_text_and_shows_the_one_chosen_in_its_place():
     """What a session's transcript says is set as text, never as markup: it is whatever you typed to Claude."""
     part = PANEL_SCRIPT.split("---- connecting a session you have")[1].split("---- the dialogs")[0]

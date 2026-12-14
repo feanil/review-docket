@@ -335,7 +335,9 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .claude:hover { border-color: var(--rule); color: var(--ink); }
 .cost, .session-cost { color: var(--ink-3); font-weight: 400; }
 
-.claude-start { color: var(--ink-3); }
+/* The row's Review button, quiet until you point at it. Only the button: the Claude panel's page with no review
+   goes by the same name, and its words are as dark as the details'. */
+summary.claude-start { color: var(--ink-3); }
 
 /* Starting a review. Every other word in the column says how a session stands; this one does
    something, and its caret says it opens a list. On the row you are pointing at or on, it is a
@@ -473,8 +475,10 @@ button[disabled] { opacity: 0.55; cursor: progress; }
 .in-desktop .solo .page { margin-top: 1.1rem; }
 
 .detail-head .ref { color: var(--ink-2); display: flex; gap: 1rem; flex-wrap: wrap; }
-.detail h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 720; letter-spacing: -0.015em; margin-top: 0.2rem; overflow-wrap: anywhere; }
-.detail h2 { font-size: 1.05rem; font-weight: 700; margin: 1.6rem 0 0.4rem; }
+/* A Claude panel with no review has the same head as the details, and headings of the same size. */
+.detail h1, .claude-start h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 720; letter-spacing: -0.015em; margin-top: 0.2rem; overflow-wrap: anywhere; }
+.detail h2, .claude-start h2 { font-size: 1.05rem; font-weight: 700; }
+.detail h2 { margin: 1.6rem 0 0.4rem; }
 
 .standing { margin-top: 1rem; padding: 0.8rem 0 0.9rem; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
 .standing-lane { display: flex; align-items: center; gap: 0.55rem; font-weight: 700; font-size: 1.1rem; }
