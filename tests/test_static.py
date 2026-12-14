@@ -290,3 +290,11 @@ def test_m_opens_the_selected_rows_lanes_and_a_lane_chosen_closes_them():
     assert SCRIPT.count('".review-menu[open], .move-menu[open]"') == 3
     board = (STATIC.parent / "templates" / "board.html").read_text()
     assert "<dt><kbd>m</kbd></dt><dd>Move it to another lane</dd>" in board
+
+
+def test_starting_a_review_or_moving_another_row_leaves_the_selected_row_where_it_is():
+    """The selected row is the one on show beside the list. A row's own lists put nothing new there."""
+    click = SCRIPT.split('const menu = event.target.closest?.(".review-menu, .move-menu");')[1].split("const link =")[0]
+    assert "setCursor" not in click
+    # A link in a row's list that does show the row beside the list, as "Another model or effort…" does, selects it.
+    assert "if (row) setCursor(row, false);" in SCRIPT

@@ -353,10 +353,11 @@
       return;
     }
     // A click on a Review button or a lane marker opens its own list, which the browser does by itself;
-    // every other list goes, and so does this one once a way out of it has been chosen.
+    // every other list goes, and so does this one once a way out of it has been chosen. The selected row
+    // stays where it is: starting a review in another row, or moving it to another lane, does not put
+    // that row beside the list, so selecting it would mark a row other than the one on show.
     const menu = event.target.closest?.(".review-menu, .move-menu");
     closeReviewMenus(event.target.closest?.(".review-choices a") ? null : menu);
-    if (menu) setCursor(menu.closest(".row"), false);
     const link = event.target.closest?.("a[data-beside], a[data-terminal], a[data-claude], a[data-detail]");
     // A modified click keeps its usual meaning: a new tab, a new window, a download.
     if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
