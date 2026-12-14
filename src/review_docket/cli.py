@@ -648,7 +648,9 @@ def serve_in_background(config: Config, port: int, background_sync: bool) -> Bac
     return BackgroundServer(server, thread)
 
 
-def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace) -> int:
+def run_list(
+    conn: sqlite3.Connection, config: Config, store: StateStore, args: argparse.Namespace, *, now: datetime | None = None
+) -> int:
     filters = Filters(
         group_by=args.group_by,
         role=args.role,
@@ -656,7 +658,9 @@ def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: 
         label=args.label,
         author=args.author.lstrip("@") if args.author else None,
     )
-    board = build_board(conn, config, store, filters, show_sensitive=args.show_sensitive)
+    # The sessions as they were last recorded, so that a review in hand puts a row where the app has it.
+    sessions = SessionStore(config.sessions_db_path).by_pr()
+    board = build_board(conn, config, store, filters, show_sensitive=args.show_sensitive, sessions=sessions, now=now)
     if not board.last_sync:
         print("Nothing synced yet. Run `review-docket sync` first.")
         return 1
