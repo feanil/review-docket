@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, pr_row, facet_list, mask_switch, icon %}
+{% from "_parts.html" import court, pr_row, facet_list, mask_switch, mentions_button, icon %}
 <div class="shell" data-sessions="{{ sessions_version }}">
   <nav class="rail" id="filters" aria-label="Filters">
     <ul class="plain">
@@ -101,3 +101,5 @@
 {# The switch that masks sensitive pull requests is on the bar, which a redraw of the list leaves as it was.
    A redraw brings a fresh one with it, counted with the rows, for the page's script to put on the bar. #}
 {% if partial %}<template id="mask-fresh">{{ mask_switch(board) }}</template>{% endif %}
+{# So is the way to the list of mentions, with its count. #}
+{% if partial and mentions_on %}<template id="mentions-fresh">{{ mentions_button(mentions_new) }}</template>{% endif %}

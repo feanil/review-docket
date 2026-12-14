@@ -1,4 +1,4 @@
-"""The user's own choices about pull requests: pins and lane changes.
+"""The user's own choices about pull requests: pins, lane changes, and pull requests tracked by hand.
 
 There are two stores, and which one a choice goes to depends only on whether
 the pull request is sensitive:
@@ -11,6 +11,10 @@ the pull request is sensitive:
 
 Nothing about a sensitive pull request, not even its name, may reach the shared
 store. Every write goes through `_write`, which enforces that.
+
+The local store also says when you last opened the list of mentions on this
+machine. That names no pull request, but what counts as new there goes by what
+this machine has fetched, so it stays with it.
 """
 
 from __future__ import annotations
@@ -18,10 +22,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+MENTIONS_FILE = "mentions.json"
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,7 @@ class PrState:
     pinned: bool = False
     lane: str | None = None          # a lane the user chose by hand
     lane_set_at: str | None = None
+    followed: bool = False           # tracked by hand, from the list of mentions, whatever the searches find
 
     @property
     def is_empty(self) -> bool:
@@ -53,13 +59,47 @@ class StateStore:
                     found[f"{path.parent.parent.name}/{path.parent.name}#{path.stem}".lower()] = state
         return found
 
+    def followed(self) -> list[tuple[str, int]]:
+        """The pull requests you track by hand, as (owner/repo, number), lowercased as their files are named."""
+        found = []
+        for key, state in self.all().items():
+            if state.followed:
+                repo, _, number = key.partition("#")
+                found.append((repo, int(number)))
+        return sorted(found)
+
     def set_pinned(self, repo: str, number: int, *, sensitive: bool, pinned: bool) -> PrState:
         current = self.get(repo, number, sensitive=sensitive)
-        return self._write(repo, number, sensitive, PrState(pinned, current.lane, current.lane_set_at))
+        return self._write(repo, number, sensitive, replace(current, pinned=pinned))
 
     def set_lane(self, repo: str, number: int, *, sensitive: bool, lane: str | None, at: str) -> PrState:
         current = self.get(repo, number, sensitive=sensitive)
-        return self._write(repo, number, sensitive, PrState(current.pinned, lane, at if lane else None))
+        return self._write(repo, number, sensitive, replace(current, lane=lane, lane_set_at=at if lane else None))
+
+    def set_followed(self, repo: str, number: int, *, sensitive: bool, followed: bool) -> PrState:
+        current = self.get(repo, number, sensitive=sensitive)
+        return self._write(repo, number, sensitive, replace(current, followed=followed))
+
+    def mentions_seen_at(self) -> str | None:
+        """When you last opened the list of mentions on this machine, or None if you never have."""
+        try:
+            raw = json.loads((self.local_dir / MENTIONS_FILE).read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+        seen = raw.get("seen_at") if isinstance(raw, dict) else None
+        return seen if isinstance(seen, str) else None
+
+    def set_mentions_seen(self, at: str) -> str:
+        """Note that you have seen every mention found up to `at`. It only moves forward."""
+        current = self.mentions_seen_at()
+        if current is not None and current >= at:
+            return current
+        path = self.local_dir / MENTIONS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps({"seen_at": at}, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+        return at
 
     def _write(self, repo: str, number: int, sensitive: bool, state: PrState) -> PrState:
         path = self._path(repo, number, sensitive=sensitive)
@@ -71,7 +111,10 @@ class StateStore:
             return state
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(asdict(state), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        written = asdict(state)
+        if not state.followed:
+            del written["followed"]          # a file says so only of a pull request you track by hand
+        temporary.write_text(json.dumps(written, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, path)
         return state
 
@@ -92,4 +135,4 @@ def _read(path: Path) -> PrState:
         return PrState()
     lane = raw.get("lane") if isinstance(raw.get("lane"), str) else None
     at = raw.get("lane_set_at") if isinstance(raw.get("lane_set_at"), str) else None
-    return PrState(pinned=raw.get("pinned") is True, lane=lane, lane_set_at=at)
+    return PrState(pinned=raw.get("pinned") is True, lane=lane, lane_set_at=at, followed=raw.get("followed") is True)

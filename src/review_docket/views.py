@@ -303,6 +303,11 @@ def snooze_span(days: int) -> str:
     return f"a {words}" if words in ("week", "day") else words
 
 
+def span_words(days: int) -> str:
+    """A number of days as the pages say it after "the last": "week", "4 weeks", "30 days"."""
+    return _span_words(days)
+
+
 def _span_words(days: int) -> str:
     if days and days % 7 == 0:
         return "week" if days == 7 else f"{days // 7} weeks"

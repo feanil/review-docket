@@ -316,3 +316,49 @@ def test_starting_a_review_or_moving_another_row_leaves_the_selected_row_where_i
     assert "setCursor" not in click
     # A link in a row's list that does show the row beside the list, as "Another model or effort…" does, selects it.
     assert "if (row) setCursor(row, false);" in SCRIPT
+
+
+# --------------------------------------------------------- the list of mentions
+
+MENTIONS = SCRIPT.split("---- mentions")[1].split("---- keyboard")[0]
+
+
+def test_an_at_sign_opens_the_list_of_mentions_but_not_while_typing_and_the_list_has_its_own_keys():
+    handler = SCRIPT.split('document.addEventListener("keydown", (event) => {')[1]
+    assert handler.index('closest?.("input, select, textarea, button")') < handler.index('event.key === "@"')
+    # While it is up, j and k move through it, and the list's own keys do nothing.
+    assert handler.index("if (mentionsDialog?.open) {") < handler.index('event.key === "Escape"')
+    assert "mentionsDialog.showModal();" in MENTIONS        # a real dialog: Esc and focus are the browser's job
+
+
+def test_each_redraw_of_the_list_brings_the_at_and_its_count_and_redraws_the_open_list_of_mentions():
+    redraw = SCRIPT.split("async function refreshBoard() {")[1].split("\n  }\n")[0]
+    assert "redrawMask();\n    redrawMentionsButton();" in redraw
+    assert "if (mentionsDialog?.open) await loadMentions(true);" in redraw
+    swap = MENTIONS.split("function redrawMentionsButton() {")[1].split("\n  }\n")[0]
+    assert 'board.querySelector("template#mentions-fresh")' in swap and "fresh.remove();" in swap
+    # While the list is up, what is new in it is being seen: no count comes back on the @ behind it.
+    assert "mentionsDialog?.open" in swap
+
+
+def test_opening_the_list_of_mentions_marks_seen_only_what_it_shows():
+    load = MENTIONS.split("async function loadMentions(again = false) {")[1].split("\n  }\n")[0]
+    assert "if (mentionsDialog.open) markMentionsSeen();" in load
+    seen = MENTIONS.split("function markMentionsSeen() {")[1].split("\n  }\n")[0]
+    assert 'querySelector(".mentions-body")?.dataset.latest' in seen and 'fetch("/mentions/seen"' in seen
+
+
+def test_showing_a_pull_request_in_the_list_clears_what_hides_it_and_opens_what_it_is_in():
+    show = MENTIONS.split("async function showInList(id) {")[1].split("\n  }\n")[0]
+    assert show.index("mentionsDialog.close();") < show.index("rowOf(id)")
+    assert 'address.search = group ? new URLSearchParams({ group }).toString() : "";' in show
+    assert 'row.closest("details")' in show and "details.open = true;" in show and "setCursor(row, false);" in show
+    assert 'row.scrollIntoView({ block: "center" });' in show
+    # And opened, as its title opens it: beside the list in the desktop window, in the drawer in a browser.
+    assert show.index("setCursor(row, false);") < show.index("follow(title, id);")
+
+
+def test_what_is_not_on_your_list_opens_in_your_browser_from_the_desktop_window():
+    outside = MENTIONS.split("function openOutside(href) {")[1].split("\n  }\n")[0]
+    assert 'if (inDesktop) askWindow("browser", { url: address });' in outside
+    assert "else openBeside(address, BESIDE);" in outside

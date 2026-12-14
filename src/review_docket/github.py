@@ -1,4 +1,4 @@
-"""A small GitHub GraphQL client."""
+"""A small GitHub client: GraphQL, and the odd REST call GraphQL has no mutation for."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import httpx
 
 GRAPHQL_URL = "https://api.github.com/graphql"
+REST_URL = "https://api.github.com"
 RETRY_STATUSES = {500, 502, 503, 504}
 MAX_ATTEMPTS = 4
 
@@ -95,6 +96,30 @@ class GitHubClient:
             self.cost += rate.get("cost", 0)
             self.remaining = rate.get("remaining")
         return QueryResult(data=data, errors=errors)
+
+    def mutate(self, mutation: str, variables: dict | None = None) -> dict:
+        """Run one mutation. Unlike a query, any error at all is a failure: half a change is no change."""
+        result = self.query(mutation, variables)
+        if result.errors:
+            raise GitHubError("; ".join(error.get("message", "?") for error in result.errors))
+        return result.data
+
+    def rest(self, method: str, path: str, body: dict | None = None) -> httpx.Response:
+        """Make one REST call, for the few changes GraphQL has no mutation for. Not retried: it may change something."""
+        self.requests += 1
+        try:
+            response = self._http.request(method, REST_URL + path, json=body)
+        except httpx.TransportError as error:
+            raise GitHubError(f"Could not reach GitHub: {error}") from error
+        if response.status_code == 401:
+            raise GitHubError("GitHub rejected the token (401). Sign in again with `gh auth login`.")
+        if response.status_code >= 400:
+            try:
+                message = response.json().get("message") or response.text[:300]
+            except ValueError:
+                message = response.text[:300]
+            raise GitHubError(f"GitHub returned {response.status_code}: {message}")
+        return response
 
     def _post_with_retries(self, payload: dict) -> httpx.Response:
         delay = 2.0

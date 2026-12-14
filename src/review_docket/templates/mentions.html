@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Review Docket: mentions{% endblock %}
+{# The list of mentions as a page of its own, for a browser without the page's script. With it, the list opens
+   in a dialog over the list of pull requests instead. #}
+{% block body %}
+<header class="bar">
+  <h1 class="page-title">Mentions</h1>
+  <a href="/">Back to the list</a>
+</header>
+<main class="mentions-page">
+{% include "_mentions.html" %}
+</main>
+{% endblock %}

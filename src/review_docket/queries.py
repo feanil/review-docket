@@ -305,3 +305,82 @@ def _quote(value: str) -> str:
     """Quote a string for inline use in a GraphQL document."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
     return f'"{escaped}"'
+
+
+# ------------------------------------------------------------------ mentions
+
+# The teams you are on, in every organization you belong to, to look for mentions of them. Needs read:org.
+VIEWER_TEAMS = f"""
+query ViewerTeams($login: String!) {{
+  viewer {{
+    organizations(first: 100) {{
+      nodes {{ teams(first: 100, userLogins: [$login]) {{ nodes {{ combinedSlug }} }} }}
+    }}
+  }}
+  {RATE_LIMIT}
+}}
+"""
+
+# Issues and pull requests that mention you or your teams. The advanced search allows OR, so one query
+# covers you and every team. A search can only say a thread was updated lately, not when it mentioned
+# you: the conversation has to be read to find out.
+SEARCH_MENTIONS = f"""
+query SearchMentions($query: String!, $after: String) {{
+  search(query: $query, type: ISSUE_ADVANCED, first: 100, after: $after) {{
+    pageInfo {{ hasNextPage endCursor }}
+    nodes {{
+      __typename
+      ... on Issue {{ id updatedAt repository {{ nameWithOwner isPrivate }} }}
+      ... on PullRequest {{ id updatedAt repository {{ nameWithOwner isPrivate }} }}
+    }}
+  }}
+  {RATE_LIMIT}
+}}
+"""
+
+MENTION_COMMENT = "id author { __typename login } createdAt url body"
+
+# A thread's conversation, to find the mentions in it: the description, the latest comments, and for a pull
+# request its reviews with their line comments. And what the list of mentions offers: whether you wrote it,
+# and whether you may ask for reviews there.
+MENTION_THREADS = f"""
+query MentionThreads($ids: [ID!]!) {{
+  nodes(ids: $ids) {{
+    __typename
+    ... on Issue {{
+      id number title url issueState: state createdAt updatedAt body
+      author {{ __typename login }}
+      repository {{ nameWithOwner isPrivate }}
+      comments(last: 100) {{ nodes {{ {MENTION_COMMENT} }} }}
+    }}
+    ... on PullRequest {{
+      id number title url prState: state isDraft createdAt updatedAt body viewerDidAuthor
+      author {{ __typename login }}
+      repository {{ nameWithOwner isPrivate viewerPermission }}
+      comments(last: 100) {{ nodes {{ {MENTION_COMMENT} }} }}
+      reviews(last: 50) {{
+        nodes {{
+          id author {{ __typename login }} createdAt submittedAt url body
+          comments(first: 30) {{ nodes {{ {MENTION_COMMENT} path }} }}
+        }}
+      }}
+    }}
+  }}
+  {RATE_LIMIT}
+}}
+"""
+
+VIEWER_ID = """
+query ViewerId {
+  viewer { id login }
+}
+"""
+
+# Ask for your own review on a pull request, keeping whoever else was asked.
+REQUEST_MY_REVIEW = """
+mutation RequestMyReview($pr: ID!, $me: ID!) {
+  requestReviews(input: { pullRequestId: $pr, userIds: [$me], union: true }) {
+    pullRequest { id }
+  }
+}
+"""

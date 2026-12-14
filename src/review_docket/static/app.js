@@ -44,11 +44,13 @@
     const kind = open?.classList.contains("move-menu") ? ".move-menu" : ".review-menu";
     board.innerHTML = html;
     redrawMask();
+    redrawMentionsButton();
     if (choosing) rowOf(choosing)?.querySelector(kind)?.setAttribute("open", "");
     restoreGroups();
     markBeside();
     tellReview();
     if (cursor) setCursor(rowOf(cursor), false);
+    if (mentionsDialog?.open) await loadMentions(true);      // what the list of mentions says may have changed too
   }
 
   // The switch that masks sensitive pull requests is on the bar, which is drawn once. Each redraw of the
@@ -367,7 +369,7 @@
       if (follow(link, row?.dataset.id || openId)) event.preventDefault();
       return;
     }
-    if (panel && !solo && !panel.hidden && !panel.contains(event.target) && !event.target.closest?.(".row")) closeDetail();
+    if (panel && !solo && !panel.hidden && !panel.contains(event.target) && !event.target.closest?.(".row, dialog")) closeDetail();
   });
 
   // ------------------------------------------------------- the details
@@ -440,6 +442,7 @@
     }
     if (!done) return;
     form.closest(".move-menu")?.removeAttribute("open");     // moved: the list of lanes has done its work
+    if (form.matches("[data-syncs]")) watchSync(true);     // the server started a sync: follow it, and redraw when done
     // A form marked quiet changes nothing the page shows by itself (it opens another app).
     if (!form.matches("[data-quiet]")) {
       await refreshBoard();
@@ -474,6 +477,11 @@
   let noticeTimer = null;
 
   function say(text) {
+    if (mentionsDialog?.open) {
+      mentionsError.textContent = text;
+      mentionsError.hidden = !text;
+      return;
+    }
     if (!notice) return;
     clearTimeout(noticeTimer);
     notice.textContent = text;
@@ -600,6 +608,186 @@
     setInterval(() => { if (!watching && !document.hidden) checkSync(); }, 30000);
   }
 
+  // ---------------------------------------------------------- mentions
+
+  // The list of mentions of you: a dialog over the list, from the @ on the top bar or the "@" key. Its rows are
+  // fetched each time it opens, and again whenever the list is redrawn while it is up. Seeing it counts as having
+  // seen what is in it: the count on the @ goes, and the server notes when, so that only what is found later is new.
+  const mentionsDialog = document.getElementById("mentions");
+  const mentionsList = document.getElementById("mentions-list");
+  const mentionsError = document.getElementById("mentions-error");
+  const mentionsPlace = document.getElementById("mentions-place");
+  let mentionsAsked = 0;
+  let mentionsOpener = null;
+  let showingInList = false;      // the list is closing to show a row: the keyboard goes to the list, not the @
+
+  const mentionOf = (id) => (id ? mentionsList.querySelector(`.mention[data-id="${CSS.escape(id)}"]`) : null);
+
+  // Draw the list's rows afresh. `again` keeps your place in it: the row you were on, and the keyboard there.
+  async function loadMentions(again = false) {
+    if (!mentionsDialog) return;
+    const mine = ++mentionsAsked;
+    const was = again ? mentionsList.querySelector(".mention.is-cursor")?.dataset.id : null;
+    const focused = again && mentionsList.contains(document.activeElement);
+    const place = mentionsList.scrollTop;
+    let html;
+    try {
+      html = await partial("/mentions");
+    } catch (error) {
+      if (mine === mentionsAsked) mentionsList.textContent = `Could not load the list of mentions. ${error.message}`;
+      return;
+    }
+    if (mine !== mentionsAsked) return;
+    // The fragment is rendered by this app's own server, which escapes everything in it.
+    mentionsList.innerHTML = html;
+    if (again) {
+      mentionsList.scrollTop = place;
+      mentionCursor(mentionOf(was) || mentionsList.querySelector(".mention"), focused, false);
+    }
+    if (mentionsDialog.open) markMentionsSeen();
+  }
+
+  async function openMentions(opener = null) {
+    if (!mentionsDialog || mentionsDialog.open) return;
+    mentionsOpener = opener || document.activeElement;
+    mentionsError.hidden = true;
+    await loadMentions();
+    mentionsDialog.showModal();
+    mentionsList.scrollTop = 0;
+    mentionCursor(mentionsList.querySelector(".mention"));
+    markMentionsSeen();
+  }
+
+  // Everything the list shows has been seen, up to the newest mention in it: one found after that is still new.
+  function markMentionsSeen() {
+    const at = mentionsList.querySelector(".mentions-body")?.dataset.latest;
+    const button = mentionsPlace?.querySelector("a");
+    button?.querySelector(".mentions-count")?.remove();
+    button?.setAttribute("aria-label", "Mentions");
+    button?.setAttribute("title", "Mentions of you (@)");
+    if (!at) return;
+    fetch("/mentions/seen", {
+      method: "POST",
+      headers: { "X-Requested-With": "fetch", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ at }),
+    }).catch(() => {});
+  }
+
+  // The @ on the bar, with its count, comes fresh with each redraw of the list, as the switch beside it does.
+  function redrawMentionsButton() {
+    const fresh = board.querySelector("template#mentions-fresh");
+    if (!fresh) return;
+    fresh.remove();
+    // While the list is up, what is new in it is being seen: the redraw of the list brings no count.
+    if (!mentionsPlace || mentionsDialog?.open || fresh.innerHTML === mentionsPlace.innerHTML) return;
+    const focused = mentionsPlace.contains(document.activeElement);
+    mentionsPlace.replaceChildren(fresh.content);
+    if (focused) mentionsPlace.querySelector("a")?.focus();
+  }
+
+  // The row of the list you are on: marked, in view, and with the keyboard on its title.
+  function mentionCursor(item, focus = true, scroll = true) {
+    mentionsList.querySelector(".mention.is-cursor")?.classList.remove("is-cursor");
+    if (!item) return;
+    item.classList.add("is-cursor");
+    if (scroll) item.scrollIntoView({ block: "nearest" });
+    if (focus) item.querySelector(".mention-title[href], a, button")?.focus();
+  }
+
+  function mentionKeys(event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "j" && event.key !== "k") return;
+    event.preventDefault();
+    const all = [...mentionsList.querySelectorAll(".mention")];
+    const index = all.findIndex((item) => item.classList.contains("is-cursor"));
+    mentionCursor(all[Math.min(Math.max(index + (event.key === "j" ? 1 : -1), 0), all.length - 1)]);
+  }
+
+  // Close the list and show a pull request in it: selected, in view, and opened, as a click on its title opens it
+  // (beside the list in the desktop window, with the panel you were last in at the front; the drawer in a browser).
+  // A search or a filter that hides it is cleared (the grouping stays), and the lane, group or fold it is in is opened.
+  async function showInList(id) {
+    showingInList = true;
+    mentionsDialog.close();
+    let row = rowOf(id);
+    if (!row) {
+      const address = new URL(location.href);
+      const group = address.searchParams.get("group");
+      address.search = group ? new URLSearchParams({ group }).toString() : "";
+      history.replaceState(null, "", address);
+      if (search) search.value = "";
+      await refreshBoard();
+      row = rowOf(id);
+    }
+    if (!row) {
+      say("That pull request is not on your list any more.");
+      return;
+    }
+    for (let details = row.closest("details"); details; details = details.parentElement?.closest("details")) {
+      details.open = true;
+    }
+    setCursor(row, false);
+    row.scrollIntoView({ block: "center" });      // in the middle, where the eye goes, not at an edge
+    row.classList.remove("is-found");
+    void row.offsetWidth;             // so that the light comes on again for a row found twice
+    row.classList.add("is-found");
+    const title = row.querySelector("a.title");
+    if (title) follow(title, id);
+  }
+
+  // An issue or pull request that is not on your list, or one of its comments: in your usual browser from the
+  // desktop window, and in the window kept for GitHub from a browser, as the rows' GitHub links are.
+  function openOutside(href) {
+    const address = new URL(href, location.href).href;
+    if (inDesktop) askWindow("browser", { url: address });
+    else openBeside(address, BESIDE);
+  }
+
+  if (mentionsDialog) {
+    mentionsDialog.addEventListener("click", (event) => {
+      // A click on the dimmed page around the list puts it away.
+      const box = mentionsDialog.getBoundingClientRect();
+      if (event.target === mentionsDialog && (event.clientY < box.top || event.clientY > box.bottom
+          || event.clientX < box.left || event.clientX > box.right)) {
+        mentionsDialog.close();
+        return;
+      }
+      const link = event.target.closest?.("a[data-show-in-list], a[data-comment], a[data-out]");
+      if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const id = link.closest(".mention")?.dataset.id;
+      mentionCursor(link.closest(".mention"), false, false);
+      if ("showInList" in link.dataset) {
+        showInList(id);
+      } else if ("comment" in link.dataset) {
+        // A comment on a pull request on your list: its GitHub panel, at that comment. The list stays up.
+        setCursor(rowOf(id), false);
+        showGitHub(id, new URL(link.href, location.href).href, true);
+      } else {
+        openOutside(link.href);
+      }
+    });
+    mentionsList.addEventListener("focusin", (event) => {
+      const item = event.target.closest?.(".mention");
+      if (item && !item.classList.contains("is-cursor")) mentionCursor(item, false, false);
+    });
+    mentionsDialog.addEventListener("close", () => {
+      // Showing a row hands the keyboard to the list. Otherwise it goes back to whatever opened this.
+      if (showingInList) document.activeElement?.blur?.();
+      else mentionsOpener?.focus?.();
+      showingInList = false;
+      mentionsOpener = null;
+      say("");
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest?.("a[data-mentions]");
+    if (!opener || !mentionsDialog || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openMentions(opener);
+  });
+
   // ---------------------------------------------------------- keyboard
 
   // The rows that can be seen: not those inside a lane, group or fold that is closed.
@@ -635,6 +823,10 @@
 
   document.addEventListener("keydown", (event) => {
     if (keys?.open) return;       // while the list of keys is up, the keys in it do nothing
+    if (mentionsDialog?.open) {
+      mentionKeys(event);
+      return;
+    }
     if (event.key === "Escape") {
       const from = document.activeElement?.closest?.(".review-menu[open], .move-menu[open]");
       closeReviewMenus();
@@ -647,6 +839,11 @@
     if (event.key === "?") {
       event.preventDefault();
       showKeys();
+      return;
+    }
+    if (event.key === "@" && mentionsDialog) {
+      event.preventDefault();
+      openMentions();
       return;
     }
     const all = rows();

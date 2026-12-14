@@ -67,6 +67,15 @@ sensitive = false
 parallel = 4              # how many conversations to read at once
 max_per_pass = 100        # more than this many changed at once wait for the next pass
 
+[mentions]
+# The @ on the list's top bar opens a list of the issues and pull requests that mentioned
+# you lately, tracked or not, open or closed, with a count of the new ones on it. Each sync
+# looks for them with one search. Needs nothing more of the token than the rest does;
+# mentions of your teams need read:org, which `gh` asks for by default.
+enabled = true
+days = 30                 # how far back the list goes
+teams = true              # mentions of teams you are on count too, as well as mentions of you
+
 [desktop]
 # In the desktop window, each pull request you open keeps its panels' pages, so that
 # going back to it shows it as you left it. This is how many pull requests are kept; open

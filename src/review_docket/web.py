@@ -17,7 +17,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import anyio
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -27,16 +27,28 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import claude, db
+from . import claude, db, queries
 from .ai import ReadingPass
 from .config import Config
-from .github import GitHubClient, find_token
+from .github import GitHubClient, GitHubError, find_token
+from .mentions import build_mentions, count_new
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer, SyncStats
 from .terminal import TerminalManager
-from .views import GROUPINGS, ROLES, Filters, build_board, build_detail, launch_options, safe_url, short_age, snooze_span
+from .views import (
+    GROUPINGS,
+    ROLES,
+    Filters,
+    build_board,
+    build_detail,
+    launch_options,
+    safe_url,
+    short_age,
+    snooze_span,
+    span_words,
+)
 
 HERE = Path(__file__).parent
 SENSITIVE_COOKIE = "show_sensitive"
@@ -91,12 +103,17 @@ class SyncManager:
         # know to redraw. A sync that found nothing new leaves it, and the list as you have it.
         self.changes = 0
 
-    def start(self, *, full: bool = False) -> bool:
-        """Queue a sync unless one is already queued or running. Returns whether one was queued."""
+    def start(self, *, full: bool = False, again: bool = False) -> bool:
+        """Queue a sync unless one is already queued or running. Returns whether one was queued.
+
+        `again` queues one behind a sync that is running, though not behind one already queued: what the running
+        one began with is out of date, as when you have just chosen to track a pull request.
+        """
         with self._lock:
-            if any(job[0] == "sync" for job in (*self._jobs, self._current or ("",))):
+            waiting = (*self._jobs, *((self._current,) if self._current and not again else ()))
+            if any(job[0] == "sync" for job in waiting):
                 return False
-        return self._enqueue(("sync", full))
+        return self._enqueue(("sync", full), behind=again)
 
     def start_read(self, *, only: str | None = None, force: bool = False) -> bool:
         """Queue a reading pass: every pull request that has changed, or just one."""
@@ -104,9 +121,10 @@ class SyncManager:
             return False
         return self._enqueue(("read", only, force))
 
-    def _enqueue(self, job: tuple) -> bool:
+    def _enqueue(self, job: tuple, *, behind: bool = False) -> bool:
+        """Queue a job, unless the same one is queued already, or running (`behind` queues it after that one)."""
         with self._lock:
-            if self._stop.is_set() or job in self._jobs or job == self._current:
+            if self._stop.is_set() or job in self._jobs or (job == self._current and not behind):
                 return False
             self._jobs.append(job)
             if self._current is not None:
@@ -252,9 +270,15 @@ def create_app(
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost"),
     clock=None,
     on_quit=None,
+    github=None,
 ) -> FastAPI:
-    """The web app. `on_quit`, if given, stops the server it runs in: see the /quit route."""
+    """The web app. `on_quit`, if given, stops the server it runs in: see the /quit route. `github`, if given,
+    makes the client that asks GitHub for a review from the list of mentions."""
     manager = sync_manager or SyncManager(config)
+    connect_github = github or (lambda: GitHubClient(find_token()))
+    # The pull requests you asked for your own review on from the list of mentions, while this app has run: the
+    # list says so until the next sync brings them onto your list, and offers to take the request back.
+    requested_here: set[str] = set()
     sessions = session_manager or SessionManager(config)
     terminals = terminal_manager or TerminalManager(sessions)
     sessions.has_keyboard = terminals.has_keyboard      # a turn that ends in the terminal you are typing in is not news
@@ -331,6 +355,7 @@ def create_app(
                 show_sensitive=wants_sensitive(request), sessions=sessions.store.by_pr(),
                 in_terminal=terminals.live(), now=clock() if clock else None, used=sessions.store.used(),
             )
+            mentions_new = count_new(conn, config, store, clock() if clock else None)
         finally:
             conn.close()
 
@@ -352,6 +377,8 @@ def create_app(
                 "sync": manager.snapshot(data.last_sync),
                 "sessions_version": sessions_version()[0],
                 "partial": partial,
+                "mentions_on": config.mentions.enabled,
+                "mentions_new": mentions_new,
             },
         )
 
@@ -918,6 +945,104 @@ def create_app(
                 await websocket.close()
             except (WebSocketDisconnect, RuntimeError):
                 pass                               # closed already, or the page has gone and cannot be told
+
+    # ---------------------------------------------------- mentions of you
+
+    @app.get("/mentions", response_class=HTMLResponse)
+    def mention_list(request: Request):
+        """Where you, or a team you are on, were mentioned lately: a page of its own, or for the list's dialog."""
+        conn = open_db()
+        try:
+            data = build_mentions(
+                conn, config, store, show_sensitive=wants_sensitive(request), now=clock() if clock else None,
+                requested=requested_here,
+            )
+        finally:
+            conn.close()
+        partial = request.query_params.get("partial") == "1"
+        return templates.TemplateResponse(
+            request, "_mentions.html" if partial else "mentions.html",
+            {"mentions": data, "requested": requested_here, "span": span_words(config.mentions.days)},
+        )
+
+    @app.post("/mentions/seen")
+    async def mentions_seen(request: Request):
+        """Note that you have opened the list of mentions: every mention found up to `at` is no longer new."""
+        at = (await _form(request)).get("at") or ""
+        now = (clock() if clock else datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at) or at > now:
+            at = now
+        store.set_mentions_seen(at)
+        return _done(request)
+
+    def mention_thread(thread_id: str):
+        conn = open_db()
+        try:
+            return conn.execute("SELECT * FROM mention_threads WHERE id = ?", (thread_id,)).fetchone()
+        finally:
+            conn.close()
+
+    @app.get("/mentions/{thread_id}/github")
+    def mention_to_github(thread_id: str):
+        """Send the browser on to an issue or pull request that mentioned you, for a masked row of the list."""
+        row = mention_thread(thread_id)
+        url = safe_url(row["url"]) if row else None
+        if url is None:
+            return PlainTextResponse("That is not in the list of mentions.", status_code=404)
+        return RedirectResponse(url, status_code=302)
+
+    def open_pull(thread_id: str):
+        """A pull request from the list of mentions that is still open, or None."""
+        row = mention_thread(thread_id)
+        return row if row is not None and row["kind"] == "pr" and row["state"] == "OPEN" else None
+
+    @app.post("/mentions/{thread_id}/track")
+    async def track(request: Request, thread_id: str):
+        """Track a pull request that mentioned you, by hand: it joins your list with the next sync, which starts now."""
+        followed = (await _form(request)).get("followed", "1") == "1"
+        row = open_pull(thread_id) if followed else mention_thread(thread_id)
+        if row is None:
+            return PlainTextResponse("Only an open pull request can be tracked.", status_code=404)
+        store.set_followed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), followed=followed)
+        manager.start(again=True)
+        return _done(request)
+
+    @app.post("/mentions/{thread_id}/request-review")
+    def request_my_review(request: Request, thread_id: str):
+        """Ask GitHub for your own review on a pull request that mentioned you. The sync that starts brings it onto
+        your list, as a review requested of you."""
+        row = open_pull(thread_id)
+        if row is None:
+            return PlainTextResponse("Only an open pull request can be reviewed.", status_code=404)
+        try:
+            with connect_github() as client:
+                me = client.query(queries.VIEWER_ID).data["viewer"]["id"]
+                client.mutate(queries.REQUEST_MY_REVIEW, {"pr": thread_id, "me": me})
+        except GitHubError as error:
+            return PlainTextResponse(f"GitHub would not add you as a reviewer: {error}", status_code=409)
+        requested_here.add(thread_id)
+        manager.start(again=True)
+        return _done(request)
+
+    @app.post("/mentions/{thread_id}/withdraw")
+    def withdraw_my_review(request: Request, thread_id: str):
+        """Take back a request for your own review that you made from the list of mentions."""
+        row = mention_thread(thread_id)
+        if row is None or thread_id not in requested_here:
+            return PlainTextResponse("There is no review request of yours from here to take back.", status_code=404)
+        try:
+            with connect_github() as client:
+                login = client.query(queries.VIEWER_ID).data["viewer"]["login"]
+                owner, _, name = row["repo"].partition("/")
+                client.rest(
+                    "DELETE", f"/repos/{quote(owner)}/{quote(name)}/pulls/{int(row['number'])}/requested_reviewers",
+                    {"reviewers": [login]},
+                )
+        except GitHubError as error:
+            return PlainTextResponse(f"GitHub would not take back the request: {error}", status_code=409)
+        requested_here.discard(thread_id)
+        manager.start(again=True)
+        return _done(request)
 
     @app.post("/sensitive")
     async def sensitive(request: Request):

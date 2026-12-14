@@ -11,7 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -183,6 +183,40 @@ CREATE TABLE IF NOT EXISTS pr_verdicts (
     error         TEXT
 );
 
+-- Issues and pull requests where you, or a team you are on, were mentioned lately: any state, tracked or not.
+-- A row is the thread as it stood when its conversation was last read, at `updated_at`.
+CREATE TABLE IF NOT EXISTS mention_threads (
+    id               TEXT PRIMARY KEY,         -- the issue's or pull request's node ID
+    kind             TEXT NOT NULL,            -- 'issue' or 'pr'
+    repo             TEXT NOT NULL,
+    number           INTEGER NOT NULL,
+    title            TEXT NOT NULL DEFAULT '',
+    url              TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL,            -- OPEN, CLOSED, or MERGED
+    is_draft         INTEGER NOT NULL DEFAULT 0,
+    author           TEXT,
+    is_sensitive     INTEGER NOT NULL DEFAULT 0,
+    viewer_is_author INTEGER NOT NULL DEFAULT 0,
+    can_request      INTEGER NOT NULL DEFAULT 0,  -- you may ask for reviews there: triage access or more
+    updated_at       TEXT,
+    read_at          TEXT
+);
+
+-- One mention: a comment, review, line comment or description that names you or one of your teams.
+CREATE TABLE IF NOT EXISTS mentions (
+    id         TEXT PRIMARY KEY,               -- the comment's node ID, or the thread's ID and ':body'
+    thread_id  TEXT NOT NULL REFERENCES mention_threads (id) ON DELETE CASCADE,
+    actor      TEXT,
+    created_at TEXT NOT NULL,
+    found_at   TEXT NOT NULL,                  -- when this machine first saw it: what "new" goes by
+    place      TEXT NOT NULL,                  -- description, comment, review, or line
+    path       TEXT,                           -- the file a line comment is on
+    url        TEXT,
+    whom       TEXT NOT NULL,                  -- 'you', or the team mentioned: 'org/slug'
+    excerpt    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS mentions_by_thread ON mentions (thread_id, created_at);
+
 -- Remembered answers to lookups that are not tied to one row, such as "which
 -- pull request owns this branch" or "is owner/repo#12 an issue or a pull request".
 CREATE TABLE IF NOT EXISTS lookups (
@@ -246,6 +280,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     if version < 5:
         # Version 5 keeps the text of an unsubmitted review. Every sync reads it, so nothing is refetched.
         _add_column(conn, "pull_requests", "viewer_pending_body", "TEXT")
+    # Version 6 adds mention_threads and mentions, which the schema above creates.
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 

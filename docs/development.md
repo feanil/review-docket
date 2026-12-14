@@ -24,7 +24,8 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 | `refs.py`, `grouping.py` | Find references in text; work out epics, stacks and security advisories |
 | `status.py` | The lane rules, and how far a reading may change them |
 | `ai.py` | What Claude is shown, how it is asked, and the pass that keeps readings current |
-| `state.py` | Pins and lane changes, split between the shared and local stores |
+| `state.py` | Pins, lane changes and pull requests tracked by hand, split between the shared and local stores |
+| `mentions.py` | Find mentions of you in what people wrote, and build the list of them |
 | `checkout.py` | Check a pull request out without touching your own clones |
 | `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |

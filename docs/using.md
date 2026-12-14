@@ -160,7 +160,7 @@ In either, `j` and `k` move between pull requests, `Enter` opens the selected on
 shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
 Claude panel in the desktop window, the Review button's list in a browser),
 `d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
-the list of lanes to move it to, and `/` jumps
+the list of lanes to move it to, `@` opens the list of mentions, and `/` jumps
 to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.
 
@@ -173,6 +173,60 @@ title (or press `m` on the selected row). A list of the other lanes opens from i
 with its marker; the lane it is in is marked "where it is". Choose one and the row moves
 there. Snoozed is not in the list: the snooze button is that. A lane you choose holds until someone next acts on the pull request, and while it
 does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
+
+## Mentions of you
+
+The lanes are for the review cycle, so they leave out much of where people ask for you: an
+issue, a pull request nobody asked you to review, one that has merged since. The **@** at
+the right end of the list's top bar opens a list of those places, over the list (press `@`
+for it too). It covers the last 30 days (`days` under `[mentions]`), newest first, with one
+row for each issue or pull request, by its latest mention.
+
+**The count on the @** is how many issues and pull requests have a mention that this
+machine found since you last opened the list. Opening it clears the count, and each row
+that was new keeps a dot for as long as the list is up. A pull request already on your
+list counts as well: the mention may be what moved it to Your turn. Nothing is marked read
+on GitHub, and reading a notification there clears nothing here.
+
+**Each row says** what it is and where it stands (an open, draft, merged or closed pull
+request, or an open or closed issue), its title, who mentioned you and where (in the
+description, a comment, a review, or a comment on a line of a file), how long ago, and how
+many earlier mentions it has. Below that are three lines of what was said, from a little
+before your name, with your name in bold. A mention of a team you are on says which team
+(`teams` under `[mentions]` turns those off). Mentions by bots (and by anyone under `bots`
+in `[status]`), your own, and mentions inside a quoted reply or a block of code are left
+out, so a reply that quotes an old mention does not count it again.
+
+**Where its links go**:
+
+- **A pull request on your list**: its title, or **Show in list**, closes the list of
+  mentions, selects its row and opens it, as a click on its title does: beside the list in
+  the desktop window, with the panel you were last in at the front, and in the details
+  drawer in a browser. The lane, group or fold it is in is opened, and a search or filter
+  that hides it is cleared. What was said goes to that comment in its GitHub panel, beside
+  the list (in a browser, the window kept for GitHub), and the list stays up.
+- **Anything else**: its title, **GitHub**, or what was said opens it on GitHub, at the
+  comment for the last. From the desktop window that is your usual browser, since the
+  panels beside the list are for pull requests on it. In a browser it is the window kept
+  for GitHub.
+
+**An open pull request that is not on your list** has two more buttons:
+
+- **Track** follows it on your list without telling GitHub anything. It joins the list
+  with a sync that starts at once, in whatever lane the rules give a pull request you
+  watch, and stays while it is open. **Stop tracking**, on its row in the list of mentions, takes it
+  off again, unless something else puts it there.
+- **I'll review** asks GitHub to add you as a reviewer, as the Reviewers box on its
+  page would. The author can see that you did, and it joins your list as a request for
+  your review. It is offered only where you may ask for reviews (triage access or more),
+  and not on your own pull requests. While the app runs, the row offers **Withdraw
+  request** to take it back.
+
+Each sync looks for mentions with one search: you, and your teams, with `OR`. A search can
+only say that a thread changed lately, not when it mentioned you, so the app reads the
+conversation of each one that changed since it last looked, and no other. Looking for
+mentions of your teams needs the `read:org` scope, which `gh` has by default. If the search
+fails, the sync says so and the rest of it goes on.
 
 ## Lanes
 
@@ -255,8 +309,9 @@ That row keeps the status the rules give it, such as "Your draft. It is not in r
 ## How it finds things
 
 - **Tracked pull requests**: open ones where a review is requested from you or a team you
-  are on, ones you have reviewed or commented on, ones you wrote, and everything in the
-  repositories and epics you watch.
+  are on, ones you have reviewed or commented on, ones you wrote, everything in the
+  repositories and epics you watch, and the ones you chose to track from the list of
+  mentions.
 - **Epics**: an epic is any issue that has sub-issues, whatever its labels. A pull request
   belongs to an epic when an issue it is linked to sits under that epic. Formal links
   ("Closes #12", the Development sidebar) are preferred; mentions in either direction are

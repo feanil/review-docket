@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "_parts.html" import icon, mask_switch %}
+{% from "_parts.html" import icon, mask_switch, mentions_button %}
 {% block title %}Review Docket: {{ board.shown }} pull requests{% endblock %}
 {% block body %}
 <header class="bar">
@@ -23,6 +23,7 @@
     {# Beside it, the switch that masks sensitive pull requests. Its place is kept while there is nothing to
        mask, so that a redraw of the list can put one there when something comes to need it. #}
     <div class="mask" id="mask">{{ mask_switch(board) }}</div>
+    {% if mentions_on %}<div class="mentions-place" id="mentions-place">{{ mentions_button(mentions_new) }}</div>{% endif %}
   </div>
 </header>
 <p id="notice" class="notice" role="alert" hidden></p>
@@ -30,6 +31,18 @@
 {% include "_board.html" %}
 </div>
 <aside id="drawer" class="drawer" hidden aria-label="Pull request details" tabindex="-1"></aside>
+
+{# The list of mentions of you, over the list of pull requests. Its rows are fetched each time it opens. #}
+{% if mentions_on %}
+<dialog id="mentions" class="mentions-dialog" aria-labelledby="mentions-title">
+  <header class="mentions-head">
+    <h2 id="mentions-title">Mentions</h2>
+    <form method="dialog"><button type="submit" class="quiet">Close</button></form>
+  </header>
+  <p class="dialog-error" id="mentions-error" role="alert" hidden></p>
+  <div id="mentions-list" class="mentions-list"></div>
+</dialog>
+{% endif %}
 
 <dialog id="keys" class="keys" aria-labelledby="keys-title">
   <form method="dialog"><button type="submit" class="keys-close">Close</button></form>
@@ -44,6 +57,7 @@
     <dt><kbd>s</kbd></dt><dd>Snooze it, or wake a snoozed one</dd>
     <dt><kbd>m</kbd></dt><dd>Move it to another lane</dd>
     <dt><kbd>/</kbd></dt><dd>Go to the search box</dd>
+    {% if mentions_on %}<dt><kbd>@</kbd></dt><dd>Show where you were mentioned. In that list, <kbd>j</kbd> and <kbd>k</kbd> move between them</dd>{% endif %}
     <dt><kbd>Esc</kbd></dt><dd>Close this list</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
   </dl>

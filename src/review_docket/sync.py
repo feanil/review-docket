@@ -4,6 +4,10 @@ A sync has a cheap pass and an expensive one. The cheap pass runs a few searches
 to learn which pull requests are tracked and when each last changed. The
 expensive pass fetches full details, and only for pull requests that changed
 since their details were last fetched.
+
+Mentions of you go the same way, apart: one search finds the issues and pull
+requests that mention you or your teams, and only those that changed are read
+again to find the mentions in them.
 """
 
 from __future__ import annotations
@@ -15,16 +19,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 
-from . import queries
+from . import mentions, queries
 from .config import Config
 from .db import set_meta, upsert, utc_now
 from .github import GitHubClient, GitHubError
 from .refs import Ref, find_refs
+from .state import StateStore
 
 DETAIL_BATCH = 10
 EPIC_BATCH = 20
 ISSUE_BATCH = 50
 LOOKUP_BATCH = 25
+MENTION_BATCH = 10
+TEAMS_PER_SEARCH = 10
 MAX_EPIC_DEPTH = 8
 MAX_BRANCH_ROUNDS = 4
 BODY_LIMIT = 20_000
@@ -72,6 +79,8 @@ class SyncStats:
     unchanged: int = 0
     no_longer_tracked: int = 0
     skipped_sensitive: int = 0
+    mentions_read: int = 0       # issues and pull requests whose mentions of you were read again
+    mentions_dropped: int = 0    # mentions gone: too old for the list, or their comment deleted
     requests: int = 0
     cost: int = 0
     remaining: int | None = None
@@ -79,8 +88,9 @@ class SyncStats:
 
     @property
     def changed(self) -> bool:
-        """Whether the sync brought anything new: a pull request fetched again, or one no longer tracked."""
-        return bool(self.fetched or self.no_longer_tracked)
+        """Whether the sync brought anything new: a pull request fetched again, one no longer tracked, or a
+        change in where you were mentioned."""
+        return bool(self.fetched or self.no_longer_tracked or self.mentions_read or self.mentions_dropped)
 
     def summary(self) -> str:
         warnings = f" {len(self.warnings)} warning(s)." if self.warnings else ""
@@ -94,10 +104,13 @@ class Syncer:
         conn: sqlite3.Connection,
         github: GitHubClient,
         log: Callable[[str], None] | None = None,
+        store: StateStore | None = None,
     ) -> None:
         self.config = config
         self.conn = conn
         self.gh = github
+        # Where the pull requests you track by hand are listed.
+        self.store = store or StateStore(config.state_dir, config.local_state_dir)
         self.log = log or (lambda message: None)
         self.stats = SyncStats()
         self.viewer = ""
@@ -128,6 +141,7 @@ class Syncer:
         self._fetch_missing_issues()
         self._resolve_mentions(fetched)
         self._link_branches(full=full)
+        self._sync_mentions_of_you()
 
         set_meta(self.conn, "last_sync", self.now)
         self.conn.commit()
@@ -166,7 +180,20 @@ class Syncer:
             for node in self._search(query):
                 self._add_found(found, node, reason, light=node)
         self._discover_epics(found)
+        self._discover_followed(found)
         return found
+
+    def _discover_followed(self, found: dict[str, Found]) -> None:
+        """Track the open pull requests you chose to track by hand, from the list of mentions."""
+        wanted = self.store.followed()
+        for batch in _chunks(wanted, LOOKUP_BATCH):
+            refs = [(*repo.split("/", 1), number) for repo, number in batch]
+            result = self.gh.query(queries.issue_or_pr_lookup(refs))
+            self._note_errors(result.errors, "pull requests you track by hand")
+            for index in range(len(batch)):
+                node = (result.data.get(f"r{index}") or {}).get("issueOrPullRequest")
+                if node and node.get("__typename") == "PullRequest" and node.get("prState") == "OPEN":
+                    self._add_found(found, node, "followed", light=None)
 
     def _search(self, query: str) -> Iterator[dict]:
         after = None
@@ -269,6 +296,8 @@ class Syncer:
             "DELETE FROM pr_issue_links WHERE issue_id IN (SELECT id FROM issues WHERE is_sensitive = 1)"
         )
         conn.execute("DELETE FROM issues WHERE is_sensitive = 1")
+        conn.execute("DELETE FROM mentions WHERE thread_id IN (SELECT id FROM mention_threads WHERE is_sensitive = 1)")
+        conn.execute("DELETE FROM mention_threads WHERE is_sensitive = 1")
 
     def _tracked_ids(self) -> list[str]:
         return [row[0] for row in self.conn.execute("SELECT id FROM pull_requests WHERE tracked = 1")]
@@ -833,6 +862,132 @@ class Syncer:
                     self._remember_lookup("ref", ref.key)
                 resolved[ref.key] = target
         return resolved
+
+    # ------------------------------------------------------- mentions of you
+
+    def _sync_mentions_of_you(self) -> None:
+        """Find the issues and pull requests that mentioned you or your teams lately, and read those that changed.
+
+        A failure here is a warning: the list of pull requests is fetched and stands without it.
+        """
+        settings = self.config.mentions
+        conn = self.conn
+        if not settings.enabled:
+            dropped = conn.execute("DELETE FROM mentions").rowcount
+            conn.execute("DELETE FROM mention_threads")
+            self.stats.mentions_dropped += dropped
+            return
+        since = mentions.window_start(self.config)
+        try:
+            teams = self._viewer_teams() if settings.teams else []
+            found: dict[str, str | None] = {}
+            for query in self._mention_queries(teams, since[:10]):
+                for node in self._search_mentions(query):
+                    repo = node["repository"]["nameWithOwner"]
+                    if self.config.track.is_excluded(repo):
+                        continue
+                    if not self.config.sensitive.track and self._is_sensitive(repo, node["repository"]["isPrivate"]):
+                        continue
+                    found[node["id"]] = node.get("updatedAt")
+            known = dict(conn.execute("SELECT id, updated_at FROM mention_threads").fetchall())
+            stale = [thread_id for thread_id, updated in found.items() if updated is None or known.get(thread_id) != updated]
+            for batch in _chunks(stale, MENTION_BATCH):
+                result = self.gh.query(queries.MENTION_THREADS, {"ids": batch})
+                self._note_errors(result.errors, "reading mentions of you")
+                for node in result.data.get("nodes") or []:
+                    if node and node.get("__typename") in ("Issue", "PullRequest"):
+                        self._store_mention_thread(node, teams, since)
+                conn.commit()
+        except GitHubError as error:
+            self._warn(f"Could not look for mentions of you: {error}")
+            return
+        # Every search answered, so a thread it no longer finds has had nothing happen in the window: forget it.
+        gone = [thread_id for thread_id in known if thread_id not in found]
+        for batch in _chunks(gone, 500):
+            marks = ", ".join("?" for _ in batch)
+            self.stats.mentions_dropped += conn.execute(f"DELETE FROM mentions WHERE thread_id IN ({marks})", batch).rowcount
+            conn.execute(f"DELETE FROM mention_threads WHERE id IN ({marks})", batch)
+        self.stats.mentions_dropped += conn.execute("DELETE FROM mentions WHERE created_at < ?", (since,)).rowcount
+
+    def _viewer_teams(self) -> list[str]:
+        """Your teams, as 'org/slug'. An organization that will not say (it wants single sign-on for this token,
+        say) is left out without a word: mentions of its teams could not be searched for either."""
+        result = self.gh.query(queries.VIEWER_TEAMS, {"login": self.viewer})
+        teams = set()
+        organizations = ((result.data.get("viewer") or {}).get("organizations") or {}).get("nodes") or []
+        for organization in organizations:
+            for team in ((organization or {}).get("teams") or {}).get("nodes") or []:
+                if team and team.get("combinedSlug"):
+                    teams.add(team["combinedSlug"])
+        return sorted(teams)
+
+    @staticmethod
+    def _mention_queries(teams: list[str], since: str) -> list[str]:
+        """The searches for mentions: you, and your teams a few at a time, each with what changed since `since`."""
+        if not teams:
+            return [f"mentions:@me updated:>={since}"]
+        queries_ = []
+        for index, batch in enumerate(_chunks(teams, TEAMS_PER_SEARCH)):
+            terms = (["mentions:@me"] if index == 0 else []) + [f"team:{team}" for team in batch]
+            queries_.append(f"({' OR '.join(terms)}) updated:>={since}")
+        return queries_
+
+    def _search_mentions(self, query: str) -> Iterator[dict]:
+        after = None
+        while True:
+            result = self.gh.query(queries.SEARCH_MENTIONS, {"query": query, "after": after})
+            self._note_errors(result.errors, "the search for mentions of you")
+            search = result.data["search"]
+            for node in search["nodes"]:
+                if node and node.get("id") and node.get("repository"):
+                    yield node
+            if not search["pageInfo"]["hasNextPage"]:
+                return
+            after = search["pageInfo"]["endCursor"]
+
+    def _store_mention_thread(self, node: dict, teams: list[str], since: str) -> None:
+        """Keep a thread that mentions you, and its mentions of you in the window.
+
+        Each mention keeps when this machine first found it, which is what makes it new in the list.
+        """
+        conn = self.conn
+        is_pr = node["__typename"] == "PullRequest"
+        repo = node["repository"]["nameWithOwner"]
+        upsert(
+            conn,
+            "mention_threads",
+            "id",
+            {
+                "id": node["id"],
+                "kind": "pr" if is_pr else "issue",
+                "repo": repo,
+                "number": node["number"],
+                "title": node.get("title") or "",
+                "url": node.get("url") or "",
+                "state": (node.get("prState") if is_pr else node.get("issueState")) or "OPEN",
+                "is_draft": int(bool(node.get("isDraft"))),
+                "author": _login(node.get("author")),
+                "is_sensitive": int(self._is_sensitive(repo, node["repository"]["isPrivate"])),
+                "viewer_is_author": int(bool(node.get("viewerDidAuthor")) or (_login(node.get("author")) or "").lower() == self.viewer.lower()),
+                "can_request": int(mentions.can_request(node)),
+                "updated_at": node.get("updatedAt"),
+                "read_at": self.now,
+            },
+        )
+        found = mentions.mentions_in(node, self.viewer, teams, self.config.status.bots, since)
+        first_found = dict(conn.execute("SELECT id, found_at FROM mentions WHERE thread_id = ?", (node["id"],)).fetchall())
+        conn.execute("DELETE FROM mentions WHERE thread_id = ?", (node["id"],))
+        self.stats.mentions_dropped += len(set(first_found) - {mention.id for mention in found})
+        conn.executemany(
+            "INSERT OR REPLACE INTO mentions (id, thread_id, actor, created_at, found_at, place, path, url, whom, excerpt) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (mention.id, node["id"], mention.actor, mention.created_at, first_found.get(mention.id, self.now),
+                 mention.place, mention.path, mention.url, mention.whom, mention.excerpt)
+                for mention in found
+            ],
+        )
+        self.stats.mentions_read += 1
 
     # ------------------------------------------------------------- branches
 

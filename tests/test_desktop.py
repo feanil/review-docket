@@ -2290,6 +2290,27 @@ def test_a_link_clicked_in_a_terminal_goes_to_the_github_tab_if_it_is_the_pull_r
 
 
 @needs_qt
+def test_the_list_of_mentions_has_github_opened_in_your_browser_and_nothing_else(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    opened = []
+    monkeypatch.setattr(desktop.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    window = a_window(tmp_path)
+    guard = offline(window)
+    try:
+        ask = asking(window.list.page())
+        assert ask("browser", url="https://github.com/openedx/openedx-core/issues/9") is False
+        ask("browser", url=f"{BASE}/mentions/PR5/github")         # a masked one, sent on to GitHub by the app
+        for nothing in ("https://example.com/", "http://github.com/x", "file:///etc/passwd", "javascript:alert(1)", ""):
+            ask("browser", url=nothing)
+        assert opened == ["https://github.com/openedx/openedx-core/issues/9", f"{BASE}/mentions/PR5/github"]
+        assert window.row is None and "(other)" not in window.panes      # nothing beside the list moves
+    finally:
+        window.release()
+        del guard
+
+
+@needs_qt
 def test_a_link_clicked_before_the_window_knows_where_the_pull_request_is_waits_for_the_server(qt, tmp_path, listening, monkeypatch):
     from review_docket import desktop
     from review_docket.desktop import DocketWindow

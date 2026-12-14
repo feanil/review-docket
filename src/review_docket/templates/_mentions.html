@@ -1,0 +1,86 @@
+{# The list of mentions of you: one row for each issue or pull request, by its latest mention, newest first. The
+   page's script shows it in a dialog over the list; without the script it is a page of its own.
+
+   A pull request on your list is shown there ("Show in list") and opened, and a link to the comment opens its
+   GitHub panel at that comment. Anything else opens on GitHub: in your usual browser, from the desktop window. An
+   open pull request that is not on your list can be tracked by hand, or you can ask to review it. #}
+{% from "_parts.html" import icon %}
+{% set state_words = {
+  "pr-open": "Open pull request", "pr-draft": "Draft pull request", "pr-merged": "Merged pull request",
+  "pr-closed": "Closed pull request", "issue-open": "Open issue", "issue-closed": "Closed issue",
+} %}
+<div class="mentions-body" data-latest="{{ mentions.latest or '' }}" data-new="{{ mentions.new }}">
+{% if not mentions.enabled %}
+<p class="mentions-empty">Looking for mentions is turned off: <code>enabled = false</code> under <code>[mentions]</code> in config.toml.</p>
+{% elif not mentions.rows %}
+<p class="mentions-empty">Nobody has mentioned you{% if mentions.teams %} or your teams{% endif %} in the last {{ span }}.</p>
+{% else %}
+<ol class="plain mention-rows">
+  {% for row in mentions.rows %}
+  {% set kind = row.kind ~ "-" ~ row.state %}
+  <li class="mention{% if row.new %} is-new{% endif %}{% if row.in_list %} is-listed{% endif %}" data-id="{{ row.id }}">
+    <span class="thread-state state-{{ kind }}" role="img" aria-label="{{ state_words[kind] }}" title="{{ state_words[kind] }}">{{ icon(kind) }}</span>
+    <div class="mention-what">
+      <p class="mention-headline">
+        {% if row.new %}<span class="new-dot" title="New since you last looked"></span><span class="visually-hidden">New: </span>{% endif %}
+        {% if row.in_list %}
+        <a class="mention-title{% if row.hidden %} is-masked{% endif %}" href="/pr/{{ row.id }}" data-show-in-list title="Show it in your list, and open it">{{ row.title }}</a>
+        {% elif row.url %}
+        <a class="mention-title{% if row.hidden %} is-masked{% endif %}" href="{{ row.url }}" target="_blank" rel="noopener" data-out title="Open it on GitHub">{{ row.title }}</a>
+        {% else %}
+        <span class="mention-title{% if row.hidden %} is-masked{% endif %}">{{ row.title }}</span>
+        {% endif %}
+      </p>
+      <p class="mention-sub">
+        <span class="ref">{{ row.ref }}</span>
+        <span>{% if row.actor %}@{{ row.actor }} {% endif %}{{ row.place }}{% if row.whom != "you" %}, to @{{ row.whom }}{% endif %}</span>
+        <span title="{{ row.said }} ago"><span aria-hidden="true">{{ row.at }}</span><span class="visually-hidden">{{ row.said }} ago</span></span>
+        {% if row.earlier %}<span>{{ row.earlier }} earlier</span>{% endif %}
+      </p>
+      {% if row.pieces %}
+      {%- set comment_attributes = ' data-comment' if row.in_list else ' target="_blank" rel="noopener" data-out' -%}
+      <a class="mention-excerpt" href="{{ row.comment_url }}"{{ comment_attributes | safe }} title="{{ 'Show this comment in its GitHub panel' if row.in_list else 'Open this comment on GitHub' }}">
+        {%- for text, is_mention in row.pieces %}{% if is_mention %}<strong>{{ text }}</strong>{% else %}{{ text }}{% endif %}{% endfor -%}
+      </a>
+      {% endif %}
+      {% if row.pending == "followed" %}
+      <p class="mention-pending" role="status">Tracking it. It joins your list once the sync under way is done.</p>
+      {% elif row.pending == "requested" %}
+      <p class="mention-pending" role="status">GitHub has you as a reviewer now. It joins your list once the sync under way is done.</p>
+      {% endif %}
+    </div>
+    <div class="mention-acts">
+      {% if row.in_list %}
+      <a class="button" href="/pr/{{ row.id }}" data-show-in-list>Show in list</a>
+      {% elif row.url %}
+      <a class="button" href="{{ row.url }}" target="_blank" rel="noopener" data-out>GitHub <span aria-hidden="true">↗</span></a>
+      {% endif %}
+      {% if row.can_track %}
+      <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
+        <input type="hidden" name="followed" value="1">
+        <button type="submit" title="Follow it in your list, without telling GitHub anything">Track</button>
+      </form>
+      {% endif %}
+      {% if row.can_request %}
+      <form method="post" action="/mentions/{{ row.id }}/request-review" data-async data-syncs>
+        <button type="submit" title="Ask GitHub to add you as a reviewer. The author can see that, and it joins your list.">I'll review</button>
+      </form>
+      {% endif %}
+      {% if row.followed and (row.in_list or row.pending == "followed") %}
+      <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
+        <input type="hidden" name="followed" value="0">
+        <button type="submit" class="quiet" title="Stop tracking it by hand. It stays on your list only if something else puts it there.">Stop tracking</button>
+      </form>
+      {% endif %}
+      {% if row.id in requested %}
+      <form method="post" action="/mentions/{{ row.id }}/withdraw" data-async data-syncs>
+        <button type="submit" class="quiet" title="Take back the request for your review that you made here">Withdraw request</button>
+      </form>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+{% if mentions.rows %}<p class="mentions-note fine">Mentions of you{% if mentions.teams %} and your teams{% endif %} in the last {{ span }}, newest first. Mentions by bots, and in quoted replies, are left out.</p>{% endif %}
+</div>

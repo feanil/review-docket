@@ -79,6 +79,48 @@ def pr_node(pr_id: str, repo: str, number: int, **overrides) -> dict:
     return node
 
 
+def comment_node(comment_id: str, author: str, body: str, at: str = "2026-12-10T09:00:00Z", *, bot: bool = False,
+                 path: str | None = None) -> dict:
+    """A comment as the mentions query returns it: on an issue or pull request, or on a line of a review."""
+    node = {
+        "id": comment_id,
+        "author": {"__typename": "Bot" if bot else "User", "login": author},
+        "createdAt": at,
+        "url": f"https://github.com/openedx/openedx-core/pull/1#issuecomment-{comment_id}",
+        "body": body,
+    }
+    if path is not None:
+        node["path"] = path
+    return node
+
+
+def thread_node(thread_id: str, repo: str, number: int, *, kind: str = "PullRequest", comments=(), reviews=(),
+                state: str = "OPEN", body: str = "", author: str = "alice", private: bool = False,
+                permission: str = "WRITE", updated: str = "2026-12-10T09:00:00Z", **overrides) -> dict:
+    """An issue or pull request as the mentions query returns it."""
+    noun = "pull" if kind == "PullRequest" else "issues"
+    node = {
+        "__typename": kind,
+        "id": thread_id,
+        "number": number,
+        "title": f"{'Pull request' if kind == 'PullRequest' else 'Issue'} {number}",
+        "url": f"https://github.com/{repo}/{noun}/{number}",
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": updated,
+        "body": body,
+        "author": {"__typename": "User", "login": author},
+        "repository": {"nameWithOwner": repo, "isPrivate": private},
+        "comments": {"nodes": list(comments)},
+    }
+    if kind == "PullRequest":
+        node.update(prState=state, isDraft=False, viewerDidAuthor=author == "me", reviews={"nodes": list(reviews)})
+        node["repository"]["viewerPermission"] = permission
+    else:
+        node["issueState"] = state
+    node.update(overrides)
+    return node
+
+
 def stub_of(pr: dict) -> dict:
     keys = ["__typename", "id", "number", "title", "url", "prState", "isDraft", "updatedAt",
             "baseRefName", "headRefName", "isCrossRepository", "author", "repository"]
@@ -97,6 +139,22 @@ class FakeGitHub:
         self.requests = 0
         self.cost = 0
         self.remaining = 5000
+        self.mention_threads: dict[str, dict] = {}   # what mentions you, as the mentions query returns it
+        self.teams: list[str] = []
+        self.searched: list[str] = []                # every search for mentions, as asked
+        self.review_requests: list[tuple[str, str]] = []   # (pull request, user) asked for by the app
+        self.rest_calls: list[tuple[str, str, dict | None]] = []
+        self.refuse: str | None = None               # a message to refuse every mutation with
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        pass
+
+    def add_mention_thread(self, thread: dict) -> dict:
+        self.mention_threads[thread["id"]] = thread
+        return thread
 
     def add_pr(self, pr: dict, *found_by: str) -> dict:
         self.prs[pr["id"]] = pr
@@ -113,7 +171,7 @@ class FakeGitHub:
 
     def query(self, document: str, variables: dict | None = None) -> QueryResult:
         variables = variables or {}
-        operation = re.search(r"query (\w+)", document).group(1)
+        operation = re.search(r"(?:query|mutation) (\w+)", document).group(1)
         self.calls.append(operation)
         self.requests += 1
         self.cost += 1
@@ -121,8 +179,45 @@ class FakeGitHub:
         data["rateLimit"] = RATE_LIMIT
         return QueryResult(data=data)
 
+    def mutate(self, document: str, variables: dict | None = None) -> dict:
+        from review_docket.github import GitHubError
+
+        if self.refuse:
+            self.calls.append("refused")
+            raise GitHubError(self.refuse)
+        return self.query(document, variables).data
+
+    def rest(self, method: str, path: str, body: dict | None = None):
+        self.rest_calls.append((method, path, body))
+        return None
+
     def _Viewer(self, document, variables):
         return {"viewer": {"login": self.viewer}}
+
+    def _ViewerId(self, document, variables):
+        return {"viewer": {"id": f"U_{self.viewer}", "login": self.viewer}}
+
+    def _ViewerTeams(self, document, variables):
+        return {"viewer": {"organizations": {"nodes": [{"teams": {"nodes": [{"combinedSlug": team} for team in self.teams]}}]}}}
+
+    def _SearchMentions(self, document, variables):
+        query = variables["query"]
+        self.searched.append(query)
+        since = re.search(r"updated:>=(\S+)", query).group(1)
+        nodes = [
+            {"__typename": thread["__typename"], "id": thread["id"], "updatedAt": thread["updatedAt"],
+             "repository": {key: thread["repository"][key] for key in ("nameWithOwner", "isPrivate")}}
+            for thread in self.mention_threads.values()
+            if thread["updatedAt"][:10] >= since
+        ]
+        return {"search": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}
+
+    def _MentionThreads(self, document, variables):
+        return {"nodes": [self.mention_threads.get(thread_id) for thread_id in variables["ids"]]}
+
+    def _RequestMyReview(self, document, variables):
+        self.review_requests.append((variables["pr"], variables["me"]))
+        return {"requestReviews": {"pullRequest": {"id": variables["pr"]}}}
 
     def _SearchPrs(self, document, variables):
         ids: list[str] = []

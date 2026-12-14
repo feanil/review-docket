@@ -178,6 +178,15 @@ class AiConfig:
 
 
 @dataclass(frozen=True)
+class MentionsConfig:
+    """Whether to look for places on GitHub where you, or a team you are on, were mentioned."""
+
+    enabled: bool = True
+    days: int = 30          # how far back the list of mentions goes
+    teams: bool = True      # count mentions of your teams as well as of you
+
+
+@dataclass(frozen=True)
 class DesktopConfig:
     keep_open: int = 20      # how many pull requests keep their panes in the desktop window
 
@@ -194,6 +203,7 @@ class Config:
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     ai: AiConfig = field(default_factory=AiConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
+    mentions: MentionsConfig = field(default_factory=MentionsConfig)
 
     @property
     def cache_db_path(self) -> Path:
@@ -345,6 +355,7 @@ def parse_config(raw: dict, base_dir: Path, *, environ: Mapping[str, str] | None
     """
     known_sections = {
         "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai", "desktop",
+        "mentions",
     }
     unknown = set(raw) - known_sections
     if unknown:
@@ -407,7 +418,15 @@ def parse_config(raw: dict, base_dir: Path, *, environ: Mapping[str, str] | None
         sessions=_sessions(raw, base_dir, data_dir, state_dir),
         ai=_ai(raw),
         desktop=_desktop(raw),
+        mentions=_mentions(raw),
     )
+
+
+def _mentions(raw: dict) -> MentionsConfig:
+    section = _section(raw, "mentions", {"enabled": bool, "days": int, "teams": bool})
+    if not 1 <= section.get("days", MentionsConfig.days) <= 365:
+        raise ConfigError("[mentions] days must be between 1 and 365")
+    return MentionsConfig(**section)
 
 
 def _desktop(raw: dict) -> DesktopConfig:

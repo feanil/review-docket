@@ -119,6 +119,7 @@ TABS_PATH = "/shell/tabs"          # which review a pull request has, and so wha
 CHANGED_PATH = "/shell/changed"    # the page changed something that this app's other pages may be showing
 BAR_PATH = "/shell/bar"            # the list's top bar is this tall, in these colours: the strip over the panels matches it
 LINK_PATH = "/shell/link"          # a link clicked in a Claude terminal: to the pull request's GitHub tab, or your browser
+BROWSER_PATH = "/shell/browser"    # open a page in your usual browser: an issue or pull request from the list of mentions
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of the panels, as base64
 SIZES = re.compile(r"<Sizes>[^<]*</Sizes>")                     # the sizes of the places, in that record
@@ -1106,6 +1107,8 @@ class DocketWindow(QMainWindow):
                 self._list_bar_said(asked.get("said"))      # only the list's own bar counts
         elif url.path == CHANGED_PATH:
             self._pass_on(asker)
+        elif url.path == BROWSER_PATH:
+            self.open_in_browser(asked.get("url", ""))
         elif not row:
             return
         elif url.path == TABS_PATH:
@@ -1134,6 +1137,15 @@ class DocketWindow(QMainWindow):
                 self._drop_session_pane(row, gone)
             if news and asker is not None:
                 self._pass_on(asker)              # a review started, or a session connected, from a pane: the list should know
+
+    def open_in_browser(self, address: str) -> None:
+        """Open a page in your usual browser, as the list of mentions asks for one not on your list.
+
+        Only GitHub, or this app (which sends a masked one on to GitHub), is opened: a page cannot have this
+        window hand anything else to the desktop.
+        """
+        if may_show(address[:8000], self.base):
+            QDesktopServices.openUrl(QUrl(address[:8000]))
 
     def _drop_session_pane(self, row: str, session: str) -> None:
         """Close the pane of a session that a pull request's Claude panel showed, now that the pull request has none.
