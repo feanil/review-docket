@@ -78,11 +78,31 @@ def test_the_path_carried_along_is_the_terminals_own_with_each_folder_once():
     assert carried_path("/other/.venv/bin:/usr/bin", environment="/proj/.venv") == "/other/.venv/bin:/usr/bin"
 
 
+def test_a_virtual_environment_activated_in_the_terminal_is_left_out_too():
+    # Activated for other work, as tutor's might be; its python and pip are no business of the app's sessions.
+    seen = "/home/me/tutor/.venv/bin:/proj/.venv/bin:/home/me/.local/bin:/usr/bin"
+    assert carried_path(seen, environment="/proj/.venv", activated="/home/me/tutor/.venv") == "/home/me/.local/bin:/usr/bin"
+    # The same folder written with a trailing slash is the same folder.
+    assert carried_path("/home/me/tutor/.venv/bin/:/usr/bin", environment="", activated="/home/me/tutor/.venv/") == "/usr/bin"
+
+
 def test_install_leaves_out_the_environment_it_is_running_in(tmp_path, a_config, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(sys, "prefix", "/proj/.venv")
     monkeypatch.setattr(sys, "base_prefix", "/usr")
     env = {"XDG_DATA_HOME": str(tmp_path / "data"), "PATH": "/proj/.venv/bin:/usr/bin:/bin:/usr/bin"}
+    assert "Exec=env PATH=/usr/bin:/bin " in launcher.install(a_config, environ=env).read_text()
+
+
+def test_install_leaves_out_a_virtual_environment_activated_in_the_terminal(tmp_path, a_config, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "prefix", "/proj/.venv")
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    env = {
+        "XDG_DATA_HOME": str(tmp_path / "data"),
+        "VIRTUAL_ENV": "/home/me/tutor/.venv",
+        "PATH": "/proj/.venv/bin:/home/me/tutor/.venv/bin:/usr/bin:/bin",
+    }
     assert "Exec=env PATH=/usr/bin:/bin " in launcher.install(a_config, environ=env).read_text()
 
 

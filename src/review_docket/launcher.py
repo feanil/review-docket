@@ -96,19 +96,24 @@ def start_command(config_path: Path, *, uv: str | None = None, project: Path | N
     return [sys.executable, "-m", "review_docket.cli", "--config", str(config_path), "app"]
 
 
-def carried_path(path: str, *, environment: str | None = None) -> str:
+def carried_path(path: str, *, environment: str | None = None, activated: str | None = None) -> str:
     """The PATH to hand the app: the terminal's own, with each folder said once.
 
     `uv run` puts its environment's folder at the front for whatever it runs, and
     the launcher is usually installed that way. That entry is uv's, not the
     terminal's, and uv adds it again every time the app starts; so it is left out.
+
+    So is the folder of a virtual environment activated in the terminal
+    (`activated`, from $VIRTUAL_ENV). It is there for whatever the terminal was
+    being used for, not for this app, and left in, its python and pip would come
+    first in every Claude session the app starts.
     """
     if environment is None:
         environment = sys.prefix if sys.prefix != sys.base_prefix else ""
-    own = str(Path(environment) / "bin") if environment else None
+    left_out = {os.path.normpath(Path(env) / "bin") for env in (environment, activated) if env}
     kept: list[str] = []
     for folder in path.split(os.pathsep):
-        if folder and folder != own and folder not in kept:
+        if folder and os.path.normpath(folder) not in left_out and folder not in kept:
             kept.append(folder)
     return os.pathsep.join(kept)
 
@@ -153,7 +158,8 @@ def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path
     folder = applications_dir(env)
     target = folder / f"{NAME}.desktop"
     theme = icon_theme_dir(env)
-    text = entry(start_command(config_path), path=carried_path(env.get("PATH", os.defpath)), working_dir=config_path.parent)
+    path = carried_path(env.get("PATH", os.defpath), activated=env.get("VIRTUAL_ENV"))
+    text = entry(start_command(config_path), path=path, working_dir=config_path.parent)
     try:
         _remove_icons(theme)                      # a size an older copy had and this one does not
         for where, source in theme_icons().items():

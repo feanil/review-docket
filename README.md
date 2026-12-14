@@ -174,7 +174,9 @@ Review Docket to the applications GNOME (or any other desktop) lists, with its o
 it starts and pins like anything else. It writes
 `~/.local/share/applications/review-docket.desktop`, which records where this checkout and
 your configuration file are, and the `PATH` of the terminal you ran it from (a desktop starts
-applications with a shorter one, and the app needs `git`, `gh` and `claude`). It also puts
+applications with a shorter one, and the app needs `git`, `gh` and `claude`). A virtual
+environment activated in that terminal is left out of the `PATH`, so that its `python` does
+not come first in the Claude sessions the app starts. It also puts
 the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler drawing made
 for small sizes. Run it again if you move the checkout or the configuration file;
 `uv run review-docket launcher --remove` takes both out.
