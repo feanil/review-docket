@@ -14,9 +14,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import ai, db, matching
+from . import ai, db, doctor, matching
 from . import launcher
-from .config import Config, ConfigError, find_config_path, load_config
+from .config import Config, ConfigError, find_config_path, load_config, write_starter_config
 from .github import GitHubClient, GitHubError, find_token
 from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStore, describe
 from .state import StateStore
@@ -34,6 +34,15 @@ def main(argv: list[str] | None = None) -> int:
         help="path to the configuration file (default: $REVIEW_DOCKET_CONFIG, else ~/.config/review-docket/config.toml)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+
+    init = commands.add_parser("init", help="write a starter configuration file, with every setting explained")
+    init.add_argument(
+        "--owner", action="append", default=[], metavar="NAME",
+        help="follow the pull requests you are involved in only under this GitHub owner (repeat for more)",
+    )
+    init.add_argument("--notes-dir", metavar="FOLDER", help="where review notes go; setting it turns Claude reviews on")
+
+    commands.add_parser("doctor", help="check this machine's setup, and say how to fix what is missing")
 
     sync = commands.add_parser("sync", help="fetch tracked pull requests from GitHub")
     sync.add_argument("--full", action="store_true", help="refetch details even if unchanged")
@@ -86,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "launcher":
             return run_launcher(args.config, remove=args.remove)
+        if args.command == "init":
+            return run_init(args.config, owners=args.owner, notes_dir=args.notes_dir)
+        if args.command == "doctor":
+            return run_doctor(args.config)
         config = load_config(args.config)
         if args.command == "serve":
             return run_serve(config, port=args.port, background_sync=not args.no_sync)
@@ -334,6 +347,27 @@ def run_launcher(config: str | None, *, remove: bool) -> int:
     print(f"Review Docket is now in your list of applications ({written}).")
     print("It starts the desktop window from this folder with this configuration. If you move the folder, run this again.")
     return 0
+
+
+def run_init(config: str | None, *, owners: list[str], notes_dir: str | None) -> int:
+    """Write a starter configuration file where the app will look for it."""
+    path = find_config_path(config)
+    if notes_dir and not notes_dir.startswith("~"):
+        # Said on the command line, a relative folder means one under where the command was run,
+        # but in the file it would be read from the file's own folder; so it is written in full.
+        notes_dir = str(Path(notes_dir).resolve())
+    write_starter_config(path, owners=owners, notes_dir=notes_dir)
+    print(f"Wrote {path}.")
+    print("Edit it to choose what to track; every setting is explained in it.")
+    print("Then run `review-docket doctor` to check the rest of this machine's setup.")
+    return 0
+
+
+def run_doctor(config: str | None) -> int:
+    """Check this machine's setup and say how to fix what is missing. Fails if anything stops the app working."""
+    findings = doctor.diagnose(config)
+    print(doctor.report(findings))
+    return 1 if any(finding.status == doctor.FAIL for finding in findings) else 0
 
 
 def run_app(config: Config, *, port: int | None, background_sync: bool, check: str | None = None) -> int:

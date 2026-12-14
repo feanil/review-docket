@@ -10,21 +10,44 @@ sessions from the list.
 
 ## Setup
 
-Requires Python 3.11 or later, [uv](https://docs.astral.sh/uv/), and a GitHub token.
-The token comes from `GH_TOKEN` or `GITHUB_TOKEN` if set, otherwise from the GitHub CLI
-(`gh auth login`).
+You need:
+
+- Python 3.11 or later, and [uv](https://docs.astral.sh/uv/).
+- A GitHub token. The app uses `GH_TOKEN` or `GITHUB_TOKEN` if one is set, and otherwise
+  the sign-in of the [GitHub CLI](https://cli.github.com): run `gh auth login`, whose usual
+  scopes include the `repo` and `read:org` the app needs. Reading GitHub Projects fields
+  needs `read:project` as well (`gh auth refresh -s read:project`).
+- For Claude reviews and Claude's readings: Claude Code, signed in (run `claude` once and
+  use `/login`, or set `ANTHROPIC_API_KEY`), and git, which reviews check pull requests out
+  with. Both features are off until the configuration turns them on, and the rest of the
+  app works without either tool.
+
+Then, in this folder:
 
 ```bash
 uv sync
-mkdir -p ~/.config/review-docket
-cp config.example.toml ~/.config/review-docket/config.toml
+uv run review-docket init      # write a starter configuration file
+uv run review-docket doctor    # check the rest of this machine's setup
 ```
 
-Edit `~/.config/review-docket/config.toml` to choose what to track. It is per-machine. When
-`XDG_CONFIG_HOME` is set, the app looks in `$XDG_CONFIG_HOME/review-docket/` instead, and
-`--config` or `REVIEW_DOCKET_CONFIG` points it at a file anywhere else. What the app keeps
+`init` writes `~/.config/review-docket/config.toml`, a copy of
+[`config.example.toml`](src/review_docket/config.example.toml) with every setting
+explained. Edit it to choose what to track. Two settings can be given to `init` instead:
+`--owner openedx` follows the pull requests you are involved in only under that GitHub
+owner (give it more than once for more), and `--notes-dir ~/reviews` turns Claude reviews
+on, with their notes in that folder. `init` never writes over a file that is there.
+
+The configuration is per-machine. When `XDG_CONFIG_HOME` is set, the app looks in
+`$XDG_CONFIG_HOME/review-docket/` instead, and `--config` or `REVIEW_DOCKET_CONFIG` points
+it at a file anywhere else, for `init` as for every other command. What the app keeps
 goes under `~/.local/share/review-docket/` unless the configuration says otherwise; see
 [Where things are kept](#where-things-are-kept). Nothing is kept in this folder.
+
+`doctor` checks the configuration and the folders it names, git, the GitHub token and
+what it may do, Claude Code and its version, and whether the desktop window is installed.
+It says how to fix each thing it finds, and changes nothing itself. It sends one request,
+to GitHub, to learn whose the token is. It does not check Claude Code's sign-in, since the
+only way to is to ask Claude something.
 
 ## Use
 
@@ -646,7 +669,8 @@ connecting it there by hand.
 ### Profiles
 
 A profile is one way of starting a review: a prompt, a model, an effort level, the skills
-to use, and how the unattended first pass treats permissions. `config.example.toml`
+to use, and how the unattended first pass treats permissions.
+[`config.example.toml`](src/review_docket/config.example.toml), which `init` copies,
 documents every setting. The Claude panel's review form lists your profiles, each with
 its model and effort. For one review with another model and effort, choose **Other model and
 effort…** and then both of them: it is your default profile's review, its prompt, skills and
@@ -821,6 +845,8 @@ The tests point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders
 | `web.py`, `templates/`, `static/` | The web app |
 | `desktop.py` | The desktop window: the list, with a pull request's panels beside it (GitHub, its review's terminal, its details) |
 | `launcher.py` | The entry in the desktop's list of applications |
+| `config.py`, `config.example.toml` | Find, read and check the configuration; the example `init` writes |
+| `doctor.py` | Check this machine's setup for `review-docket doctor` |
 | `cli.py` | The `review-docket` command |
 
 `spikes/` holds throwaway experiments.

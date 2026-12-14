@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 import httpx
@@ -25,17 +26,28 @@ class QueryResult:
     errors: list[dict] = field(default_factory=list)
 
 
+TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
 def find_token() -> str:
     """Return a GitHub token from the environment or from the gh command-line tool."""
-    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-        if os.environ.get(name):
-            return os.environ[name]
-    if shutil.which("gh"):
-        result = subprocess.run(
-            ["gh", "auth", "token"], capture_output=True, text=True, timeout=30, check=False
-        )
+    return token_and_source()[0]
+
+
+def token_and_source(
+    environ: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] | None = None,
+    run: Callable[..., subprocess.CompletedProcess] | None = None,
+) -> tuple[str, str]:
+    """Return a GitHub token, and where it came from: the variable that held it, or "gh"."""
+    env = os.environ if environ is None else environ
+    for name in TOKEN_VARIABLES:
+        if env.get(name):
+            return env[name], name
+    if (which or shutil.which)("gh"):
+        result = (run or subprocess.run)(["gh", "auth", "token"], capture_output=True, text=True, timeout=30, check=False)
         if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
+            return result.stdout.strip(), "gh"
     raise GitHubError(
         "No GitHub token found. Set GH_TOKEN, or sign in with the GitHub CLI (`gh auth login`)."
     )

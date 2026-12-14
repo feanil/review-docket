@@ -1,6 +1,7 @@
-# Copy this file to ~/.config/review-docket/config.toml ($XDG_CONFIG_HOME/review-docket/
-# if you set that) and edit it. It is per-machine. To keep it somewhere else, pass
-# --config or set REVIEW_DOCKET_CONFIG.
+# Review Docket's configuration. `review-docket init` writes a copy of this file to
+# ~/.config/review-docket/config.toml ($XDG_CONFIG_HOME/review-docket/ if you set that)
+# for you to edit. It is per-machine. To keep it somewhere else, pass --config or set
+# REVIEW_DOCKET_CONFIG, to init as to every other command.
 
 [github]
 # The token comes from GH_TOKEN or GITHUB_TOKEN if set, otherwise from `gh auth token`.

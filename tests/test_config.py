@@ -1,8 +1,19 @@
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from review_docket.config import ConfigError, config_home, data_home, find_config_path, load_config, parse_config
+from review_docket import cli
+from review_docket.config import (
+    ConfigError,
+    config_home,
+    data_home,
+    example_config,
+    find_config_path,
+    load_config,
+    parse_config,
+    write_starter_config,
+)
 
 
 def test_reviews_are_off_until_a_notes_folder_is_set(tmp_path):
@@ -136,13 +147,47 @@ def test_rejects_session_settings_it_cannot_honor(tmp_path, raw, message):
 
 
 def test_the_example_configuration_loads(tmp_path):
-    import tomllib
-    from pathlib import Path
-
-    raw = tomllib.loads((Path(__file__).parent.parent / "config.example.toml").read_text())
+    raw = tomllib.loads(example_config())
     config = parse_config(raw, base_dir=tmp_path)
     assert config.sessions.notes_dir is None           # off until the user chooses a folder
     assert config.sessions.profiles[0].label == "Full review"
+    assert config.track.owners == ()
+
+
+def test_init_writes_the_example_where_the_app_will_look(xdg_dirs, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["init", "--owner", "openedx", "--owner", "overhangio", "--notes-dir", "notes"]) == 0
+    path = xdg_dirs.config / "review-docket" / "config.toml"
+    assert f"Wrote {path}." in capsys.readouterr().out
+
+    config = load_config()
+    assert config.track.owners == ("openedx", "overhangio")
+    # Relative on the command line means under where it was run, so it is written in full.
+    assert config.sessions.notes_dir == tmp_path / "notes"
+    # Everything else is the example as it stands, every setting explained.
+    assert path.read_text().count("\n#") == example_config().count("\n#") - 1     # the notes_dir line, now set
+
+
+def test_init_keeps_a_home_relative_notes_folder_as_written(tmp_path):
+    path = tmp_path / "config.toml"
+    write_starter_config(path, notes_dir="~/reviews")
+    assert 'notes_dir = "~/reviews"' in path.read_text()
+
+
+def test_init_never_writes_over_a_configuration_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[server]\nport = 9000\n")
+    with pytest.raises(ConfigError, match="already a configuration file"):
+        write_starter_config(path)
+    assert path.read_text() == "[server]\nport = 9000\n"
+
+
+def test_init_writes_nothing_the_app_would_refuse(tmp_path):
+    with pytest.raises(ConfigError, match="not a GitHub user or organization"):
+        write_starter_config(tmp_path / "config.toml", owners=["open edx"])
+    with pytest.raises(ConfigError, match="must not be inside data_dir"):
+        write_starter_config(tmp_path / "config.toml", notes_dir=str(data_home() / "local" / "notes"))
+    assert not (tmp_path / "config.toml").exists()
 
 
 def test_claude_reads_nothing_until_it_is_turned_on(tmp_path):

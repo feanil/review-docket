@@ -9,16 +9,21 @@ directory variables, on a Mac as much as on Linux.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 
 CONFIG_ENV_VAR = "REVIEW_DOCKET_CONFIG"
 CONFIG_FILE_NAME = "config.toml"
 APP_FOLDER = "review-docket"
+# The example configuration, every setting explained. It ships inside the package, for `init`.
+EXAMPLE_NAME = "config.example.toml"
+GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 
 
 class ConfigError(Exception):
@@ -261,19 +266,66 @@ def find_config_path(explicit: str | None = None, *, environ: Mapping[str, str] 
     return config_home(env) / CONFIG_FILE_NAME
 
 
-def load_config(explicit: str | None = None) -> Config:
-    path = find_config_path(explicit)
+def load_config(explicit: str | None = None, *, environ: Mapping[str, str] | None = None) -> Config:
+    path = find_config_path(explicit, environ=environ)
     if not path.is_file():
         raise ConfigError(_no_config_message(path))
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"{path} is not valid TOML: {error}") from error
-    return parse_config(raw, base_dir=path.parent)
+    return parse_config(raw, base_dir=path.parent, environ=environ)
+
+
+def example_config() -> str:
+    """The example configuration's text."""
+    return resources.files(__package__).joinpath(EXAMPLE_NAME).read_text(encoding="utf-8")
+
+
+def starter_config(*, owners: Sequence[str] = (), notes_dir: str | None = None) -> str:
+    """The example configuration, with the few settings `init` takes filled in.
+
+    The rest of the file, its comments included, is the example's as it stands, so
+    that every setting is there to read about and change.
+    """
+    text = example_config()
+    if owners:
+        for owner in owners:
+            if not GITHUB_LOGIN.fullmatch(owner):
+                raise ConfigError(f"{owner!r} is not a GitHub user or organization name")
+        text = _set_line(text, r"owners = \[\]", "owners = " + json.dumps(list(dict.fromkeys(owners))))
+    if notes_dir:
+        text = _set_line(text, r'# notes_dir = "~/reviews"', f"notes_dir = {json.dumps(notes_dir)}")
+    return text
+
+
+def write_starter_config(path: Path, *, owners: Sequence[str] = (), notes_dir: str | None = None) -> None:
+    """Write a starter configuration file, but never over one that is there."""
+    if path.exists():
+        raise ConfigError(f"There is already a configuration file at {path}. Edit it, or move it away and run init again.")
+    text = starter_config(owners=owners, notes_dir=notes_dir)
+    parse_config(tomllib.loads(text), base_dir=path.parent)      # what the app will make of it when it starts
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as file:
+            file.write(text)
+    except FileExistsError as error:
+        raise ConfigError(f"There is already a configuration file at {path}.") from error
+
+
+def _set_line(text: str, pattern: str, replacement: str) -> str:
+    """Put a value in place of the start of one line of the example, or fail loudly if the example has changed."""
+    changed, count = re.subn(rf"^{pattern}", lambda _: replacement, text, count=1, flags=re.MULTILINE)
+    if count != 1:
+        raise AssertionError(f"{EXAMPLE_NAME} no longer has a line starting {pattern!r} for init to fill in")
+    return changed
 
 
 def _no_config_message(path: Path) -> str:
-    message = f"No configuration file at {path}. Copy config.example.toml there, or point --config or ${CONFIG_ENV_VAR} at one."
+    message = (
+        f"No configuration file at {path}. Run `review-docket init` to write one there,"
+        f" or point --config or ${CONFIG_ENV_VAR} at one you have."
+    )
     # The app used to read config.toml from the folder it was started in, which was its source folder.
     left_behind = Path.cwd() / CONFIG_FILE_NAME
     if left_behind.is_file() and left_behind.resolve() != path:
