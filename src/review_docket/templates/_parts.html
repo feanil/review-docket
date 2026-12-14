@@ -1,3 +1,5 @@
+{# Why a pull request in a security advisory's private fork says "checks disabled": the row's tip, and the details. #}
+{% set checks_disabled_words = "GitHub does not run status checks in a security advisory's private fork. Run the tests yourself." %}
 {% set lane_titles = {
   "your_turn": "Your turn", "ready": "Ready to merge", "their_turn": "Their turn",
   "blocked": "Blocked", "stalled": "Stalled", "not_started": "Not started", "snoozed": "Snoozed"
@@ -245,7 +247,7 @@
     </p>
   </div>
   <div class="meta">
-    {% if row.ci %}<span class="ci ci-{{ row.ci }}">checks {{ row.ci }}</span>{% endif %}
+    {% if row.ci %}<span class="ci ci-{{ row.ci }}"{% if row.ci == "disabled" %} title="{{ checks_disabled_words }}"{% endif %}>checks {{ row.ci }}</span>{% endif %}
     {# How long it has waited, which Your turn and Ready to merge are ordered by, and how long since
        anyone acted: "2d | 4h". The same in words for the pointer, and for a screen reader. #}
     {% set short, said = row.times %}

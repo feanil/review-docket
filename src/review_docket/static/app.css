@@ -308,6 +308,9 @@ details.lane:not([open]) > summary.lane-head .hint { display: none; }
 .meta { display: grid; gap: 0.05rem; justify-items: end; color: var(--ink-3); white-space: nowrap; }
 .ci-pass { color: var(--green); }
 .ci-fail { color: var(--red); font-weight: 650; }
+/* None run, by GitHub's design, in a security advisory's private fork: neither a pass nor a failure, so neither
+   colour, and the pointer says why. */
+.ci-disabled { cursor: help; }
 
 /* The buttons keep to the right of their column, and the column to one width, so that the
    pins of every row stand in a line. */

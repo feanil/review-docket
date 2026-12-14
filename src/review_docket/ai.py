@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import claude, db
+from . import claude, db, grouping
 from .config import Config
 from .status import role_of
 
@@ -366,6 +366,9 @@ def _part(row: sqlite3.Row, role: str) -> str:
 def _checks(row: sqlite3.Row) -> str:
     words = {"SUCCESS": "passing", "FAILURE": "failing", "ERROR": "failing", "PENDING": "running", "EXPECTED": "running"}
     checks = words.get(row["ci_state"] or "", "none reported")
+    if not row["ci_state"] and grouping.advisory_of(row["repo"]):
+        # Not something for the author to chase: GitHub never runs them there.
+        checks = "not run, since GitHub runs no status checks in a security advisory's private fork"
     return f"{checks}, and it has merge conflicts" if row["mergeable"] == "CONFLICTING" else checks
 
 

@@ -416,7 +416,8 @@ def _load_views(
             epics=() if hidden else chips,
             stack=places.get(pr_id),
             pinned=choice.pinned,
-            ci=CI_WORDS.get(row["ci_state"] or ""),
+            # GitHub runs no status checks in a security advisory's private fork: there, none is not a gap.
+            ci=CI_WORDS.get(row["ci_state"] or "") or ("disabled" if grouping.advisory_of(row["repo"]) else None),
             updated_at=status.last_activity_at or row["updated_at"],
             updated=short_age(status.last_activity_at or row["updated_at"], now),
             waiting=short_age(status.since, now) if status.since else None,

@@ -423,3 +423,12 @@ def test_claude_is_told_not_to_repeat_that_you_only_follow_a_pull_request():
     from review_docket.ai import SYSTEM_PROMPT
 
     assert "Do not say that they only follow it" in " ".join(SYSTEM_PROMPT.split())
+
+
+def test_claude_is_told_why_an_advisory_fork_has_no_checks():
+    from review_docket.ai import _checks
+
+    advisory = {"repo": "openedx/openedx-core-ghsa-1234-abcd-5678", "ci_state": None, "mergeable": "MERGEABLE"}
+    assert _checks(advisory) == "not run, since GitHub runs no status checks in a security advisory's private fork"
+    assert _checks({**advisory, "ci_state": "SUCCESS"}) == "passing"
+    assert _checks({**advisory, "repo": "openedx/openedx-core"}) == "none reported"

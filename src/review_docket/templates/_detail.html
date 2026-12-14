@@ -1,4 +1,4 @@
-{% from "_parts.html" import court, icon %}
+{% from "_parts.html" import court, icon, checks_disabled_words %}
 {% set view = detail.view %}
 {% set status = view.status %}
 <article class="detail" data-id="{{ view.id }}" data-sessions="{{ sessions_version }}" data-generation="{{ generation }}" data-changes="{{ changes }}">
@@ -55,7 +55,7 @@
     {% if view.author %}<dt>Author</dt><dd>@{{ view.author }}</dd>{% endif %}
     {% if detail.branch %}<dt>Branch</dt><dd>{{ detail.branch }}</dd>{% endif %}
     <dt>Size</dt><dd>{{ detail.size }}</dd>
-    <dt>Checks</dt><dd>{{ view.ci or "none reported" }}{% if detail.row.mergeable == "CONFLICTING" %}, with merge conflicts{% endif %}</dd>
+    <dt>Checks</dt><dd>{% if view.ci == "disabled" %}disabled. {{ checks_disabled_words }}{% else %}{{ view.ci or "none reported" }}{% endif %}{% if detail.row.mergeable == "CONFLICTING" %}, with merge conflicts{% endif %}</dd>
     {% if detail.reviews %}
     <dt>Reviews</dt>
     <dd>{% for login, what, when in detail.reviews %}@{{ login }} {{ what }} {{ when }} ago{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>

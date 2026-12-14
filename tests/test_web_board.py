@@ -934,3 +934,19 @@ def test_your_part_names_what_you_are_doing_on_each(tmp_path):
     part = TestClient(app).get("/").text.split("<h2>Your part</h2>")[1].split("</ul>")[0]
     assert sorted(re.findall(r'>([A-Z][a-z]+) <span class="count">1</span>', part)) == ["Developing", "Reviewing"]
     assert "Yours" not in part
+
+
+def test_a_pull_request_in_an_advisorys_private_fork_says_its_checks_are_disabled(tmp_path):
+    """GitHub runs no status checks there. A blank would look like the app had lost them."""
+    client, _, conn = a_board(tmp_path)
+    conn.execute("UPDATE pull_requests SET ci_state = NULL WHERE id IN ('PR1', 'PR7')")
+    conn.execute("UPDATE pull_requests SET repo = ? WHERE id = 'PR7'", (FORK_A,))     # an advisory's own fork's name
+    conn.commit()
+    html = client.get("/").text
+    advisory = html.split('data-id="PR7"', 1)[1].split("</article>", 1)[0]
+    assert ('<span class="ci ci-disabled" title="GitHub does not run status checks in a security advisory&#39;s private '
+            'fork. Run the tests yourself.">checks disabled</span>') in advisory
+    # Anywhere else, no checks reported is not the same: there may simply be none yet.
+    assert 'class="ci' not in html.split('data-id="PR1"', 1)[1].split("</article>", 1)[0]
+    assert "<dd>disabled. GitHub does not run status checks" in client.get("/pr/PR7?partial=1").text
+    assert "<dd>none reported" in client.get("/pr/PR1?partial=1").text
