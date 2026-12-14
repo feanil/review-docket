@@ -141,7 +141,7 @@ BLANK_LABEL = "Blank session"
 # What a session's row says when it is there to carry on and nothing is going on in it.
 IDLE = "Idle"
 # What it says when Claude has finished a turn in it that you have not looked at yet.
-UNREAD = "Claude finished"
+UNREAD = "Finished"
 
 ACTIVE_STATES = ("preparing", "running")
 STOP_GRACE = timedelta(seconds=8)
@@ -1424,12 +1424,12 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
 
     if session.later_state == "quiet":
         return (
-            "quiet", "Check on Claude",
+            "quiet", "Stuck?",
             f"Claude was mid-task but has written nothing for {age(session.later_at, now)}. "
             "It may be waiting for your approval.",
         )
     if session.later_state == "working":
-        return "working", "Claude working", "Claude is working in this session."
+        return "working", "Working", "Claude is working in this session."
     if session.later_state == "asking":
         return "asking", "Input needed", f"Claude asked you something {age(session.later_at, now)} ago, and is waiting for your answer."
     # From here on the session is there to carry on, and nothing is going on in it. Claude may have finished

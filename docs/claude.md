@@ -117,14 +117,14 @@ to, and submit or discard.
 |---|---|
 | Checking out, Reviewing | The first pass is under way. Click it to watch, and to stop it if you want. |
 | Review ready | The first pass finished, and you have not looked at it yet. |
-| Claude working | You carried the session on, and Claude is mid-turn. |
+| Working | You carried the session on, and Claude is mid-turn. |
 | Input needed | Claude asked you something and is waiting for your answer: a question, a plan to approve, or, in the Claude desktop app, a turn it ended saying its work cannot go on until you answer. A turn that ends on an offer, such as "Commit this?", is not one. |
-| Check on Claude | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
-| Claude finished | You carried the session on, and Claude has finished a turn you have not looked at since. A turn taken in the Claude desktop app never shows this: the desktop app marks what you have not read there itself. |
+| Stuck? | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
+| Finished | You carried the session on, and Claude has finished a turn you have not looked at since. A turn taken in the Claude desktop app never shows this: the desktop app marks what you have not read there itself. |
 | Idle | The session is there to carry on, nothing is going on in it, and there is nothing new to look at: you have looked at what Claude last finished, it is a blank session, or it is a session of yours from elsewhere. Point at it to see which. |
 | Stopped, Failed | Nothing is waiting. Click a failed one for why. |
 
-Review ready, Input needed and Claude finished are in your theme's highlight color, and count
+Review ready, Input needed and Finished are in your theme's highlight color, and count
 toward "ready for you" over the list. When a pull request has several sessions, the row shows one
 that is in motion first, then one that is waiting on you or that you have not looked at, then the
 newest.
@@ -135,7 +135,7 @@ is what all the pull request's sessions have cost together: "$3.20" as Claude Co
 
 ### What counts as looking
 
-Review ready and Claude finished say that Claude has finished something you have not seen.
+Review ready and Finished say that Claude has finished something you have not seen.
 They clear once you look at the session, which means one of these:
 
 - **Its terminal here has the keyboard**: you click into it or type in it, or click the row's
@@ -165,7 +165,7 @@ use slash commands and skills.
 - **The row says when Claude is waiting on your answer.** While Claude waits for you to
   answer something it asked, the row says **Input needed**, wherever you carried the
   session on: in a terminal here or in the Claude desktop app. It stays so until you
-  answer. A turn that simply ends turns the row from Claude working to **Claude finished**,
+  answer. A turn that simply ends turns the row from Working to **Finished**,
   or to **Idle** if you are in its terminal as it ends, or took the turn in the desktop app.
 - **The session keeps running when you look elsewhere.** Switching to another row, or
   bringing another tab in front of the terminal, hides it and nothing more. Reloading it, or
@@ -210,7 +210,7 @@ then what the session on show has cost, and its ⋯ menu.
   the terminal's window does the same. While another of the sessions is waiting on you, the
   count is in your theme's highlight color.
 - **A session's state is named only when there is something to say**: Reviewing, Checking
-  out, Claude working, Input needed, Review ready, Claude finished, Check on Claude, Failed or
+  out, Working, Input needed, Review ready, Finished, Stuck?, Failed or
   Stopped. An idle one says nothing; a dot before it means its terminal is running here.
 - **What a session is**: for a review started here, how it was started ("Full review, with
   claude-fable-5-2 at high effort"). For a blank session, the name you gave it. For a session

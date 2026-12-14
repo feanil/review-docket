@@ -598,7 +598,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     world.now = later.replace("00.000Z", "10Z")
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.live) == ("working", "Claude working", True)
+    assert (view.kind, view.label, view.live) == ("working", "Working", True)
     assert view.activity[-1][1] == "$ pytest"
     assert view.cost == "~$3.00"                     # $2.00 exactly, plus 50K output tokens at $20 a million
     assert "$2.00 for the first pass" in view.cost_detail and "about $1.00 since" in view.cost_detail
@@ -608,7 +608,7 @@ def test_later_turns_show_who_has_the_next_move_and_what_they_cost(world, tmp_pa
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
     # A turn that ends asks nothing of you, but nobody has looked at what it did.
-    assert (view.kind, view.label, view.needs_you) == ("done", "Claude finished", True)
+    assert (view.kind, view.label, view.needs_you) == ("done", "Finished", True)
     assert view.sentence == "Claude finished its turn under a minute ago. You have not looked at it since."
     assert view.cost == "~$4.00"
 
@@ -645,7 +645,7 @@ def test_input_is_needed_only_while_claude_waits_for_your_answer(world, tmp_path
     """It used to say so after every turn Claude finished that you had not looked at, asked or not."""
     session, transcript = a_turn_ended_at(world, tmp_path)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("done", "Claude finished", True)
+    assert (view.kind, view.label, view.needs_you) == ("done", "Finished", True)
 
     with transcript.open("a") as handle:
         handle.write(transcript_line("user", "2030-01-01T13:06:00.000Z", words="Go on."))
@@ -666,12 +666,12 @@ def test_input_is_needed_only_while_claude_waits_for_your_answer(world, tmp_path
         handle.write(result_line("2030-01-01T14:00:05.000Z", "toolu_1"))
     world.now = "2030-01-01T14:00:06Z"
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Claude working"
+    assert world.view(session.id).label == "Working"
     with transcript.open("a") as handle:
         handle.write(transcript_line("assistant", "2030-01-01T14:01:00.000Z", stop="end_turn"))
     world.now = "2030-01-01T14:01:02Z"
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Claude finished"
+    assert world.view(session.id).label == "Finished"
 
 
 def test_a_turn_the_desktop_app_ends_waiting_on_your_answer_needs_input(world, tmp_path):
@@ -689,7 +689,7 @@ def test_a_turn_the_desktop_app_ends_waiting_on_your_answer_needs_input(world, t
         handle.write(transcript_line("user", "2030-01-01T13:08:00.000Z", words="The first."))
     world.now = "2030-01-01T13:08:02Z"
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Claude working"
+    assert world.view(session.id).label == "Working"
 
 
 def test_a_question_asked_and_answered_between_two_looks_leaves_the_row_as_it_was(world, tmp_path):
@@ -702,7 +702,7 @@ def test_a_question_asked_and_answered_between_two_looks_leaves_the_row_as_it_wa
     world.now = "2030-01-01T13:07:02Z"
     before = world.manager.store.version()
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Claude finished"
+    assert world.view(session.id).label == "Finished"
     assert world.manager.store.version() == before          # nothing the row shows has changed: the pages are not told
 
 
@@ -729,7 +729,7 @@ def test_a_turn_that_ends_while_you_are_in_its_terminal_is_one_you_saw(world, tm
     world.now = "2030-01-01T13:09:02Z"
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("done", "Claude finished", True)
+    assert (view.kind, view.label, view.needs_you) == ("done", "Finished", True)
 
 
 def test_a_turn_taken_in_the_desktop_app_is_never_news_here(world, tmp_path):
@@ -744,7 +744,7 @@ def test_a_turn_taken_in_the_desktop_app_is_never_news_here(world, tmp_path):
     a_turn(transcript, "2030-01-01T13:08:00.000Z", "2030-01-01T13:09:00.000Z", entrypoint="cli")
     world.now = "2030-01-01T13:09:02Z"
     world.manager.tick(transcripts=True)
-    assert world.view(session.id).label == "Claude finished"
+    assert world.view(session.id).label == "Finished"
 
 
 def test_a_turn_that_begins_and_ends_between_two_looks_is_news_all_the_same(world, tmp_path):
@@ -757,7 +757,7 @@ def test_a_turn_that_begins_and_ends_between_two_looks_is_news_all_the_same(worl
     world.now = "2030-01-01T13:07:02Z"
     world.manager.tick(transcripts=True)
     assert world.get(session.id).later_state == "waiting"           # as it was at the last look
-    assert world.view(session.id).label == "Claude finished"
+    assert world.view(session.id).label == "Finished"
     assert world.manager.store.version() != before                  # and the pages are told
 
 
@@ -862,7 +862,7 @@ def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path)
     world.now = "2030-01-01T13:10:00Z"
     world.manager.tick(transcripts=True)
     view = world.view(session.id)
-    assert (view.kind, view.label, view.needs_you) == ("quiet", "Check on Claude", True)
+    assert (view.kind, view.label, view.needs_you) == ("quiet", "Stuck?", True)
     assert "approval" in view.sentence
 
 
@@ -1114,7 +1114,7 @@ def test_a_found_session_follows_what_happens_in_it_after(world, tmp_path):
         handle.write(transcript_line("assistant", "2030-01-01T11:59:00.000Z", stop="tool_use", tool=True, usage={"output_tokens": 50_000}))
     world.manager.tick(transcripts=True, named=False)
     view = world.view(MINE)
-    assert (view.kind, view.label) == ("working", "Claude working")
+    assert (view.kind, view.label) == ("working", "Working")
     assert view.cost == "~$3.00"                    # and the new turn's tokens are counted on top
 
 

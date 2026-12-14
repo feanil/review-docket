@@ -183,7 +183,7 @@ def test_the_socket_starts_the_session_and_carries_the_terminal_both_ways(site):
         # A mark with a label has the dot beside the label, and the words for a screen reader after it.
         world.manager.store.update(session.id, later_state="working")
         menu = client.get("/pr/PR2/claude/picker", params={"session": session.id}).text
-        assert 'in-terminal">Claude working<span class="visually-hidden">, in a terminal here</span></span>' in menu
+        assert 'in-terminal">Working<span class="visually-hidden">, in a terminal here</span></span>' in menu
 
         # The page's own button ends it. The page is told, and the session is kept.
         assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204
