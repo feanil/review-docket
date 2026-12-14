@@ -900,3 +900,9 @@ desktop window's tests are skipped unless the `desktop` extra is installed
 a drawing, run `uv run --extra desktop python icons/build_icons.py` and commit what it
 writes there. It also makes a Mac app-bundle icon in `icons/macos/`, which is not committed
 because nothing uses it yet.
+
+## License
+
+Review Docket is licensed under the [Apache License, Version 2.0](LICENSE). It ships
+[xterm.js](https://xtermjs.org) in `src/review_docket/static/vendor/xterm/`, which is under
+the MIT license that comes with it there.

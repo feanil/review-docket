@@ -3,7 +3,24 @@ name = "review-docket"
 version = "0.1.0"
 description = "Track pull requests through the review cycle, with their epics, stacks, and Claude review sessions."
 readme = "README.md"
+# Review Docket's own code is Apache-2.0; the xterm.js it ships in static/vendor/xterm/ is MIT.
+license = "Apache-2.0 AND MIT"
+license-files = ["LICENSE", "src/review_docket/static/vendor/xterm/LICENSE*"]
+authors = [{ name = "David Ormsbee" }]
 requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "fastapi>=0.115",
     "httpx>=0.27",
@@ -11,6 +28,10 @@ dependencies = [
     "uvicorn>=0.30",
     "websockets>=14",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ormsbee/review-docket"
+Issues = "https://github.com/ormsbee/review-docket/issues"
 
 [project.scripts]
 review-docket = "review_docket.cli:main"
