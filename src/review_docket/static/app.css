@@ -20,8 +20,9 @@
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", sans-serif;
   --rail: 15.5rem;
   /* How tall the bar across the top is. What stays put beneath it as the page scrolls starts
-     exactly here: any other figure and it would slide the difference before it stopped. */
-  --bar: 3.6rem;
+     exactly here: any other figure and it would slide the difference before it stopped. Whole
+     pixels, with the bar's padding, so that the buttons centered on it land on whole pixels too. */
+  --bar: 51px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -100,7 +101,7 @@ select {
 .bar {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  min-height: var(--bar); padding: 0.4rem 1.25rem;
+  min-height: var(--bar); padding: 6px 18px;
   background: var(--paper);
   border-bottom: 1px solid var(--rule);
 }
@@ -117,16 +118,21 @@ select {
   border-radius: 6px;
   padding: 0.35rem 0.6rem 0.35rem 1.95rem;
 }
-.sync { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 0.75rem; color: var(--ink-2); text-align: right; }
+/* The buttons on the right are laid out from the bar's right edge, so whole-pixel buttons and gaps keep every one
+   of them on whole pixels. A box of fractional pixels has its border snapped to a pixel and its picture not,
+   and the picture looks off-center in it. */
+.sync { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--ink-2); text-align: right; }
+/* A button's form is only as tall as the button, like the @ beside them, so all three are centered alike. */
+.sync form { display: flex; }
 .sync[data-running="true"] .sync-now { opacity: 0.5; pointer-events: none; }
 /* Sync now is a picture, as pin and snooze are: out of the way until the pointer is on it. So is the
    switch at the end of the bar that masks sensitive pull requests. */
 .sync-now, .mask-names {
   display: inline-flex; align-items: center; justify-content: center;
-  color: var(--ink-2); border-color: transparent; background: none; padding: 0.3rem;
+  color: var(--ink-2); border-color: transparent; background: none; padding: 4px;
 }
 .sync-now:hover, .sync-now:focus-visible, .mask-names:hover, .mask-names:focus-visible { color: var(--ink); border-color: var(--rule); }
-.sync-now .icon, .mask-names .icon { width: 1.15rem; height: 1.15rem; }
+.sync-now .icon, .mask-names .icon { width: 16px; height: 16px; }
 /* The switch's place on the bar has no box of its own: the switch stands in line with Sync now, and while
    there is nothing to mask, the empty place leaves no gap. */
 .mask { display: contents; }
@@ -139,10 +145,10 @@ select {
 .mentions-place { display: contents; }
 .mentions-open {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  padding: 0.3rem; border: 1px solid transparent; border-radius: 6px; color: var(--ink-2);
+  padding: 4px; border: 1px solid transparent; border-radius: 6px; color: var(--ink-2);
 }
 .mentions-open:hover, .mentions-open:focus-visible { color: var(--ink); border-color: var(--rule); }
-.mentions-open .icon { width: 1.15rem; height: 1.15rem; }
+.mentions-open .icon { width: 16px; height: 16px; }
 .mentions-count {
   position: absolute; top: -0.2rem; right: -0.35rem; min-width: 1.05rem; height: 1.05rem; padding: 0 0.25rem;
   border-radius: 999px; background: var(--iris); color: var(--surface);
