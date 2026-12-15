@@ -1044,6 +1044,65 @@ def create_app(
         manager.start(again=True)
         return _done(request)
 
+    @app.post("/pr/{pr_id}/watch-instead")
+    async def watch_instead(request: Request, pr_id: str):
+        """Watch instead of reviewing, from the lane marker's list on a row whose review was asked of you by name:
+        take yourself off its reviewers on GitHub, and keep it on your list, tracked by hand. Its Undo
+        (`watching=0`) asks GitHub for your review again, and stops tracking it by hand if that is what this began.
+
+        The row is one you watch at once, before the sync that starts brings word from GitHub, and stays one until
+        someone asks for your review again or you review it after all. A review asked of a team you are in is not
+        offered this: GitHub cannot take one person off a team's request.
+        """
+        form = await _form(request)
+        watching = form.get("watching") == "1"
+        conn = open_db()
+        try:
+            row = conn.execute(
+                "SELECT repo, number, is_sensitive, state, viewer_request FROM pull_requests WHERE id = ? AND tracked = 1",
+                (pr_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None or row["state"] != "OPEN":
+            return PlainTextResponse("Only an open pull request on your list can be watched instead.", status_code=404)
+        sensitive = bool(row["is_sensitive"])
+        current = store.get(row["repo"], row["number"], sensitive=sensitive)
+        if watching and row["viewer_request"] != "direct":
+            return PlainTextResponse(
+                "Your review was not asked of you by name, so there is no request of yours to take back.", status_code=409
+            )
+        if not watching and not current.stepped_back_at:
+            return PlainTextResponse("You have not stepped back from reviewing this one.", status_code=404)
+
+        def tell_github() -> None:
+            with connect_github() as client:
+                viewer = client.query(queries.VIEWER_ID).data["viewer"]
+                if watching:
+                    owner, _, name = row["repo"].partition("/")
+                    client.rest(
+                        "DELETE", f"/repos/{quote(owner)}/{quote(name)}/pulls/{int(row['number'])}/requested_reviewers",
+                        {"reviewers": [viewer["login"]]},
+                    )
+                else:
+                    client.mutate(queries.REQUEST_MY_REVIEW, {"pr": pr_id, "me": viewer["id"]})
+
+        try:
+            await run_in_threadpool(tell_github)
+        except GitHubError as error:
+            what = "take you off its reviewers" if watching else "ask for your review again"
+            return PlainTextResponse(f"GitHub would not {what}: {error}", status_code=409)
+        if watching:
+            at = clock().strftime(db.TIME_FORMAT) if clock else db.utc_now()
+            store.set_stepped_back(row["repo"], row["number"], sensitive=sensitive, at=at, followed=True)
+        else:
+            # The form asks to stop tracking it by hand only where stepping back began that.
+            followed = current.followed and form.get("followed") != "0"
+            store.set_stepped_back(row["repo"], row["number"], sensitive=sensitive, at=None, followed=followed)
+        await run_in_threadpool(recorder.record_quietly)
+        manager.start(again=True)
+        return _done(request)
+
     @app.post("/mentions/{thread_id}/request-review")
     def request_my_review(request: Request, thread_id: str):
         """Ask GitHub for your own review on a pull request that mentioned you. The sync that starts brings it onto

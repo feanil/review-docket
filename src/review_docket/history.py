@@ -360,6 +360,10 @@ def _moved(
         return Move("moved", _when(acts[-1].at, last_at, now), from_lane, item.lane, "claude", words, masked, reading)
 
     status = item.status
+    # You took yourself off its reviewers, with Watch instead of reviewing, and the rules see one you watch now.
+    stepped_back = _plain(item.choice.stepped_back_at)
+    if stepped_back and status.role == "watching" and _is_news(stepped_back, floor):
+        return move("you", stepped_back, "you stepped back from reviewing it")
     pending = _plain(item.row["viewer_pending_at"])
     if status.firm and pending and _is_news(pending, floor):
         return move("github", pending, "you started a review on GitHub")

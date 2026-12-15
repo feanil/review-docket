@@ -59,7 +59,7 @@ def asked_me(at: str, actor: str = "alice") -> Event:
     return ev("review_requested", actor, at, extra={"reviewer": ME, "reviewer_kind": "user"})
 
 
-def status_of(*events: Event, settings: StatusConfig = SETTINGS, **parts):
+def status_of(*events: Event, settings: StatusConfig = SETTINGS, stepped_back_at: str | None = None, **parts):
     facts = PrFacts(
         row=parts.pop("row", None) or row(),
         events=tuple(sorted(events, key=lambda event: event.at)),
@@ -69,7 +69,7 @@ def status_of(*events: Event, settings: StatusConfig = SETTINGS, **parts):
         labels=tuple(parts.pop("labels", ())),
     )
     assert not parts
-    return compute_status(facts, ME, settings, NOW)
+    return compute_status(facts, ME, settings, NOW, stepped_back_at=stepped_back_at)
 
 
 def reviewed(state: str, at: str, **extra) -> dict:
@@ -87,6 +87,41 @@ def test_requested_but_not_started():
     status = status_of(asked_me(day(9)), row=row(viewer_request="direct"))
     assert (status.lane, status.role, status.waiting_on) == ("not_started", "reviewer", ("you",))
     assert status.reason == "@alice asked for your review 2 days ago; you have not started."
+
+
+def test_stepping_back_from_a_review_asked_of_you_makes_it_one_you_watch():
+    # GitHub has taken you off its reviewers, but the cache has not heard yet: it still has your review asked of you.
+    status = status_of(asked_me(day(9)), row=row(viewer_request="direct"), stepped_back_at=day(10))
+    assert (status.lane, status.role, status.waiting_on) == ("not_started", "watching", ())
+    assert status.reason == "Nobody has asked for your review."
+
+
+def test_stepping_back_from_a_second_request_takes_it_out_of_your_turn():
+    asked_again = status_of(
+        my_review("COMMENTED", day(8)), asked_me(day(10)), **reviewed("COMMENTED", day(8), viewer_request="direct", head_sha="old"),
+    )
+    assert (asked_again.lane, asked_again.role) == ("your_turn", "reviewer")
+    status = status_of(
+        my_review("COMMENTED", day(8)), asked_me(day(10)), stepped_back_at=day(10, 14),
+        **reviewed("COMMENTED", day(8), viewer_request="direct", head_sha="old"),
+    )
+    assert (status.lane, status.role) == ("their_turn", "watching")
+
+
+def test_asked_again_after_stepping_back_you_are_a_reviewer_again():
+    status = status_of(
+        asked_me(day(8)), asked_me(day(10, 15), actor="bob"), row=row(viewer_request="direct"), stepped_back_at=day(10)
+    )
+    assert (status.lane, status.role, status.waiting_on) == ("not_started", "reviewer", ("you",))
+    assert status.reason == "@bob asked for your review 21 hours ago; you have not started."
+
+
+def test_reviewing_after_stepping_back_makes_you_a_reviewer_again():
+    status = status_of(
+        asked_me(day(8)), my_review("COMMENTED", day(10)), stepped_back_at=day(9),
+        **reviewed("COMMENTED", day(10)),
+    )
+    assert status.role == "reviewer"
 
 
 def test_team_request_says_so():

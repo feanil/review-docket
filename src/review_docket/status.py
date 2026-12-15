@@ -136,6 +136,22 @@ def role_of(row: Mapping) -> str:
     return "watching"
 
 
+def stepped_back(facts: PrFacts, viewer: str, at: str | None) -> bool:
+    """Whether you still watch, and do not review, a pull request you took yourself off the reviewers of at `at`,
+    with Watch instead of reviewing. That holds until someone asks for your review again, or you review it after
+    all."""
+    if not at:
+        return False
+    row = facts.row
+    if (row["viewer_review_at"] or "") > at:
+        return False
+    return not any(
+        e.kind == "review_requested" and e.at > at
+        and _is_request_for(e, viewer.lower(), via_team=row["viewer_request"] == "team")
+        for e in facts.events
+    )
+
+
 # ---------------------------------------------------------------- loading
 
 
@@ -209,10 +225,14 @@ def compute_all(
 # ------------------------------------------------------------------ rules
 
 
-def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stall: bool = True) -> Status:
+def compute_status(
+    facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stall: bool = True,
+    stepped_back_at: str | None = None,
+) -> Status:
     """Where the rules put a pull request. `stall=False` leaves out going stalled, which time alone does: History
-    records only what someone did, and keeps a quiet pull request in the lane it would otherwise be in."""
-    context = _Context(facts, viewer, settings, now)
+    records only what someone did, and keeps a quiet pull request in the lane it would otherwise be in.
+    `stepped_back_at` is when you took yourself off its reviewers here, to watch it instead (see stepped_back)."""
+    context = _Context(facts, viewer, settings, now, stepped_back_at=stepped_back_at)
     status = _author_status(context) if context.role == "author" else _reviewer_status(context)
     status = replace(status, role=context.role, last_activity_at=context.last_activity)
     if status.otherwise is not None:
@@ -437,7 +457,9 @@ def apply_session(
 class _Context:
     """The facts, pre-sorted into the shapes the rules ask about."""
 
-    def __init__(self, facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime) -> None:
+    def __init__(
+        self, facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stepped_back_at: str | None = None
+    ) -> None:
         self.facts = facts
         self.row = facts.row
         self.now = now
@@ -449,6 +471,18 @@ class _Context:
         self.events = tuple(
             event for event in facts.events if not (event.is_bot or event.who in extra_bots)
         )
+        if self.role == "reviewer" and stepped_back(facts, viewer, stepped_back_at):
+            # You watch it instead. Until a sync brings word from GitHub, the cache still has your review asked of
+            # you, so the rules look past that request, and past any made of you before you stepped back.
+            self.role = "watching"
+            self.row = {**dict(facts.row), "viewer_request": None}
+            self.events = tuple(
+                event for event in self.events
+                if not (
+                    event.kind == "review_requested" and event.at <= stepped_back_at
+                    and _is_request_for(event, self.me, via_team=False)
+                )
+            )
         self.talk = tuple(e for e in self.events if e.kind in TALK and e.state != "PENDING")
         self.url = facts.row["url"]
         self.ci_failing = facts.row["ci_state"] in FAILING

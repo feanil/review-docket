@@ -188,6 +188,11 @@ class FakeGitHub:
         return self.query(document, variables).data
 
     def rest(self, method: str, path: str, body: dict | None = None):
+        from review_docket.github import GitHubError
+
+        if self.refuse:
+            self.calls.append("refused")
+            raise GitHubError(self.refuse)
         self.rest_calls.append((method, path, body))
         return None
 

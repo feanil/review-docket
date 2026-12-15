@@ -183,9 +183,22 @@ your list (you have commented on it, say), the list says so, offers **Stop track
 hand**, and the row stays. A pull request on your list only because you watch its
 repository or epic is taken off in the configuration file, not here.
 
+**To watch a pull request instead of reviewing it**, when someone asked for your review
+and others have the review in hand, choose **Watch instead of reviewing** at the foot of
+the same list. It takes you off the pull request's reviewers on GitHub, as the Reviewers
+box on its page would, so everyone on the pull request can see that you did. The pull
+request stays on your list, tracked by hand, as one you watch: the row has binoculars at
+once, and the notice under the top bar offers **Undo** for a few seconds, which asks GitHub
+for your review again. It stays one you watch until someone asks for your review again,
+or you review it after all. The list offers this only when your review was asked of you
+by name. GitHub cannot take one person off a request made to a team, so a review asked of
+a team you are in does not have it. If GitHub refuses (you may not change who reviews
+pull requests in that repository, say), the notice says why, and nothing changes.
+
 **Binoculars before a row's sentence** mean you only watch it: you are neither its author
-nor one of its reviewers, and it is on your list because you track it by hand, or watch its
-repository or an epic it is under. Rest the pointer on them to see which. They are there
+nor one of its reviewers, and it is on your list because you stepped back from reviewing
+it, track it by hand, or watch its repository or an epic it is under. Rest the pointer on
+them to see which. They are there
 whatever the sentence says, so a lane can be scanned for them, and the rail's **Watching**,
 under "Your part", lists just those rows.
 

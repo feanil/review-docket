@@ -24,6 +24,7 @@ from .status import (
     apply_verdict,
     compute_status,
     load_facts,
+    stepped_back,
 )
 
 HIDDEN_REF = "(sensitive)"
@@ -63,7 +64,9 @@ KEPT_BY = (
     ("watched_epic", "you watch an epic it is under"),
 )
 # Why a pull request you only watch is on your list, for the pointer on the binoculars before its sentence: the
-# first of these that holds. You are neither its author nor one of its reviewers.
+# first of these that holds. You are neither its author nor one of its reviewers. One you stepped back from
+# reviewing, with Watch instead of reviewing, says so before any of them.
+STEPPED_BACK_WORDS = "You stepped back from reviewing it."
 WATCHED_BY = (
     ("followed", "You track it by hand, from the list of mentions."),
     ("watched_repo", "You watch its repository."),
@@ -164,6 +167,9 @@ class PrView:
     # before its sentence. Empty for any other row.
     watching: str = ""
     kept_by: str = ""                     # what keeps it on your list besides that, in words: "you opened it"
+    # Your review was asked of you by name, not of a team you are in: the lane marker's list offers to take you off
+    # its reviewers and watch it instead.
+    can_step_back: bool = False
 
     @property
     def lane(self) -> str:
@@ -379,6 +385,8 @@ def _load_views(
         hidden = bool(row["is_sensitive"]) and not show_sensitive
         choice = choices.get(f"{row['repo']}#{row['number']}".lower(), PrState())
         reasons = set(json.loads(row["tracked_because"] or "[]"))
+        if stepped_back(pr_facts, viewer, choice.stepped_back_at):
+            reasons.discard("review_requested")    # GitHub has taken you off its reviewers; the cache learns at the next sync
         if reasons == {"followed"} and not choice.followed:
             continue          # you have just stopped tracking it by hand: it goes now, not at the next sync
         session_views = [
@@ -426,9 +434,10 @@ def _load_views(
             followed=choice.followed,
             kept_by=next((words for reason, words in KEPT_BY if reason in reasons), ""),
             watching=(
+                STEPPED_BACK_WORDS if choice.stepped_back_at else
                 next((words for reason, words in WATCHED_BY if reason in reasons), "You are neither its author nor a reviewer.")
-                if status.role == "watching" else ""
-            ),
+            ) if status.role == "watching" else "",
+            can_step_back=status.role == "reviewer" and row["viewer_request"] == "direct",
         )
     return views, groups
 
@@ -458,7 +467,7 @@ def place(
     row never goes stalled, a Claude review in hand never goes stale, and a snooze is looked past: a snoozed row
     is where it would be without the snooze.
     """
-    status = compute_status(facts, viewer, config.status, now, stall=not timeless)
+    status = compute_status(facts, viewer, config.status, now, stall=not timeless, stepped_back_at=choice.stepped_back_at)
     by = "rules"
     read = apply_verdict(status, verdict, hide_words=hidden)
     if read.lane != status.lane:

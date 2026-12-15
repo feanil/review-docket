@@ -1,4 +1,5 @@
-"""The user's own choices about pull requests: pins, lane changes, and pull requests tracked by hand.
+"""The user's own choices about pull requests: pins, lane changes, pull requests tracked by hand, and reviews you
+stepped back from to watch instead.
 
 There are two stores, and which one a choice goes to depends only on whether
 the pull request is sensitive:
@@ -35,6 +36,8 @@ class PrState:
     lane: str | None = None          # a lane the user chose by hand
     lane_set_at: str | None = None
     followed: bool = False           # tracked by hand, from the list of mentions, whatever the searches find
+    # When you took yourself off its reviewers from here, to watch it instead: see status.stepped_back.
+    stepped_back_at: str | None = None
 
     @property
     def is_empty(self) -> bool:
@@ -80,6 +83,12 @@ class StateStore:
         current = self.get(repo, number, sensitive=sensitive)
         return self._write(repo, number, sensitive, replace(current, followed=followed))
 
+    def set_stepped_back(self, repo: str, number: int, *, sensitive: bool, at: str | None, followed: bool) -> PrState:
+        """Note that you took yourself off its reviewers at `at` (None: you take it back), and whether you track it
+        by hand: stepping back keeps it on your list that way."""
+        current = self.get(repo, number, sensitive=sensitive)
+        return self._write(repo, number, sensitive, replace(current, stepped_back_at=at, followed=followed))
+
     def mentions_seen_at(self) -> str | None:
         """When you last opened the list of mentions on this machine, or None if you never have."""
         try:
@@ -114,6 +123,8 @@ class StateStore:
         written = asdict(state)
         if not state.followed:
             del written["followed"]          # a file says so only of a pull request you track by hand
+        if state.stepped_back_at is None:
+            del written["stepped_back_at"]   # and only of one you stepped back from reviewing
         temporary.write_text(json.dumps(written, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, path)
         return state
@@ -135,4 +146,8 @@ def _read(path: Path) -> PrState:
         return PrState()
     lane = raw.get("lane") if isinstance(raw.get("lane"), str) else None
     at = raw.get("lane_set_at") if isinstance(raw.get("lane_set_at"), str) else None
-    return PrState(pinned=raw.get("pinned") is True, lane=lane, lane_set_at=at, followed=raw.get("followed") is True)
+    stepped_back_at = raw.get("stepped_back_at") if isinstance(raw.get("stepped_back_at"), str) else None
+    return PrState(
+        pinned=raw.get("pinned") is True, lane=lane, lane_set_at=at, followed=raw.get("followed") is True,
+        stepped_back_at=stepped_back_at,
+    )

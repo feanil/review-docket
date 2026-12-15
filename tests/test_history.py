@@ -369,3 +369,26 @@ def test_moving_a_row_by_hand_is_written_down_at_once(tmp_path):
     client = TestClient(app)
     assert client.post("/pr/PR1/lane", data={"lane": "blocked"}, headers={"X-Requested-With": "fetch"}).status_code == 204
     assert [(m["to_lane"], m["words"], m["at"]) for m in world.moves()] == [("blocked", "you moved it", stamp("01-01 12:00"))]
+
+
+def test_stepping_back_from_a_review_is_written_down_as_yours(tmp_path):
+    world = World(tmp_path)
+    world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
+    i_reviewed(world, "PR1", "01-01 10:00", state="COMMENTED")
+    world.change("PR1", "01-01 11:00", requested("PR1-again", "alice", "01-01 11:00"),
+                 reviewRequests={"nodes": [{"requestedReviewer": user("me")}]})
+    world.sync("01-01 11:30")
+
+    # Asked again, it is your turn, until you watch it instead.
+    world.store.set_stepped_back(CORE, 1, sensitive=False, at=stamp("01-01 12:00"), followed=True)
+    assert world.look("01-01 12:05") == 1
+    assert [(m["from_lane"], m["to_lane"], m["by"], m["words"], m["at"]) for m in world.moves()] == [
+        ("your_turn", "their_turn", "you", "you stepped back from reviewing it", stamp("01-01 12:00")),
+    ]
+
+    # GitHub took you off its reviewers, and the sync that brings word of it moves nothing.
+    removed = {"__typename": "ReviewRequestRemovedEvent", "id": "PR1-removed", "actor": user("me"),
+               "createdAt": stamp("01-01 12:00"), "requestedReviewer": user("me")}
+    world.change("PR1", "01-01 12:00", removed, reviewRequests={"nodes": []})
+    world.github.searches["review-requested:@me"].remove("PR1")
+    assert world.sync("01-01 12:30") == 0

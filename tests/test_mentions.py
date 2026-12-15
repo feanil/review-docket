@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from review_docket import db
 from review_docket.config import ConfigError, parse_config
 from review_docket.mentions import excerpt, find_mention, mentions_in, plain_text
-from review_docket.state import StateStore
+from review_docket.state import PrState, StateStore
 from review_docket.sync import Syncer, SyncStats
 from review_docket.web import SyncManager, create_app
 
@@ -472,3 +472,74 @@ def test_a_row_from_a_watched_repository_says_that_is_why(tmp_path):
     client, *_ = an_app(tmp_path, github=github, track={"watch_repos": ["openedx/watched"]})
     row = board_row(client.get("/").text, "PR8")
     assert 'title="Watching. You watch its repository."' in row and "/pr/PR8/track" not in row
+
+
+# ------------------------------------------------- watching instead of reviewing
+
+
+def asked_by_name(github=None):
+    """A stand-in for GitHub with PR9, whose author asked for your review by name. PR1's came through a team."""
+    github = github or FakeGitHub()
+    github.add_pr(
+        pr_node("PR9", CORE, 9, title="Asked of me by name",
+                reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "User", "login": "me"}}]}),
+        "review-requested:@me",
+    )
+    return github
+
+
+def test_a_review_asked_of_you_by_name_can_be_watched_instead_and_taken_back(tmp_path):
+    client, config, github, started = an_app(tmp_path, github=asked_by_name())
+    page = client.get("/").text
+    row = board_row(page, "PR9")
+    assert (
+        'action="/pr/PR9/watch-instead" data-async data-syncs '
+        'data-undo="Took you off the reviewers of openedx/openedx-core#9. You watch it now."'
+    ) in row
+    assert '<input type="hidden" name="followed" value="1">' in row and "Watch instead of reviewing</button>" in row
+    # A review asked of a team you are in has none: GitHub cannot take one person off a team's request.
+    assert "watch-instead" not in board_row(page, "PR1")
+
+    assert client.post("/pr/PR9/watch-instead", data={"watching": "1", "followed": "1"}, headers=FETCH).status_code == 204
+    assert github.rest_calls == [("DELETE", "/repos/openedx/openedx-core/pulls/9/requested_reviewers", {"reviewers": ["me"]})]
+    store = StateStore(config.state_dir, config.local_state_dir)
+    assert store.get(CORE, 9, sensitive=False) == PrState(followed=True, stepped_back_at="2026-12-11T12:00:00Z")
+    assert started == [True]
+    # One you watch at once, before the sync brings word from GitHub, and nothing else keeps it on your list.
+    row = board_row(client.get("/").text, "PR9")
+    assert 'title="Watching. You stepped back from reviewing it."' in row and "Nobody has asked for your review." in row
+    assert "watch-instead" not in row and ">Stop tracking</button>" in row
+    assert client.get("/pr/PR9/status").json()["watching"] == "You stepped back from reviewing it."
+
+    # Undo: the same form, the other way round. GitHub asks for your review again, and tracking by hand stops.
+    assert client.post("/pr/PR9/watch-instead", data={"watching": "0", "followed": "0"}, headers=FETCH).status_code == 204
+    assert github.review_requests == [("PR9", "U_me")] and len(started) == 2
+    assert store.get(CORE, 9, sensitive=False) == PrState()
+    row = board_row(client.get("/").text, "PR9")
+    assert "watch-instead" in row and 'class="watching"' not in row
+    assert client.post("/pr/PR9/watch-instead", data={"watching": "0"}, headers=FETCH).status_code == 404
+
+
+def test_one_you_tracked_by_hand_already_stays_tracked_after_the_undo(tmp_path):
+    client, config, *_ = an_app(tmp_path, github=asked_by_name())
+    store = StateStore(config.state_dir, config.local_state_dir)
+    store.set_followed(CORE, 9, sensitive=False, followed=True)
+    row = board_row(client.get("/").text, "PR9")
+    assert 'name="followed" value="1"' not in row.split("/watch-instead")[1].split("</form>")[0]
+
+    client.post("/pr/PR9/watch-instead", data={"watching": "1"}, headers=FETCH)
+    client.post("/pr/PR9/watch-instead", data={"watching": "0"}, headers=FETCH)
+    assert store.get(CORE, 9, sensitive=False) == PrState(followed=True)
+
+
+def test_a_refused_step_back_says_why_and_changes_nothing(tmp_path):
+    github = asked_by_name()
+    github.refuse = "Must have push access to remove reviewers"
+    client, config, *_ = an_app(tmp_path, github=github)
+    response = client.post("/pr/PR9/watch-instead", data={"watching": "1", "followed": "1"}, headers=FETCH)
+    assert response.status_code == 409
+    assert response.text == "GitHub would not take you off its reviewers: Must have push access to remove reviewers"
+    assert StateStore(config.state_dir, config.local_state_dir).get(CORE, 9, sensitive=False) == PrState()
+    # Asked of a team you are in, there is no request of yours to take back; and only a tracked pull request.
+    assert client.post("/pr/PR1/watch-instead", data={"watching": "1"}, headers=FETCH).status_code == 409
+    assert client.post("/pr/nothing/watch-instead", data={"watching": "1"}, headers=FETCH).status_code == 404
