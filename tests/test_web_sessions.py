@@ -562,10 +562,10 @@ def test_a_blank_session_is_started_from_its_dialog_and_goes_by_its_name(site):
 
 def test_a_blank_session_is_work_and_leaves_the_pull_request_in_its_lane(site):
     client, world = site
-    assert "/pr/PR2" in lane(client.get("/").text, "not_started", "snoozed")
+    assert "/pr/PR2" in lane(client.get("/").text, "not_started", "stalled")
     client.post("/pr/PR2/blank", headers=FETCH)
     html = client.get("/").text
-    assert "/pr/PR2" in lane(html, "not_started", "snoozed")           # no review in hand: Not started, as before
+    assert "/pr/PR2" in lane(html, "not_started", "stalled")           # no review in hand: Not started, as before
     row = html.split('data-id="PR2"')[1].split("</article>")[0]
     assert ">Idle<" in row and "as work on the pull request, not a review of it" in row
     # A review started beside it is a review in hand, and moves the pull request to Your turn.

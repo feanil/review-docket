@@ -1,11 +1,11 @@
 {# History: what happened to your pull requests, one day at a time, today first. The page's script shows it in a
    dialog over the list; without the script it is a page of its own.
 
-   At the head of the day, how many pull requests stood in each lane as it began and as it ended (or stand there now,
-   today), and how many it ended merged, closed, or dropped from your list. Each count is a link that shows only
-   those it counts: for a lane, the pull requests that ended the day in it, and under them those that left it during
-   the day. Only one is shown at a time. The arrows go to the days before and after that anything moved, keeping the
-   one shown.
+   At the head of the day, how many pull requests it ended merged, closed, or dropped from your list, and under that
+   how many stood in each lane as it began and as it ended (or stand there now, today). Each count is a link that
+   shows only those it counts: for a lane, the pull requests that ended the day in it, and under them those that left
+   it during the day. Only one is shown at a time. A search, typed in above, narrows what is shown further. The arrows
+   go to the days before and after that anything moved, keeping both.
 
    Under that, each pull request that moved that day, the latest to move first, with what happened to it in order.
    A pull request on your list is shown there. One that has left it, merged or closed or no longer tracked, opens on
@@ -100,8 +100,10 @@
     </nav>
     <ul class="plain history-chips" aria-label="Show only">
       <li>{{ chip(history.everything) }}</li>
-      {% for c in history.lanes %}<li>{{ chip(c) }}</li>{% endfor %}
       {% for c in history.endings %}<li>{{ chip(c) }}</li>{% endfor %}
+    </ul>
+    <ul class="plain history-chips history-lanes" aria-label="Show only, by lane">
+      {% for c in history.lanes %}<li>{{ chip(c) }}</li>{% endfor %}
     </ul>
   </div>
   {% for group in history.groups %}
@@ -112,6 +114,5 @@
   {% endfor %}
   {% if history.empty %}<p class="history-empty">{{ history.empty }}</p>{% endif %}
 </section>
-<p class="history-note fine">What happened to the pull requests on your list, as this machine saw it, counted from {{ history.began }}. Snoozing is left out: a snoozed pull request stays in its lane.</p>
 {% endif %}
 </div>

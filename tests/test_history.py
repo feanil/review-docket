@@ -442,6 +442,63 @@ def test_a_day_counts_each_lane_as_it_began_and_ended_and_each_count_shows_what_
     assert "<b>0</b>" in html.split('data-history-go="ready"')[1].split("</a>")[0]
     assert "Ended the day in Your turn" in html and "so far" not in html
     assert 'data-history-go="later"' in html and 'data-history-go="earlier"' not in html
+    # Everything and how the day took pull requests off your list come first; each lane's count on a row of its own,
+    # in the list's order. Nothing is said under the day.
+    first, lanes = html.split('class="plain history-chips')[1:3]
+    keys = [part.split('"')[0] for part in first.split('data-history-go="')[1:]]
+    assert keys == ["everything", "merged", "closed", "dropped"]
+    keys = [part.split('"')[0] for part in lanes.split("</ul>")[0].split('data-history-go="')[1:]]
+    assert keys == ["your_turn", "ready", "their_turn", "blocked", "not_started", "stalled"]
+    assert "history-note" not in html
+
+
+def test_a_search_narrows_the_day_on_show_and_goes_with_you_from_day_to_day(tmp_path):
+    config = seed(tmp_path, [
+        ("A", 1, "listed", "your_turn"), ("B", 2, "listed", "their_turn"), ("C", 3, "merged", None),
+    ], [
+        ("A", stamp("01-09 09:00"), "moved", "your_turn", "their_turn", "@alice commented"),
+        ("A", stamp("01-10 09:00"), "moved", "their_turn", "your_turn", "@alice pushed commits"),
+        ("B", stamp("01-10 10:00"), "moved", "your_turn", "their_turn", "you approved it"),
+        ("C", stamp("01-10 11:00"), "merged", "your_turn", None, "by @bob"),
+    ])
+
+    def page(q, ended=None, day=date(2030, 1, 10)):
+        return build_history(config, set(), now=at("01-11 12:00"), zone=UTC, day=day, ended=ended, q=q)
+
+    # By who did what, by title, and by repository and number: every word must be there, in any case.
+    assert [pr.id for pr in prs(page("alice"))] == ["A"]
+    assert [pr.id for pr in prs(page("pull REQUEST 2"))] == ["B"]
+    assert [pr.id for pr in prs(page(f"{CORE}#3"))] == ["C"]
+    assert [pr.id for pr in prs(page("bob merged"))] == ["C"] and prs(page("bob approved")) == []
+    # It narrows the count chosen too, and leaves the counts as the day's.
+    narrowed = page("alice", ended="your_turn")
+    assert [(group.title, [pr.id for pr in group.prs]) for group in narrowed.groups] == [("Ended the day in Your turn", ["A"])]
+    assert narrowed.everything.end == 3 and counts(narrowed)["your_turn"] == (2, 1)
+    # Nothing found says so, and the links to other days and counts keep the search.
+    nothing = page("carol")
+    assert nothing.groups == () and nothing.empty == "Nothing that day matches “carol”."
+    assert nothing.earlier.href == "/history?day=2030-01-09&q=carol"
+    assert {chip.key: chip.href for chip in nothing.endings}["merged"] == "/history?day=2030-01-10&ended=merged&q=carol"
+    assert [pr.id for pr in prs(page("carol", day=date(2030, 1, 9)))] == []
+    assert [pr.id for pr in prs(page("alice", day=date(2030, 1, 9)))] == ["A"]
+
+
+def test_a_search_of_a_masked_pull_request_finds_only_what_is_shown(tmp_path):
+    config = seed(tmp_path, [("A", 1, "listed", "your_turn")], [
+        ("A", stamp("01-10 09:00"), "moved", "their_turn", "your_turn", "@alice added the label “embargo”"),
+    ])
+    conn = history.connect(config.history_db_path)
+    conn.execute("UPDATE seen SET is_sensitive = 1")
+    conn.execute("UPDATE moves SET masked_words = '@alice added a label'")
+    conn.commit()
+    conn.close()
+
+    def found(q, show_sensitive=False):
+        return [pr.id for pr in prs(build_history(config, set(), now=at("01-10 12:00"), zone=UTC, q=q, show_sensitive=show_sensitive))]
+
+    assert found("embargo") == [] and found("openedx") == [] and found("request 1") == []
+    assert found("alice") == ["A"] and found("sensitive") == ["A"]
+    assert found("embargo", show_sensitive=True) == ["A"]
 
 
 def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(tmp_path):
@@ -481,6 +538,8 @@ def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(
     dialog = html.split('<dialog id="history"')[1].split("</dialog>")[0]
     # Its close button is a cross, named for those who cannot see it.
     assert 'class="dialog-close" aria-label="Close"' in dialog and ">Close<" not in dialog
+    # It has a search box of its own, which "/" goes to.
+    assert '<input id="history-q" type="search"' in dialog and 'aria-keyshortcuts="/"' in dialog
     # And the list of mentions has the same.
     mentions = html.split('<dialog id="mentions"')[1].split("</dialog>")[0]
     assert 'class="dialog-close" aria-label="Close"' in mentions and ">Close<" not in mentions

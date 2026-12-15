@@ -842,9 +842,12 @@
   // bar or the "h" key. It opens on today, showing everything, and is fetched each time it opens, and again whenever
   // the list is redrawn while it is up: what redrew the list has just been looked at. The arrows, and the left and
   // right keys, go to the days before and after; a count shows only what it counts. Both are links, followed here.
+  // The search box over it narrows the day on show as you type, and stays as you go from day to day.
   const historyDialog = document.getElementById("history");
   const historyList = document.getElementById("history-list");
   const historyError = document.getElementById("history-error");
+  const historySearch = document.getElementById("history-q");
+  let historySearchTimer = null;
   let historyAsked = 0;
   let historyOpener = null;
   let historyAddress = "/history";       // the day shown, and what of it: today and everything until you choose
@@ -862,7 +865,11 @@
     const place = historyList.scrollTop;
     let html;
     try {
-      html = await partial(historyAddress);
+      const target = new URL(historyAddress, location.href);
+      const words = historySearch?.value.trim() || "";
+      if (words) target.searchParams.set("q", words);
+      else target.searchParams.delete("q");
+      html = await partial(target.href);
     } catch (error) {
       if (mine === historyAsked) historyList.textContent = `Could not load History. ${error.message}`;
       return;
@@ -886,6 +893,7 @@
     historyOpener = opener || document.activeElement;
     historyError.hidden = true;
     historyAddress = "/history";
+    if (historySearch) historySearch.value = "";
     await loadHistory();
     historyDialog.showModal();
     historyList.scrollTop = 0;
@@ -916,8 +924,30 @@
     else first?.querySelector(".history-title[href]")?.focus();
   }
 
+  // Show only what matches the search box, on the day on show, with the keyboard left in the box.
+  async function searchHistory() {
+    clearTimeout(historySearchTimer);
+    await loadHistory();
+    historyList.scrollTop = 0;
+    historyCursor(historyItems()[0], false, false);
+  }
+
   function historyKeys(event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target.closest?.("input, textarea")) {
+      // Keys typed in the search box are words. Down goes from it to the first pull request it found.
+      if (event.target === historySearch && event.key === "ArrowDown" && historyItems().length) {
+        event.preventDefault();
+        historyCursor(historyItems()[0]);
+      }
+      return;
+    }
+    if (event.key === "/" && historySearch) {
+      event.preventDefault();
+      historySearch.focus();
+      historySearch.select();
+      return;
+    }
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       const step = historyList.querySelector(`a[data-history-go="${event.key === "ArrowLeft" ? "earlier" : "later"}"]`);
       if (!step) return;
@@ -930,6 +960,17 @@
     const all = historyItems();
     const index = all.findIndex((item) => item.classList.contains("is-cursor"));
     historyCursor(all[Math.min(Math.max(index + (event.key === "j" ? 1 : -1), 0), all.length - 1)]);
+  }
+
+  if (historySearch) {
+    historySearch.addEventListener("input", () => {
+      clearTimeout(historySearchTimer);
+      historySearchTimer = setTimeout(searchHistory, 80);
+    });
+    historySearch.form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      searchHistory();
+    });
   }
 
   if (historyDialog) {

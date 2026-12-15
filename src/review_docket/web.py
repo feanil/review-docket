@@ -1161,7 +1161,7 @@ def create_app(
     def history_list(request: Request):
         """Where your pull requests moved, one day at a time: a page of its own, or for the list's dialog. `day`
         says which, as YYYY-MM-DD, and today without it. `ended` shows only those that ended the day one way: in a
-        lane, or merged, closed or dropped."""
+        lane, or merged, closed or dropped. `q` shows only those that match it."""
         try:
             day = date.fromisoformat(request.query_params.get("day") or "")
         except ValueError:
@@ -1173,7 +1173,7 @@ def create_app(
             conn.close()
         data = build_history(
             config, listed, show_sensitive=wants_sensitive(request), now=clock() if clock else None, day=day,
-            ended=request.query_params.get("ended") or None, error=recorder.error,
+            ended=request.query_params.get("ended") or None, q=request.query_params.get("q") or "", error=recorder.error,
         )
         partial = request.query_params.get("partial") == "1"
         return templates.TemplateResponse(request, "_history.html" if partial else "history.html", {"history": data})

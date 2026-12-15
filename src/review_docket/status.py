@@ -6,8 +6,8 @@ Every tracked pull request lands in one lane:
     ready        approved and passing; it only needs merging
     their_turn   you are waiting on the author or on reviewers
     blocked      waiting on someone outside the author-reviewer exchange
-    stalled      nobody has touched it in a while, whatever it was waiting on
     not_started  review has not begun
+    stalled      nobody has touched it in a while, whatever it was waiting on
 
 A pull request you snoozed stays in its lane, set aside until someone next acts on it or the snooze runs out.
 
@@ -29,22 +29,22 @@ from datetime import datetime, timedelta, timezone
 
 from .config import StatusConfig
 
-LANES = ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started")
+LANES = ("your_turn", "ready", "their_turn", "blocked", "not_started", "stalled")
 LANE_TITLES = {
     "your_turn": "Your turn",
     "ready": "Ready to merge",
     "their_turn": "Their turn",
     "blocked": "Blocked",
-    "stalled": "Stalled",
     "not_started": "Not started",
+    "stalled": "Stalled",
 }
 LANE_HINTS = {
     "your_turn": "Someone is waiting on you.",
     "ready": "Approved and passing. It only needs merging.",
     "their_turn": "You are waiting on the author or on reviewers.",
     "blocked": "Waiting on someone outside the review exchange.",
-    "stalled": "Nothing has happened on it in a while.",
     "not_started": "Review has not begun.",
+    "stalled": "Nothing has happened on it in a while.",
 }
 BEFORE_THAT = " Before that: "     # joins "Quiet for 3 weeks." to what a stalled pull request was waiting on
 FAILING = {"FAILURE", "ERROR"}

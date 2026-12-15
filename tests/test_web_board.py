@@ -121,9 +121,9 @@ def test_expand_all_and_collapse_all_are_pictures_beside_group_by(tmp_path):
 def test_rows_quiet_for_four_weeks_move_to_stalled_whatever_lane_they_were_in(tmp_path):
     client, _, _ = a_board(tmp_path)
     html = client.get("/").text
-    unstarted = lane(html, "not_started")
+    unstarted = lane(html, "not_started", "stalled")
     assert "Fresh parser fix" in unstarted and "Fresh cache layer" in unstarted       # three weeks quiet is not four
-    stalled = lane(html, "stalled", "not_started")
+    stalled = lane(html, "stalled")
     assert all(title in stalled for title in ("Old import rewrite", "Old docs cleanup", "Old pinned experiment"))
     assert "Quiet for 10 weeks. Before that: your review was requested" in stalled
     # No lane folds its quiet rows away any more: they are in Stalled.
@@ -135,7 +135,7 @@ def test_a_pinned_row_never_stalls(tmp_path):
     client, _, _ = a_board(tmp_path)
     client.post("/pr/PR6/pin", content="pinned=1", headers=FETCH)
     html = client.get("/").text
-    assert "Old pinned experiment" in lane(html, "not_started") and "Old pinned experiment" not in lane(html, "stalled", "not_started")
+    assert "Old pinned experiment" in lane(html, "not_started", "stalled") and "Old pinned experiment" not in lane(html, "stalled")
     assert 'Stalled <span class="count">2</span>' in html
 
 
@@ -202,8 +202,8 @@ def test_how_long_it_takes_to_stall_follows_the_setting(tmp_path, days, stalled)
         # The oldest here went quiet ten weeks ago, not twelve.
         assert 'class="lane lane-stalled lane-empty"' in html
     else:
-        assert all(title in lane(html, "stalled", "not_started") for title in (*stalled, "Old import rewrite"))
-        assert "Fresh parser fix" in lane(html, "not_started")                  # two days quiet stalls under none
+        assert all(title in lane(html, "stalled") for title in (*stalled, "Old import rewrite"))
+        assert "Fresh parser fix" in lane(html, "not_started", "stalled")                  # two days quiet stalls under none
 
 
 # --------------------------------------------------------------- blockers
@@ -212,13 +212,13 @@ def test_how_long_it_takes_to_stall_follows_the_setting(tmp_path, days, stalled)
 def test_a_blocked_row_names_who_it_waits_on(tmp_path):
     client, _, _ = a_board(tmp_path)
     html = client.get("/").text
-    blocked = lane(html, "blocked", "stalled")
+    blocked = lane(html, "blocked", "not_started")
     assert "/pr/PR5" in blocked
     assert '<span class="blockers-label">Waiting on</span>' in blocked
     assert '<strong class="blocker">@bob&lt;script&gt;</strong>' in blocked       # a name from GitHub, escaped like any other
     assert '<strong class="blocker">openedx/core</strong>' in blocked               # a team has no @
     assert "You approved. It is waiting on review from" in blocked                  # the sentence is still there
-    assert 'class="blockers"' not in lane(html, "not_started")                      # only blocked rows carry it
+    assert 'class="blockers"' not in lane(html, "not_started", "stalled")                      # only blocked rows carry it
     assert '<strong class="blocker">openedx/core</strong>' in client.get("/pr/PR5").text
 
 
@@ -226,7 +226,7 @@ def test_a_reading_that_blocks_a_row_names_the_people_in_it(tmp_path):
     client, config, conn = a_board(tmp_path)
     analyst = FakeAnalyst(next_move="outside", confidence="high", waiting_on="@carol and @dave's reviews, then a rebase", reason="Carol and Dave must reply first.")
     ReadingPass(config, conn, analyst).run(only="PR1")
-    blocked = lane(client.get("/").text, "blocked", "stalled")
+    blocked = lane(client.get("/").text, "blocked", "not_started")
     assert "/pr/PR1" in blocked
     assert '<strong class="blocker">@carol</strong><strong class="blocker">@dave</strong>' in blocked
     assert "then a rebase" not in blocked.split("Carol and Dave must reply first.")[0].split("/pr/PR1")[1]
@@ -242,7 +242,7 @@ def test_a_masked_row_shows_people_but_not_what_claude_said_it_waits_on(tmp_path
     analyst = FakeAnalyst(next_move="outside", confidence="high", waiting_on="the embargo date for the SQL injection", reason="Bob says it waits on the embargo.")
     ReadingPass(config, conn, analyst).run(only="PR7")
     html = client.get("/").text
-    assert "/pr/PR7" in lane(html, "blocked", "stalled")
+    assert "/pr/PR7" in lane(html, "blocked", "not_started")
     assert "embargo" not in html and "SQL" not in html
     analyst.answer.update(waiting_on="@erin on the security team, about the embargo")
     ReadingPass(config, conn, analyst).run(only="PR7", force=True)
@@ -313,7 +313,7 @@ def test_a_rows_lane_marker_opens_the_lanes_it_can_be_moved_to(tmp_path):
     assert '<span class="court court-your_turn"' in summary
     # Every other lane, each with its marker, in the order of the page. Not Snoozed: the snooze button is that.
     offered = re.findall(r'name="lane" value="([a-z_]*)"', menu)
-    assert offered == ["ready", "their_turn", "blocked", "stalled", "not_started"]
+    assert offered == ["ready", "their_turn", "blocked", "not_started", "stalled"]
     assert menu.count('action="/pr/PR1/lane" data-async') == 5 and '<span class="court court-ready"' in menu
     # Where it is now is marked, and not offered. Nothing to hand back to the rules: they put it there.
     assert '<p class="choice is-current" aria-current="true"><span class="court court-your_turn"' in menu
@@ -326,7 +326,7 @@ def test_a_row_moved_from_its_marker_goes_to_that_lane_and_can_go_back_to_the_ru
     client, _, _, _ = a_turn_of_mine(tmp_path)
     assert client.post("/pr/PR1/lane", content="lane=blocked", headers=FETCH).status_code == 204
     html = client.get("/").text
-    assert "/pr/PR1" in lane(html, "blocked", "stalled") and "/pr/PR1" not in lane(html, "your_turn", "ready")
+    assert "/pr/PR1" in lane(html, "blocked", "not_started") and "/pr/PR1" not in lane(html, "your_turn", "ready")
     menu = move_menu(html, "PR1")
     assert 'aria-label="Blocked. Move to another lane"' in menu and 'value="your_turn"' in menu and 'value="blocked"' not in menu
     assert 'name="lane" value="">' in menu and "Back to where the rules put it" in menu      # you put it there
@@ -389,22 +389,22 @@ def test_a_row_in_any_lane_can_be_snoozed_and_keeps_a_lane_you_chose(tmp_path):
     client, _, _, _ = a_turn_of_mine(tmp_path)
     assert client.post("/pr/PR2/snooze", content="snoozed=1", headers=FETCH).status_code == 204
     html = client.get("/").text
-    _, snoozed = snoozed_of(lane(html, "not_started"))
+    _, snoozed = snoozed_of(lane(html, "not_started", "stalled"))
     # The row still says what it was waiting for, after how long it is set aside.
     assert "/pr/PR2" in snoozed and "Snoozed a moment ago. It wakes in 7 days" in row_of(html, "PR2")
     assert "Before that: your review was requested" in row_of(html, "PR2")
     assert WAKE in row_of(html, "PR2")
     client.post("/pr/PR2/snooze", content="snoozed=0", headers=FETCH)
     html = client.get("/").text
-    assert "/pr/PR2" in lane(html, "not_started") and "fold-snoozed" not in html and SNOOZE in row_of(html, "PR2")
+    assert "/pr/PR2" in lane(html, "not_started", "stalled") and "fold-snoozed" not in html and SNOOZE in row_of(html, "PR2")
 
     # A lane you chose by hand holds through a snooze, and through waking from it.
     client.post("/pr/PR1/lane", content="lane=blocked", headers=FETCH)
     client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
-    _, snoozed = snoozed_of(lane(client.get("/").text, "blocked", "stalled"))
+    _, snoozed = snoozed_of(lane(client.get("/").text, "blocked", "not_started"))
     assert "/pr/PR1" in snoozed
     client.post("/pr/PR1/snooze", content="snoozed=0", headers=FETCH)
-    assert "/pr/PR1" in lane(client.get("/").text, "blocked", "stalled")
+    assert "/pr/PR1" in lane(client.get("/").text, "blocked", "not_started")
 
 
 def test_a_snooze_from_before_snoozed_was_part_of_a_lane_still_counts(tmp_path):
@@ -415,13 +415,13 @@ def test_a_snooze_from_before_snoozed_was_part_of_a_lane_still_counts(tmp_path):
     path = config.state_dir / "prs/openedx/openedx-core/2.json"
     path.write_text(json.dumps({"pinned": False, "lane": "snoozed", "lane_set_at": "2026-12-11T11:00:00Z"}))
     html = client.get("/").text
-    assert "/pr/PR2" in snoozed_of(lane(html, "not_started"))[1] and "Snoozed 1 hour ago" in row_of(html, "PR2")
+    assert "/pr/PR2" in snoozed_of(lane(html, "not_started", "stalled"))[1] and "Snoozed 1 hour ago" in row_of(html, "PR2")
 
 
 def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
     client, _, _ = a_board(tmp_path)
     html = client.get("/").text
-    lanes_with_rows = [name for name in ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started")
+    lanes_with_rows = [name for name in ("your_turn", "ready", "their_turn", "blocked", "not_started", "stalled")
                        if f'class="lane lane-{name}"' in html]
     assert len(lanes_with_rows) >= 2 and "your_turn" not in lanes_with_rows      # none of these waits on me
     rows = html.split("<article ")[1:]
@@ -482,8 +482,8 @@ def test_a_snoozed_row_stays_in_its_lane_whatever_it_is_and_a_sensitive_one_stay
     client.post("/pr/PR3/snooze", content="snoozed=1", headers=FETCH)      # stalled: quiet since October
     client.post("/pr/PR7/snooze", content="snoozed=1", headers=FETCH)      # sensitive
     html = client.get("/").text
-    assert "Old import rewrite" in snoozed_of(lane(html, "stalled", "not_started"))[1]
-    _, snoozed = snoozed_of(lane(html, "not_started"))
+    assert "Old import rewrite" in snoozed_of(lane(html, "stalled"))[1]
+    _, snoozed = snoozed_of(lane(html, "not_started", "stalled"))
     assert "/pr/PR7" in snoozed and "ghsa" not in snoozed
     shared = sorted(str(path.relative_to(config.state_dir)) for path in config.state_dir.rglob("*.json"))
     local = sorted(str(path.relative_to(config.local_state_dir)) for path in config.local_state_dir.rglob("*.json"))
@@ -505,7 +505,7 @@ def test_grouping_applies_among_snoozed_rows_as_well(tmp_path):
     client, _, _ = a_board(tmp_path)
     client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
     html = client.get("/?group=repo").text
-    _, snoozed = snoozed_of(lane(html, "not_started"))
+    _, snoozed = snoozed_of(lane(html, "not_started", "stalled"))
     assert 'data-key="snoozed:not_started:repo:openedx/openedx-core"' in snoozed   # its own key, so it folds on its own
     assert 'data-key="not_started:repo:openedx/openedx-core"' in html
 
@@ -708,7 +708,7 @@ def test_grouping_by_advisory_puts_a_forks_pull_requests_together(tmp_path):
     client.post("/sensitive", content="show=1", headers=FETCH)
     html = client.get("/?group=advisory").text
     assert '<a href="/?group=advisory" aria-current="true">Advisory</a>' in html
-    groups = groups_in(lane(html, "not_started", "snoozed"))
+    groups = groups_in(lane(html, "not_started", "stalled"))
     assert [(heading, count, sorted(rows)) for _, heading, count, rows in groups] == [
         ("GHSA-2c4f-9xq7-w3hp in openedx/openedx-core", 2, ["PR10", "PR11"]),          # the fix and its backport
         ("GHSA-7mvr-c777-76hp in openedx/openedx-platform", 1, ["PR12"]),
@@ -723,7 +723,7 @@ def test_grouping_by_advisory_puts_a_forks_pull_requests_together(tmp_path):
 def test_while_masked_an_advisorys_group_is_numbered_and_gives_nothing_away(tmp_path):
     client, _, _ = some_advisories(tmp_path)
     html = client.get("/?group=advisory").text
-    groups = groups_in(lane(html, "not_started", "snoozed"))
+    groups = groups_in(lane(html, "not_started", "stalled"))
     assert [(heading, count, sorted(rows)) for _, heading, count, rows in groups] == [
         ("Security advisory 1", 2, ["PR10", "PR11"]),
         ("Security advisory 2", 1, ["PR12"]),
@@ -739,7 +739,7 @@ def test_while_masked_an_advisorys_group_is_numbered_and_gives_nothing_away(tmp_
 
     # A group folded while masked is the same group with names on show: its key does not change.
     client.post("/sensitive", content="show=1", headers=FETCH)
-    shown = groups_in(lane(client.get("/?group=advisory").text, "not_started", "snoozed"))
+    shown = groups_in(lane(client.get("/?group=advisory").text, "not_started", "stalled"))
     assert [key for key, _, _, _ in shown] == masked_keys
 
 
@@ -751,7 +751,7 @@ def test_an_advisory_keeps_its_number_whatever_else_is_filtered_out(tmp_path):
     # And among snoozed rows too: one of the first advisory's is snoozed.
     client.post("/pr/PR11/snooze", content="snoozed=1", headers=FETCH)
     html = client.get("/?group=advisory").text
-    awake, snoozed = snoozed_of(lane(html, "not_started"))
+    awake, snoozed = snoozed_of(lane(html, "not_started", "stalled"))
     assert [(heading, rows) for _, heading, _, rows in groups_in(snoozed)] == [("Security advisory 1", ["PR11"])]
     first, second, _ = groups_in(awake)
     assert (first[1], first[3]) == ("Security advisory 1", ["PR10"]) and second[1] == "Security advisory 2"

@@ -686,6 +686,8 @@ class HistoryView:
     earlier: DayLink | None = None           # the last day before it that anything moved
     later: DayLink | None = None             # the next day after it that anything moved, or today
     error: str | None = None                 # why the last look failed
+    ended: str | None = None                 # the count chosen, whose pull requests alone are shown
+    q: str = ""                              # what is searched for: only the pull requests that match are shown
 
 
 def build_history(
@@ -696,6 +698,7 @@ def build_history(
     now: datetime | None = None,
     day: date | None = None,
     ended: str | None = None,
+    q: str = "",
     zone: tzinfo | None = None,
     error: str | None = None,
 ) -> HistoryView:
@@ -705,8 +708,10 @@ def build_history(
     in order.
 
     `ended` shows only the pull requests that ended the day one way: in a lane, with those that left that lane
-    during the day under them; or merged, closed or dropped. `listed` holds the IDs of the pull requests on your list
-    now. `zone` is the time zone days are counted in: this machine's own, unless a test says otherwise.
+    during the day under them; or merged, closed or dropped. `q` shows only those whose entry has every word of it,
+    as the list's search does, and stays as you go from day to day. Neither changes the counts, which are the day's.
+    `listed` holds the IDs of the pull requests on your list now. `zone` is the time zone days are counted in: this
+    machine's own, unless a test says otherwise.
     """
     now = now or datetime.now(timezone.utc)
     today = _local(now, zone).date()
@@ -767,12 +772,15 @@ def build_history(
     began_with = {pr_id: standing(pr_id, start) for pr_id in order}
     ended_with = {pr_id: standing(pr_id, end) for pr_id in order}
     shown = {pr_id: _pr_day(moved[pr_id], listed, show_sensitive, zone) for pr_id in order}
+    q = " ".join(q.split())
+    found = [pr_id for pr_id in order if _matches(shown[pr_id], q)]
 
     is_today = day == today
     when = "today" if is_today else "that day"
 
     def href(on_day: date, only: str | None) -> str:
-        query = {key: value for key, value in (("day", "" if on_day == today else on_day.isoformat()), ("ended", only)) if value}
+        pairs = (("day", "" if on_day == today else on_day.isoformat()), ("ended", only), ("q", q))
+        query = {key: value for key, value in pairs if value}
         return f"/history?{urlencode(query)}" if query else "/history"
 
     def chip(key: str, title: str, count: int, words: str, start_count: int | None = None) -> Chip:
@@ -795,21 +803,23 @@ def build_history(
     everything = chip("", "Everything", len(order), f"{len(order)} moved {when}")
 
     if ended is None:
-        groups = [Group(None, tuple(shown[pr_id] for pr_id in order))]
+        groups = [Group(None, tuple(shown[pr_id] for pr_id in found))]
         empty = f"Nothing has moved {when}." if is_today else f"Nothing moved {when}."
     elif ended in ENDINGS:
-        groups = [Group(None, tuple(shown[pr_id] for pr_id in order if ended_with[pr_id] == ended))]
+        groups = [Group(None, tuple(shown[pr_id] for pr_id in found if ended_with[pr_id] == ended))]
         empty = f"Nothing was {ENDING_WORDS[ended]} {when}."
     else:
         title = LANE_TITLES[ended]
         groups = [
             Group(f"In {title} now" if is_today else f"Ended the day in {title}",
-                  tuple(shown[pr_id] for pr_id in order if ended_with[pr_id] == ended)),
+                  tuple(shown[pr_id] for pr_id in found if ended_with[pr_id] == ended)),
             Group(f"Left {title} {when}",
-                  tuple(shown[pr_id] for pr_id in order if began_with[pr_id] == ended and ended_with[pr_id] != ended)),
+                  tuple(shown[pr_id] for pr_id in found if began_with[pr_id] == ended and ended_with[pr_id] != ended)),
         ]
         empty = f"Nothing moved into or out of {title} {when}."
     groups = [group for group in groups if group.prs]
+    if q and order:
+        empty = f"Nothing {'here ' if ended else ''}{'today' if is_today else 'that day'} matches “{q}”."
 
     earlier = [other for other in days if other < day]
     later = [other for other in days if day < other <= today] or ([today] if day < today else [])
@@ -826,7 +836,19 @@ def build_history(
         earlier=DayLink(href(earlier[-1], ended), _day_title(earlier[-1], today)) if earlier else None,
         later=DayLink(href(later[0], ended), _day_title(later[0], today)) if later else None,
         error=error,
+        ended=ended,
+        q=q,
     )
+
+
+def _matches(pr: PrDay, q: str) -> bool:
+    """Whether a pull request's entry has every word of `q`, in what it shows: its title, repository and number, and
+    what happened to it, who did it included. A masked one is searched as it is shown, so a search gives nothing away."""
+    if not q:
+        return True
+    words = [pr.title, pr.ref, *("".join(text for text, _ in move.what) + " " + move.then for move in pr.moves)]
+    haystack = " ".join(words).lower()
+    return all(word in haystack for word in q.lower().split())
 
 
 def _after(move: sqlite3.Row) -> str | None:

@@ -589,6 +589,8 @@ kbd {
   padding: 0.75rem 1.1rem 0.6rem; border-bottom: 1px solid var(--rule);
 }
 .mentions-head h2, .history-head h2 { font-size: 1.2rem; font-weight: 720; letter-spacing: -0.015em; }
+/* History's search sits between its name and the close button, as the list's sits on the bar. */
+.history-head .history-find { max-width: 24rem; margin-left: auto; }
 .mentions-dialog .dialog-error, .history-dialog > .dialog-error { margin: 0.6rem 1.1rem 0; }
 .mentions-list, .history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1.1rem 0.9rem; }
 /* A dialog's close button is a cross, out of the way like the pictures on the top bar until the pointer is on it. */
@@ -661,7 +663,9 @@ a.mention-title:hover { text-decoration: underline; }
 }
 a.history-step:hover { color: var(--ink); border-color: var(--ink-3); }
 span.history-step { color: var(--rule); }
+/* The counts of how the day took pull requests off your list come first, and each lane's on a row of their own. */
 .history-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.55rem; }
+.history-chips.history-lanes { margin-top: 0.35rem; }
 .history-chip {
   display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.12rem 0.5rem;
   border: 1px solid var(--rule); border-radius: 5px; color: var(--ink-2); text-decoration: none; font-size: 0.9rem;
@@ -705,7 +709,6 @@ a.history-title:hover { text-decoration: underline; }
 .history-between > details > summary:hover { color: var(--ink); }
 .history-reading { display: block; color: var(--ink-3); }
 .history-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
-.history-note { margin-top: 0.75rem; }
 .history-page { max-width: 64rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 .history-page .history-day-head { background: var(--paper); }
 

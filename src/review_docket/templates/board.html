@@ -50,6 +50,13 @@
 <dialog id="history" class="history-dialog" aria-labelledby="history-title">
   <header class="history-head">
     <h2 id="history-title">History</h2>
+    {# Narrows the day on show as you type, along with the count chosen, and stays as you go from day to day. #}
+    <form class="search history-find" method="get" action="/history" role="search">
+      <label class="visually-hidden" for="history-q">Find in this day</label>
+      <svg class="search-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.75" cy="6.75" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <input id="history-q" type="search" name="q" placeholder="Find in this day by title, repository, or person"
+             aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+    </form>
     {{ close_button() }}
   </header>
   <p class="dialog-error" id="history-error" role="alert" hidden></p>
@@ -70,7 +77,7 @@
     <dt><kbd>m</kbd></dt><dd>Move it to another lane</dd>
     <dt><kbd>/</kbd></dt><dd>Go to the search box</dd>
     {% if mentions_on %}<dt><kbd>@</kbd></dt><dd>Show where you were mentioned. In that list, <kbd>j</kbd> and <kbd>k</kbd> move between them</dd>{% endif %}
-    <dt><kbd>h</kbd></dt><dd>Show History: what happened to your pull requests, one day at a time. In it, <kbd>j</kbd> and <kbd>k</kbd> move between them, and <kbd>←</kbd> and <kbd>→</kbd> go to the days before and after</dd>
+    <dt><kbd>h</kbd></dt><dd>Show History: what happened to your pull requests, one day at a time. In it, <kbd>j</kbd> and <kbd>k</kbd> move between them, <kbd>←</kbd> and <kbd>→</kbd> go to the days before and after, and <kbd>/</kbd> goes to its search box</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close this list</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
   </dl>

@@ -286,22 +286,29 @@ too).
 It opens on today. The arrows either side of the date, or the `←` and `→` keys, go to the
 day before and after that anything moved: days when nothing did are skipped.
 
-At the head of the day, a row of counts says how it went:
+At the head of the day, two rows of counts say how it went. The first:
 
-- **Each lane**, with how many pull requests stood in it as the day began and as it ended:
-  "Your turn 12 → 9". Today's say how many stand there now. A lane whose count did
-  not change shows the count alone, dimmed. On the day History began, which it saw only
-  part of, the lanes show only how the day ended.
+- **Everything**: how many pull requests moved that day.
 - **Merged**, **Closed** and **Dropped**: how many pull requests the day took off your list
   each way. Dropped is one that left it without being merged or closed: your review request
   was withdrawn, say, or you stopped watching it.
-- **Everything**: how many pull requests moved that day.
+
+The second has **each lane**, in the list's order, with how many pull requests stood in it
+as the day began and as it ended: "Your turn 12 → 9". Today's say how many stand there now.
+A lane whose count did not change shows the count alone, dimmed. On the day History began,
+which it saw only part of, the lanes show only how the day ended.
 
 Each count is also a link that shows only what it counts, one at a time. A lane shows the
 pull requests that ended the day in it, and under them the ones that started the day there
 and left it, so that together they explain the change. Merged, Closed and Dropped show the
 pull requests the day ended that way. Choose the count again, or **Everything**, to see the
-whole day. What you choose stays as you go from day to day, until you close History.
+whole day.
+
+The search box beside History's name narrows the day on show as you type, along with the
+count you chose, to the pull requests whose entry has every word you type: in the title, the
+repository and number, or what happened and who did it. The counts stay the day's. `/` goes
+to the box, and `↓` goes from it to the first pull request it found. What you choose and
+what you search for stay as you go from day to day, until you close History.
 
 Under the counts, each pull request that moved that day has one entry, the latest to move
 first: its title, with its repository and number under it, then what happened to it that
@@ -355,8 +362,8 @@ did what and when:
 | Ready to merge | Approved, checks passing, nothing else outstanding. |
 | Their turn | You are waiting on the author, or (on yours) on reviewers. On one you only watch: the author or a reviewer has the next move. |
 | Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
-| Stalled | Nobody has acted on it for `stalled_after_days` (four weeks), whatever lane it was in. |
 | Not started | Review has not begun: a request you have not picked up, your own draft, or one you only watch that is a draft or has no reviewer asked. |
+| Stalled | Nobody has acted on it for `stalled_after_days` (four weeks), whatever lane it was in. |
 
 The marker beside each row has two cells: the left is you, the right is them, and a
 filled cell has the next move.

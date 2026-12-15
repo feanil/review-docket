@@ -5,6 +5,15 @@
 {% block body %}
 <header class="bar">
   <h1 class="page-title">History</h1>
+  {% if history.began %}
+  <form class="search history-find" method="get" action="/history" role="search">
+    {% if not history.today %}<input type="hidden" name="day" value="{{ history.key }}">{% endif %}
+    {% if history.ended %}<input type="hidden" name="ended" value="{{ history.ended }}">{% endif %}
+    <label class="visually-hidden" for="history-q">Find in this day</label>
+    <svg class="search-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="6.75" cy="6.75" r="4.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10.3 10.3 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    <input id="history-q" type="search" name="q" value="{{ history.q }}" placeholder="Find in this day by title, repository, or person" autocomplete="off">
+  </form>
+  {% endif %}
   <a href="/">Back to the list</a>
 </header>
 <main class="history-page">
