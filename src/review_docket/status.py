@@ -332,7 +332,8 @@ def lane_for_move(next_move: str, role: str) -> str | None:
     if next_move == "author":
         return "your_turn" if role == "author" else "their_turn"
     if next_move == "reviewers":
-        return "their_turn" if role == "author" else "blocked"
+        # Waiting on other reviewers holds up yours; for an author, or someone who only watches, it is their turn.
+        return "blocked" if role == "reviewer" else "their_turn"
     if next_move == "outside":
         return "blocked"
     return None
@@ -463,6 +464,7 @@ class _Context:
         self.facts = facts
         self.row = facts.row
         self.now = now
+        self.settings = settings
         self.viewer = viewer
         self.me = viewer.lower()
         self.author = (facts.row["author"] or "").lower()
@@ -522,7 +524,8 @@ class _Context:
 
 
 def _reviewer_status(c: _Context) -> Status:
-    status = _reviewer_status_as_seen(c)
+    """Where a pull request you review, or only watch, stands for you."""
+    status = _watched_status(c) if c.role == "watching" else _reviewer_status_as_seen(c)
     pending_at = c.row["viewer_pending_at"]
     if not pending_at:
         return status
@@ -540,6 +543,14 @@ def wait_despite_review(status: Status, began_at: str | None) -> str | None:
     from then. Where nobody was waiting on you, it runs from when you began.
     """
     return status.since if "you" in status.waiting_on else began_at
+
+
+def _watched_status(c: _Context) -> Status:
+    """Where a pull request you only watch stands. Nothing in it waits on you, so it is their turn whenever the author
+    or a reviewer has the next move: it stands as it would for its author, with the author's turn one of theirs."""
+    # A request of yours that GitHub still lists is one you stepped back from, which the cache has yet to hear of.
+    facts = replace(c.facts, requests=tuple(request for request in c.facts.requests if request[0].lower() != c.me))
+    return _author_status(_Context(facts, c.row["author"] or "", c.settings, c.now), watched=True)
 
 
 def _reviewer_status_as_seen(c: _Context) -> Status:
@@ -683,7 +694,7 @@ def _not_started_as_reviewer(c: _Context, notes: tuple[str, ...]) -> Status:
             "not_started", "", f"{asked}; you have not started.{draft}",
             waiting_on=("you",), since=latest.at if latest else None, notes=notes,
         )
-    # That you only watch it, the row's binoculars say before this.
+    # Nothing of yours in it, and no request of you standing: nothing waits on you.
     return Status("not_started", "", "Nobody has asked for your review.", notes=notes)
 
 
@@ -724,13 +735,21 @@ def _after_my_approval(c: _Context, pushed: bool, what: str, notes: tuple[str, .
     )
 
 
-def _author_status(c: _Context) -> Status:
+def _author_status(c: _Context, *, watched: bool = False) -> Status:
+    """Where a pull request stands for its author, who is `c.me`: you, or, for a pull request you only watch
+    (`watched`), whoever opened it. What waits on the author is your turn when it is yours, and theirs when you only
+    watch, as is anything that waits on a reviewer."""
     row, facts = c.row, c.facts
     notes = c.blemishes()
     others_talk = [e for e in c.talk if e.who != c.me]
     reviewers = {login: review for login, review in c.reviews.items() if login != c.me}
     engaged = bool(others_talk or reviewers)
     asked = tuple(name for name, _ in facts.requests)
+    # The author in words, and the lane and the wait for what waits on them.
+    author = row["author"] or "author"
+    them = f"@{row['author']}" if row["author"] else "the author"
+    their, Their = (f"{them}'s", f"{them}'s") if watched else ("your", "Your")
+    turn, waiter = ("their_turn", (author,)) if watched else ("your_turn", ("you",))
 
     my_moves = [
         e.at
@@ -743,16 +762,16 @@ def _author_status(c: _Context) -> Status:
 
     if not engaged:
         if row["is_draft"]:
-            return Status("not_started", "", "Your draft. It is not in review yet.", notes=notes)
+            return Status("not_started", "", f"{Their} draft. It is not in review yet.", notes=notes)
         if c.ci_failing:
             return Status(
-                "your_turn", "", "Checks are failing, and no one has reviewed it yet.",
-                confidence="medium", waiting_on=("you",), notes=notes, firm=True,
+                turn, "", "Checks are failing, and no one has reviewed it yet.",
+                confidence="medium", waiting_on=waiter, notes=notes, firm=True,
             )
         if c.conflicts:
             return Status(
-                "your_turn", "", "It has merge conflicts, and no one has reviewed it yet.",
-                confidence="medium", waiting_on=("you",), notes=notes, firm=True,
+                turn, "", "It has merge conflicts, and no one has reviewed it yet.",
+                confidence="medium", waiting_on=waiter, notes=notes, firm=True,
             )
         if asked:
             requests = [e for e in c.events if e.kind == "review_requested"]
@@ -779,33 +798,35 @@ def _author_status(c: _Context) -> Status:
         more = len({e.who for e in feedback}) - 1
         also = f", and {more} other{'s' if more != 1 else ''} weighed in" if more else ""
         tail = f" {_threads(len(open_threads)).capitalize()} still open." if open_threads else ""
+        said = f"@{latest.actor} {verb} {c.ago(latest.at)}{also}."
         return Status(
-            "your_turn", "", f"@{latest.actor} {verb} {c.ago(latest.at)}{also}.{tail}",
-            waiting_on=("you",), since=feedback[0].at, evidence=_quotes(feedback[-2:]), notes=notes,
+            turn, "", f"Waiting on {them} since {_lower_first(said)}{tail}" if watched else f"{said}{tail}",
+            waiting_on=waiter, since=feedback[0].at, evidence=_quotes(feedback[-2:]), notes=notes,
         )
     if row["is_draft"]:
         return Status(
-            "your_turn", "", "Your draft. Reviewers have looked, and it is waiting on you to mark it ready.",
-            confidence="medium", waiting_on=("you",), since=my_last, notes=notes,
+            turn, "", f"{Their} draft. Reviewers have looked, and it is waiting on {them if watched else 'you'} to mark it ready.",
+            confidence="medium", waiting_on=waiter, since=my_last, notes=notes,
         )
     if c.ci_failing:
-        return Status("your_turn", "", "Checks are failing.", waiting_on=("you",), since=my_last, notes=notes, firm=True)
+        return Status(turn, "", "Checks are failing.", waiting_on=waiter, since=my_last, notes=notes, firm=True)
     if c.conflicts:
-        return Status("your_turn", "", "It has merge conflicts.", waiting_on=("you",), since=my_last, notes=notes, firm=True)
+        return Status(turn, "", "It has merge conflicts.", waiting_on=waiter, since=my_last, notes=notes, firm=True)
     if objectors:
         return Status(
-            "their_turn", "", f"Waiting on {_names(objectors)} to look again since your update {c.ago(my_last)}.",
+            "their_turn", "", f"Waiting on {_names(objectors)} to look again since {their} update {c.ago(my_last)}.",
             waiting_on=tuple(objectors), since=my_last, notes=notes,
         )
     if row["review_decision"] == "APPROVED" or (approvers and row["review_decision"] is None):
         who = _names(approvers) if approvers else "reviewers"
         return Status(
             "ready", "", f"Approved by {who} and nothing stands in the way.",
-            waiting_on=("you",), since=my_last, notes=notes,
+            waiting_on=waiter, since=my_last, notes=notes,
         )
     waiting = asked or tuple(sorted({e.actor for e in others_talk if e.actor}))
     return Status(
-        "their_turn", "", f"Waiting on {_names(waiting, at=False) if asked else _names(waiting)} since your update {c.ago(my_last)}.",
+        "their_turn", "",
+        f"Waiting on {_names(waiting, at=False) if asked else _names(waiting)} since {their} update {c.ago(my_last)}.",
         waiting_on=waiting, since=my_last, notes=notes,
     )
 

@@ -306,14 +306,19 @@ did what and when:
 |---|---|
 | Your turn | Someone is waiting on you: the author replied or pushed since your review, re-requested it, or you have a review you started and never submitted. On your own pull requests: a reviewer responded, or checks are failing. |
 | Ready to merge | Approved, checks passing, nothing else outstanding. |
-| Their turn | You are waiting on the author, or (on yours) on reviewers. |
+| Their turn | You are waiting on the author, or (on yours) on reviewers. On one you only watch: the author or a reviewer has the next move. |
 | Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
 | Stalled | It was under review, but nobody has acted for `stalled_after_days`. |
-| Not started | Review has not begun: a request you have not picked up, or your own draft. |
+| Not started | Review has not begun: a request you have not picked up, your own draft, or one you only watch that is a draft or has no reviewer asked. |
 | Snoozed | You set it aside. It sits at the foot of the page until someone next acts on it, or a week passes. |
 
 The marker beside each row has two cells: the left is you, the right is them, and a
 filled cell has the next move.
+
+Nothing in a pull request you only watch (it has binoculars) waits on you by the rules. It
+stands as it would for its author, except that what waits on the author is their turn
+too: Their turn while the author or any reviewer has the next move, including a first
+review that reviewers have been asked for, and Ready to merge once it is approved.
 
 Each row gives two times in short, as `2d | 4h`: how long it has been waiting, then how
 long since a person last acted on it. Resting the pointer on them says the same in words.

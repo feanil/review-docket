@@ -459,7 +459,7 @@ def test_a_row_you_only_watch_has_binoculars_before_its_sentence_and_says_why(tm
     assert 'title="Watching. You track it by hand, from the list of mentions."' in board_row(page, "PR6")
     assert "icon-binoculars" in board_row(page, "PR6") and "icon-binoculars" not in board_row(page, "PR1")
     # The binoculars say you only watch it, so its sentence does not say so again.
-    assert "</span>Nobody has asked for your review.</p>" in board_row(page, "PR6") and "follow" not in board_row(page, "PR6").split('class="reason"')[1].split("</p>")[0].split("</span>")[-1]
+    assert "</span>Open, but no reviewer has been asked.</p>" in board_row(page, "PR6") and "follow" not in board_row(page, "PR6").split('class="reason"')[1].split("</p>")[0].split("</span>")[-1]
     # The details say so too, and so does the status the desktop window's strip shows.
     assert 'class="standing-reason"><span class="watching"' in client.get("/pr/PR6?partial=1").text
     assert client.get("/pr/PR6/status").json()["watching"] == "You track it by hand, from the list of mentions."
@@ -507,7 +507,7 @@ def test_a_review_asked_of_you_by_name_can_be_watched_instead_and_taken_back(tmp
     assert started == [True]
     # One you watch at once, before the sync brings word from GitHub, and nothing else keeps it on your list.
     row = board_row(client.get("/").text, "PR9")
-    assert 'title="Watching. You stepped back from reviewing it."' in row and "Nobody has asked for your review." in row
+    assert 'title="Watching. You stepped back from reviewing it."' in row and "Open, but no reviewer has been asked." in row
     assert "watch-instead" not in row and ">Stop tracking</button>" in row
     assert client.get("/pr/PR9/status").json()["watching"] == "You stepped back from reviewing it."
 

@@ -12,6 +12,7 @@ from review_docket.status import (
     apply_verdict,
     blockers_in,
     compute_status,
+    lane_for_move,
 )
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -91,9 +92,11 @@ def test_requested_but_not_started():
 
 def test_stepping_back_from_a_review_asked_of_you_makes_it_one_you_watch():
     # GitHub has taken you off its reviewers, but the cache has not heard yet: it still has your review asked of you.
-    status = status_of(asked_me(day(9)), row=row(viewer_request="direct"), stepped_back_at=day(10))
+    status = status_of(
+        asked_me(day(9)), row=row(viewer_request="direct"), requests=[("me", "user")], stepped_back_at=day(10)
+    )
     assert (status.lane, status.role, status.waiting_on) == ("not_started", "watching", ())
-    assert status.reason == "Nobody has asked for your review."
+    assert status.reason == "Open, but no reviewer has been asked."
 
 
 def test_stepping_back_from_a_second_request_takes_it_out_of_your_turn():
@@ -122,6 +125,67 @@ def test_reviewing_after_stepping_back_makes_you_a_reviewer_again():
         **reviewed("COMMENTED", day(10)),
     )
     assert status.role == "reviewer"
+
+
+# --------------------------------------------------------------- watching
+
+
+def watched(**overrides) -> dict:
+    """A pull request you only watch: you track it by hand, and nobody asked you to review it."""
+    return row(tracked_because='["followed"]', **overrides)
+
+
+def asked(reviewer: str, at: str) -> Event:
+    return ev("review_requested", "alice", at, extra={"reviewer": reviewer, "reviewer_kind": "user"})
+
+
+def test_a_watched_pull_request_the_author_has_answered_is_their_turn():
+    # As openedx/openedx-authz#705 stood: a reviewer weighed in, and the author pushed, asked again and replied.
+    status = status_of(
+        asked("bob", day(9, 13)),
+        ev("review", "bob", day(10, 22), state="COMMENTED", body="A few thoughts"),
+        ev("force_pushed", "alice", day(11, 9)),
+        asked("bob", day(11, 9)),
+        ev("comment", "alice", day(11, 10), body="Addressed, thanks"),
+        row=watched(), requests=[("carol", "user"), ("dave", "user"), ("bob", "user")],
+    )
+    assert (status.lane, status.role, status.waiting_on) == ("their_turn", "watching", ("carol", "dave", "bob"))
+    assert status.reason == "Waiting on carol, dave, and 1 more since @alice's update 2 hours ago."
+
+
+def test_a_watched_pull_request_waiting_on_its_author_is_their_turn_too():
+    status = status_of(
+        ev("comment", "alice", day(8)), ev("review", "bob", day(10), state="CHANGES_REQUESTED", body="Please fix"),
+        row=watched(), reviews={"bob": Review("CHANGES_REQUESTED", day(10))},
+    )
+    assert (status.lane, status.waiting_on) == ("their_turn", ("alice",))
+    assert status.reason == "Waiting on @alice since @bob requested changes 1 day ago."
+
+
+def test_a_watched_pull_request_waiting_for_its_first_review_is_their_turn():
+    status = status_of(asked("bob", day(9)), row=watched(), requests=[("bob", "user")])
+    assert (status.lane, status.waiting_on) == ("their_turn", ("bob",))
+    assert status.reason == "Waiting for a first review from bob, asked 2 days ago."
+
+
+def test_a_watched_pull_request_nobody_reviews_yet_is_not_started():
+    assert status_of(row=watched()).reason == "Open, but no reviewer has been asked."
+    draft = status_of(row=watched(is_draft=1))
+    assert (draft.lane, draft.waiting_on, draft.reason) == ("not_started", (), "@alice's draft. It is not in review yet.")
+
+
+def test_a_watched_pull_request_that_is_approved_is_ready_to_merge():
+    status = status_of(
+        ev("review", "bob", day(10), state="APPROVED"),
+        row=watched(review_decision="APPROVED"), reviews={"bob": Review("APPROVED", day(10))},
+    )
+    assert (status.lane, status.role, status.reason) == ("ready", "watching", "Approved by @bob and nothing stands in the way.")
+
+
+def test_a_reading_that_the_reviewers_move_next_is_their_turn_unless_you_are_one():
+    assert lane_for_move("reviewers", "watching") == "their_turn"
+    assert lane_for_move("reviewers", "author") == "their_turn"
+    assert lane_for_move("reviewers", "reviewer") == "blocked"
 
 
 def test_team_request_says_so():
