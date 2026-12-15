@@ -113,7 +113,7 @@ from . import launcher
 APP_NAME = "Review Docket"
 LIST_SHARE = 0.42          # how much of the window the list takes until the divider is moved
 KEEP_OPEN = 20             # how many pull requests keep their panes, unless the configuration says otherwise
-KEPT_LAYOUTS = 400         # how many pull requests' layouts are remembered from one run to the next
+KEPT_LAYOUTS = 400         # how many pull requests' layouts, and GitHub pages, are remembered from one run to the next
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
 ROW_PATH = "/shell/row"            # show a pull request beside the list, with one of its panels in front
@@ -220,6 +220,18 @@ def may_show(url: str, base: str) -> bool:
     """Say whether a page may ask for `url` in a pane: GitHub itself, or a page of this app."""
     there = urlparse(url)
     return (there.scheme == "https" and there.hostname == "github.com") or same_site(url, base)
+
+
+def to_reopen(url: str, base: str) -> bool:
+    """Say whether a GitHub panel left on `url` should open on it again once its pane is gone: any web page but one
+    of this app's, such as the one that sends the pane on to its pull request, which is passed through on the way.
+    Not an address with a name and password in it either, which an address typed in the strip may not have.
+    """
+    there = urlparse(url)
+    return (
+        0 < len(url) <= 8000 and there.scheme in ("http", "https") and bool(there.hostname)
+        and not (there.username or there.password) and not same_site(url, base)
+    )
 
 
 def typed_address(text: str) -> str | None:
@@ -658,6 +670,18 @@ def _kept_arrangements(kept: dict) -> dict[str, str]:
     return found
 
 
+def _kept_left_on(kept: dict, base: str) -> dict[str, str]:
+    """The page each pull request's GitHub panel was left on, as an earlier run wrote it down under "left_on", least
+    recently shown first. Only pages that to_reopen allows are taken, and nothing damaged.
+    """
+    left_on = kept.get("left_on")
+    return {
+        row: address
+        for row, address in (left_on.items() if isinstance(left_on, dict) else ())
+        if 0 < len(row) <= 300 and isinstance(address, str) and to_reopen(address, base)
+    }
+
+
 def _kept_beside(kept: dict) -> tuple[str, str] | None:
     """The pull request that was beside the list when the window last closed, and the panel that was in front of it,
     as that run wrote them down under "beside". None if nothing was, or if what was written is damaged. A panel
@@ -690,6 +714,10 @@ class DocketWindow(QMainWindow):
         # How each pull request's panels were last arranged, least recently shown first. One left as
         # they all start, tabs of one place with GitHub in front, needs no remembering.
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
+        # The page each pull request's GitHub panel was left on, least recently shown first, for its pane to open on
+        # once it has been closed: by Ctrl+W, to make room for others, or with the window. One left on its pull
+        # request's own page, where a new pane starts anyway, needs no remembering.
+        self.left_on: dict[str, str] = _kept_left_on(self._kept, base)
         # The pull request that was beside the list when the window last closed, and its panel in front, to open
         # again once the server says it is still on the list: see reopen. None once anything has been shown.
         self._reopening: tuple[str, str] | None = _kept_beside(self._kept)
@@ -887,7 +915,8 @@ class DocketWindow(QMainWindow):
             return view
         # A Claude panel with no review holds one of this app's own pages, not a terminal: it looks and zooms like the details.
         view = self.pane(key, "details" if key.startswith(START) else panel, row=row, tab=panel, home=home)
-        view.setUrl(QUrl(home))
+        # A GitHub panel opens on the page it was left on, if it was left on any but its pull request's own. Home is still that.
+        view.setUrl(QUrl(self.left_on.get(row, home) if panel == "github" else home))
         return view
 
     def _rehome(self, view: QWebEngineView, row: str, home: str) -> None:
@@ -942,6 +971,8 @@ class DocketWindow(QMainWindow):
             self._keep_zoom(view, side)
             view.setProperty("panel", tab or side)     # the panel whose stack it is in
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.github_view() else None)
+            if side == "github" and row is not None:
+                view.urlChanged.connect(lambda url, row=row: self._note_left_on(row, url.toString()))
             view.loadFinished.connect(lambda _ok, view=view: self._refresh_bar() if view is self.github_view() else None)
             view.loadStarted.connect(lambda view=view: self._loading(view, 1))
             view.loadProgress.connect(lambda percent, view=view: self._loading(view, percent))
@@ -964,6 +995,8 @@ class DocketWindow(QMainWindow):
         self.row = row
         if row is not None and row in self.arrangements:
             self.arrangements[row] = self.arrangements.pop(row)      # and so does its arrangement
+        if row is not None and row in self.left_on:
+            self.left_on[row] = self.left_on.pop(row)                # and the page its GitHub panel was left on
         self._arrange()
         self._trim()
         self._refresh_bar()
@@ -1318,6 +1351,23 @@ class DocketWindow(QMainWindow):
         for longest_unseen in list(self.arrangements)[: max(len(self.arrangements) - KEPT_LAYOUTS, 0)]:
             del self.arrangements[longest_unseen]
         if was != arrangement:
+            self._save_soon.start()
+
+    def _note_left_on(self, row: str, address: str) -> None:
+        """Note the page a pull request's GitHub panel has come to, for it to open on again once its pane is gone.
+
+        Its pull request's own page is where a new pane starts, and so it is forgotten there. A page of this app's
+        is passed through on the way to GitHub, and a page that is no web page is no place to open on: those are
+        not noted. It is written down a moment later, so that it survives the window being killed.
+        """
+        if not to_reopen(address, self.base):
+            return
+        was = self.left_on.pop(row, None)
+        if address != self.addresses.get(row):
+            self.left_on[row] = address                                # most recently shown goes last
+        for longest_unseen in list(self.left_on)[: max(len(self.left_on) - KEPT_LAYOUTS, 0)]:
+            del self.left_on[longest_unseen]
+        if was != self.left_on.get(row):
             self._save_soon.start()
 
     def reset_arrangement(self) -> None:
@@ -2257,10 +2307,11 @@ class DocketWindow(QMainWindow):
             self.list.setFocus()
 
     def _save_state(self, *, layout: bool) -> None:
-        """Write down the zoom and how each pull request's panels are arranged; and with `layout` the
-        window's size, the divider's place, and the pull request beside the list as well.
+        """Write down the zoom, how each pull request's panels are arranged and the page its GitHub panel was
+        left on; and with `layout` the window's size, the divider's place, and the pull request beside the list
+        as well.
 
-        The zoom and the arrangements are saved the moment they change, so that they survive the window
+        The zoom, the arrangements and the pages are saved the moment they change, so that they survive the window
         being killed. The window's size is only read off it when it closes, and so is what is beside
         the list: the pull request on show and the panel in front, for the window to open again next
         time (see reopen). A page that is no pull request's is not opened again. The divider's place
@@ -2277,6 +2328,7 @@ class DocketWindow(QMainWindow):
         state.update(
             zoom=dict(self.zoom),
             layouts={row: {"docking": arrangement} for row, arrangement in self.arrangements.items()},
+            left_on=dict(self.left_on),
         )
         if layout:
             state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()

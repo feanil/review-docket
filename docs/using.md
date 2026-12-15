@@ -13,10 +13,11 @@ last pull request on the right (Ctrl+W) and the list has the window to itself ag
 
 **The window opens as you left it.** The pull request that was on the right when you last
 closed the window is there again, with the same panel in front, the divider where it was,
-and its row selected. Its pages load afresh, and the keyboard starts in the list, as it
-always does. The first time you open the window, or if that pull request has left the list
-since (merged or closed, say), the window opens with the list alone. Which pull request it
-was is kept with the window's size, under `desktop/` in `data_dir`, on this machine only.
+and its row selected. Its pages load afresh, its GitHub panel on the page you left it on,
+and the keyboard starts in the list, as it always does. The first time you open the
+window, or if that pull request has left the list since (merged or closed, say), the
+window opens with the list alone. Which pull request it was is kept with the window's
+size, under `desktop/` in `data_dir`, on this machine only.
 
 **Each pull request has three panels of its own** on the right, as tabs of one place to
 begin with, in this order, with GitHub in front:
@@ -100,6 +101,12 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 - **Panes last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there. The arrangements stay, and the pull request
   on show opens again next time, with fresh pages.
+- **A GitHub panel opens again on the page you left it on** once its pane is gone: closed
+  with Ctrl+W, closed to make room for others, or gone with the window. Leave a pull
+  request on its files, say, and that is where its GitHub panel opens next time, even after
+  a restart. The page loads afresh, with nothing to go Back to, and Home still takes it to
+  the pull request's own page. One left on that page has nothing to remember. The pages
+  are kept with the arrangements, for the 400 pull requests you looked at last.
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
   and takes it to the comment. Nothing else moves a GitHub page that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by

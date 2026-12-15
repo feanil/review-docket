@@ -1258,6 +1258,101 @@ def test_only_so_many_arrangements_are_remembered(qt, tmp_path, monkeypatch):
 
 
 @needs_qt
+def test_a_github_panel_opens_again_on_the_page_it_was_left_on_once_its_pane_is_gone(qt, tmp_path):
+    from PySide6.QtCore import QUrl
+
+    pull = "https://github.com/openedx/openedx-core/pull/1"
+    state = tmp_path / "desktop" / "window.json"
+
+    def kept() -> dict:
+        try:
+            return json.loads(state.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    first = a_window(tmp_path, keep_open=1)
+    guard = offline(first)
+    try:
+        first.addresses["PR1"] = pull                    # where the server said the pull request is
+        first.show_row("PR1")
+        first.panes["github:PR1"].setUrl(QUrl(pull + "/files"))
+        assert wait_for(lambda: first.left_on == {"PR1": pull + "/files"})
+        # Its pane closed to make room for another, it opens again on its files. Home is still its pull request.
+        first.show_row("PR2")
+        assert "github:PR1" not in first.panes
+        first.show_row("PR1")
+        pane = first.panes["github:PR1"]
+        assert pane.page().requestedUrl().toString() == pull + "/files" and pane.property("home") == github("PR1")
+        # The app's own page, which sends the pane on to GitHub, is passed through on the way, and is not noted.
+        first.go_home()
+        assert wait_for(lambda: pane.url().toString() == github("PR1"))
+        assert first.left_on == {"PR1": pull + "/files"}
+        # Back on its pull request's own page, there is nothing to remember: a new pane starts there anyway.
+        pane.setUrl(QUrl(pull))
+        assert wait_for(lambda: first.left_on == {})
+        pane.setUrl(QUrl(pull + "/commits"))
+        assert wait_for(lambda: first.left_on == {"PR1": pull + "/commits"})
+        # Closed with Ctrl+W, its pane goes, and the page it was on is kept.
+        first.close_row()
+        first.show_row("PR1")
+        assert first.panes["github:PR1"].page().requestedUrl().toString() == pull + "/commits"
+        # A page that is no pull request's is not one to note.
+        first.show_other("https://example.invalid/docs")
+        qt.processEvents()
+        assert first.left_on == {"PR1": pull + "/commits"}
+        # Written down a moment later, so that it survives the window being killed.
+        assert wait_for(lambda: kept().get("left_on") == {"PR1": pull + "/commits"})
+    finally:
+        first.close()
+        first.release()
+        del guard
+
+    again = a_window(tmp_path)
+    guard = offline(again)
+    try:
+        assert again.left_on == {"PR1": pull + "/commits"}
+        again.show_row("PR1")
+        assert again.panes["github:PR1"].page().requestedUrl().toString() == pull + "/commits"
+        # Only the GitHub panel's page is kept: the details start at their own.
+        again.show_row("PR1", "details")
+        assert again.panes["details:PR1"].page().requestedUrl().toString() == details("PR1")
+    finally:
+        again.release()
+        del guard
+
+    # Nothing but a web page that is not this app's own is taken from what was written down.
+    state.write_text(json.dumps({"left_on": {
+        "PR1": pull, "PR2": 7, "PR3": "javascript:alert(1)", "PR4": "file:///etc/passwd", "PR5": github("PR5"),
+        "PR6": "https://me:secret@github.com/openedx", "PR7": "not an address", "": pull,
+        "PR8": "https://github.com/" + "x" * 9000, "PR" * 200: pull,
+    }}))
+    fresh = a_window(tmp_path)
+    assert fresh.left_on == {"PR1": pull}
+    fresh.release()
+    state.write_text('{"left_on": ["PR1"]}')
+    fresh = a_window(tmp_path)
+    assert fresh.left_on == {}
+    fresh.release()
+
+
+@needs_qt
+def test_only_so_many_github_pages_are_remembered(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    monkeypatch.setattr(desktop, "KEPT_LAYOUTS", 2)
+    window = a_window(tmp_path)
+    try:
+        for pr in ("PR1", "PR2", "PR3"):
+            window._note_left_on(pr, f"https://github.com/openedx/openedx-core/pull/{pr[2:]}/files")
+        assert list(window.left_on) == ["PR2", "PR3"]            # the longest unseen is let go
+        window.show_row("PR2")
+        window._note_left_on("PR4", "https://github.com/openedx/openedx-core/pull/4/files")
+        assert list(window.left_on) == ["PR2", "PR4"]            # shown since, PR2 is no longer the longest unseen
+    finally:
+        window.release()
+
+
+@needs_qt
 def test_the_reset_button_puts_a_pull_requests_tabs_back_as_they_started(qt, tmp_path):
     import PySide6QtAds as ads
 
