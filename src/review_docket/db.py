@@ -242,6 +242,8 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     # Only write when the schema needs it. The web app opens a connection per request,
     # and those must stay pure readers so that they never wait on a sync that is writing.
+    # Making a new cache is not safe beside another connection (see create_app), so the
+    # first open must come before any other thread can open it.
     if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         conn.execute("PRAGMA journal_mode = WAL")  # lets readers carry on while a sync writes
         migrate(conn)

@@ -279,6 +279,11 @@ def create_app(
 ) -> FastAPI:
     """The web app. `on_quit`, if given, stops the server it runs in: see the /quit route. `github`, if given,
     makes the client that asks GitHub for a review from the list of mentions."""
+    # Make the cache now, before a request or a job can open it, and whether or not this app syncs in the
+    # background. The first open of a new cache switches it to WAL, and SQLite refuses that at once, without
+    # waiting, while another connection has the file open: the first request and History's look after the
+    # first sync would otherwise both find it empty, and one of them would fail.
+    db.connect(config.cache_db_path).close()
     manager = sync_manager or SyncManager(config)
     connect_github = github or (lambda: GitHubClient(find_token()))
     # The pull requests you asked for your own review on from the list of mentions, while this app has run: the

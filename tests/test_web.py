@@ -224,6 +224,21 @@ def test_a_failed_sync_is_reported_not_raised(tmp_path):
     assert "Nothing has been fetched yet" in client.get("/").text
 
 
+def test_the_app_makes_the_cache_before_anything_can_open_it(tmp_path):
+    """Making a new cache fails if another connection has it open. A request and a sync's History look can come
+    at once, so the app makes the cache as it is created, even when it does not sync in the background."""
+    import sqlite3
+
+    config = parse_config({}, base_dir=tmp_path)
+    create_app(config, sync_manager=SyncManager(config), background_sync=False, allowed_hosts=("testserver",))
+    conn = sqlite3.connect(config.cache_db_path)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+    finally:
+        conn.close()
+
+
 def settle_jobs(manager):
     """The manager's state once its jobs are done."""
     import threading
