@@ -240,6 +240,23 @@ def test_same_site_compares_scheme_host_and_port():
 
 
 @needs_qt
+def test_an_address_typed_in_the_github_strip_is_taken_as_a_browser_takes_it():
+    from review_docket.desktop import typed_address
+
+    pull = "https://github.com/openedx/openedx-core/pull/978"
+    assert typed_address(pull) == pull
+    assert typed_address(f"  {pull}#issuecomment-5 ") == pull + "#issuecomment-5"
+    assert typed_address("github.com/openedx") == "https://github.com/openedx"          # with no scheme, a secure page
+    assert typed_address("http://example.com/") == "http://example.com/"                # as a link from GitHub could go
+    for nothing in (
+        "", "   ", "two words", "javascript:alert(1)", "about:blank", "data:text/html,<b>hi</b>", "file:///home",
+        "ftp://example.com/", "chrome://settings", "mailto:someone@example.com", "https://name:password@github.com/",
+        "/openedx/openedx-core", "github.com:notaport/x",
+    ):
+        assert typed_address(nothing) is None, nothing
+
+
+@needs_qt
 def test_a_page_of_a_pull_request_is_told_from_anywhere_else():
     from review_docket.desktop import of_pull_request
 
@@ -1392,8 +1409,18 @@ def test_the_github_strip_looks_like_chromes_and_its_address_shows_a_text_cursor
         before = [action.icon().cacheKey() for action in buttons]
         window._tint_all()
         assert all(action.icon().cacheKey() != key for action, key in zip(buttons, before, strict=True))
-        # The address cannot be typed in, but its words can be picked out to copy.
-        assert window.address.isReadOnly() and window.address.cursor().shape() == Qt.CursorShape.IBeamCursor
+        # The address cannot be typed in while there is no page in the panel to send anywhere. Once there is one, it can,
+        # and the pointer says so. It is a pill of its own, ringed in the theme's highlight while the keyboard is in it.
+        assert window.address.isReadOnly()
+        window.show_row("PR1")
+        assert not window.address.isReadOnly() and window.address.cursor().shape() == Qt.CursorShape.IBeamCursor
+        assert "border-radius: 15px" in window.address.styleSheet() and "palette(highlight)" in window.address.styleSheet()
+        # So are the find box's buttons pictures of our own, drawn again with the strip's.
+        finding = (window.finder.previous, window.finder.next, window.finder.closer)
+        before = [button.icon().cacheKey() for button in finding]
+        assert not any(button.icon().isNull() for button in finding)
+        window._tint_all()
+        assert all(button.icon().cacheKey() != key for button, key in zip(finding, before, strict=True))
     finally:
         window.release()
 
@@ -1916,6 +1943,160 @@ def test_a_browsers_reload_keys_reload_the_github_pane_that_has_the_keyboard(qt,
         QTest.keyClick(pane.focusProxy(), *pressed[key])
         assert wait_for(lambda: started)
         assert has_keyboard(window, pane)               # it reloads where you are, and the keyboard stays there
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_an_address_typed_in_the_github_strip_is_gone_to(qt, tmp_path):
+    """The address works as Chrome's: Ctrl+L or a click picks it all out, Enter goes, Escape puts the page's own back."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = a_window(tmp_path)
+    guard = offline(window)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")
+        pane = window.panes["github:PR1"]
+        page = pane.page()
+        address = window.address
+        assert wait_for(lambda: pane.focusProxy() is not None and address.text() == github("PR1"))
+        pane.setFocus()
+        qt.processEvents()
+
+        # Ctrl+L takes the keyboard to the address, with all of it picked out to type over.
+        QTest.keyClick(pane.focusProxy(), Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier)
+        assert has_keyboard(window, address) and address.selectedText() == github("PR1")
+        window._refresh_bar()                                  # as when the page finishes loading: still all picked out
+        assert address.selectedText() == github("PR1")
+        # What you type is not overwritten by the page as it comes and goes, and Escape puts the page's own back.
+        QTest.keyClicks(address, "example.invalid/elsewhere")
+        window._refresh_bar()
+        assert address.text() == "example.invalid/elsewhere"
+        QTest.keyClick(address, Qt.Key.Key_Escape)
+        assert address.text() == address.selectedText() == github("PR1") and has_keyboard(window, address)
+
+        # Enter goes where you typed, to a secure page when you typed no scheme, and the keyboard goes to the page.
+        QTest.keyClicks(address, "example.invalid/elsewhere")
+        QTest.keyClick(address, Qt.Key.Key_Return)
+        assert page.requestedUrl().toString() == "https://example.invalid/elsewhere"
+        assert has_keyboard(window, pane) and address.text() == "https://example.invalid/elsewhere"
+        assert wait_for(lambda: pane.url().toString() == "https://example.invalid/elsewhere")
+
+        # A click into the address picks it all out; a click once the keyboard is there puts the cursor where you click.
+        QTest.mouseClick(address, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, address.rect().center())
+        assert has_keyboard(window, address) and address.selectedText() == address.text()
+        QTest.mouseClick(address, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, address.rect().center())
+        assert not address.hasSelectedText()
+        # Left without Enter, what was typed gives way to the page's own address again.
+        address.selectAll()
+        QTest.keyClicks(address, "half typed")
+        window.list.setFocus()
+        assert address.text() == "https://example.invalid/elsewhere"
+
+        # Nothing but a web page is gone to. What is not one stays as typed, to put right.
+        address.setFocus()
+        for typed in ("javascript:alert(1)", "file:///home", "two words"):
+            address.selectAll()
+            QTest.keyClicks(address, typed)
+            QTest.keyClick(address, Qt.Key.Key_Return)
+            assert page.requestedUrl().toString() == "https://example.invalid/elsewhere" and address.text() == typed
+
+        # From the list, Ctrl+L is not the GitHub panel's.
+        window.list.setFocus()
+        qt.processEvents()
+        assert window.address_action.shortcuts() == []
+    finally:
+        window.close()
+        window.release()
+        del guard
+
+
+@needs_qt
+def test_ctrl_f_finds_in_the_github_page_as_chrome_does(qt, tmp_path):
+    """A box over the top right of the page: found as you type, which of how many, Enter and Shift+Enter, Escape to close."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")
+        window.show_row("PR1", "github")
+        pane = window.panes["github:PR1"]
+        loaded = []
+        pane.loadFinished.connect(loaded.append)
+        pane.setHtml("<p>apple pear</p><p>apple plum</p><p>Apple</p>")
+        assert wait_for(lambda: pane.url().scheme() == "data" and loaded and loaded[-1] and pane.focusProxy() is not None)
+        finder = window.finder
+
+        # Ctrl+F is the GitHub panel's only while the keyboard is in it: not in the list, a terminal, or the details.
+        def ctrl_f():
+            return [key.toString() for key in window.find_action.shortcuts()]
+
+        for elsewhere in (window.list, window.panes[CLAUDE], window.panes["details:PR1"]):
+            if elsewhere is not window.list:
+                window.show_row("PR1", elsewhere.property("tab"))
+            elsewhere.setFocus()
+            qt.processEvents()
+            assert ctrl_f() == [], elsewhere.property("side")
+        window.show_row("PR1", "github")
+        pane.setFocus()
+        qt.processEvents()
+        assert ctrl_f() == ["Ctrl+F"]
+
+        QTest.keyClick(pane.focusProxy(), Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        assert finder.isVisible() and has_keyboard(window, finder.field) and finder.view is pane
+        # It floats over the top right of the page, which does not move down for it.
+        page_room = window.stacks["github"].geometry()
+        assert page_room.contains(finder.geometry()) and finder.geometry().right() > page_room.center().x()
+        assert page_room.top() == window.progress.geometry().bottom() + 1
+
+        # Found as you type, case not counting; Enter goes on, Shift+Enter and the up arrow go back, round the ends.
+        QTest.keyClicks(finder.field, "apple")
+        assert wait_for(lambda: finder.count.text() == "1/3"), finder.count.text()
+        QTest.keyClick(finder.field, Qt.Key.Key_Return)
+        assert wait_for(lambda: finder.count.text() == "2/3")
+        QTest.keyClick(finder.field, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        assert wait_for(lambda: finder.count.text() == "1/3")
+        finder.previous.click()
+        assert wait_for(lambda: finder.count.text() == "3/3")
+        finder.next.click()
+        assert wait_for(lambda: finder.count.text() == "1/3") and has_keyboard(window, finder.field)
+        QTest.keyClicks(finder.field, "s")
+        assert wait_for(lambda: finder.count.text() == "0/0")
+        assert not finder.next.isEnabled() and not finder.previous.isEnabled()
+        finder.field.clear()
+        assert finder.count.text() == ""
+
+        # Escape closes it and gives the keyboard back to the page. Ctrl+F again has what was typed, picked out.
+        QTest.keyClicks(finder.field, "plum")
+        assert wait_for(lambda: finder.count.text() == "1/1")
+        QTest.keyClick(finder.field, Qt.Key.Key_Escape)
+        assert finder.isHidden() and finder.view is None and has_keyboard(window, pane)
+        QTest.keyClick(pane.focusProxy(), Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        assert finder.isVisible() and finder.field.selectedText() == "plum"
+        assert wait_for(lambda: finder.count.text() == "1/1")
+        finder.closer.click()
+        assert finder.isHidden() and has_keyboard(window, pane)
+
+        # Another pane coming into the GitHub panel closes it: it was finding in the one that went.
+        QTest.keyClick(pane.focusProxy(), Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        assert finder.isVisible()
+        window.show_row("PR2")
+        assert finder.isHidden() and finder.view is None
+        # As does closing the pull request it was finding in.
+        window.show_row("PR1")
+        window.open_find()
+        assert finder.isVisible() and finder.view is window.panes["github:PR1"]
+        window.close_row()
+        assert finder.isHidden() and finder.view is None and window.row == "PR2"
     finally:
         window.close()
         window.release()

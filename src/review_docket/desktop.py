@@ -222,6 +222,23 @@ def may_show(url: str, base: str) -> bool:
     return (there.scheme == "https" and there.hostname == "github.com") or same_site(url, base)
 
 
+def typed_address(text: str) -> str | None:
+    """The page that an address typed into the GitHub panel's strip asks for, or None if it asks for none.
+
+    A web address goes as it is. One typed without its scheme, as github.com/openedx is, is taken for a
+    secure one, as a browser takes it. Nothing but a web page is gone to: not a script, a file on this
+    machine, or an address with a name and password in it. Words with spaces between them are not an
+    address, and there is no search engine to hand them to.
+    """
+    text = text.strip()
+    if not text:
+        return None
+    url = QUrl(text if "://" in text else "https://" + text, QUrl.ParsingMode.StrictMode)
+    if not url.isValid() or url.scheme() not in ("http", "https") or not url.host() or url.userInfo():
+        return None
+    return url.toString()
+
+
 def in_desktop_flag() -> QWebEngineScript:
     """The script that tells one of this app's pages it is inside this window."""
     flag = QWebEngineScript()
@@ -350,6 +367,222 @@ class Elided(QLabel):
         if super().text() != shown:
             super().setText(shown)          # which can lay the strip out again, and fit this anew, before it returns
         self.setToolTip(self._whole if super().text() != self._whole else "")
+
+
+class AddressBox(QLineEdit):
+    """The GitHub panel's address: where its page is, to read and to copy, and a place to type another to go to.
+
+    It works as Chrome's does. A click into it picks out the whole address, ready to be typed over; a
+    click once the keyboard is there puts the cursor where you click, and a drag picks out what it
+    passes over. Enter goes to what you typed, and Escape puts the page's own address back. While you
+    type, the page's comings and goings do not overwrite what you typed; leave the box without pressing
+    Enter and the page's own address comes back.
+    """
+
+    def __init__(self, go, parent=None) -> None:
+        super().__init__(parent)
+        self._page_address = ""            # where the page is, as the box last heard
+        self._pick_all = False             # set by a click that brought the keyboard here: see mouseReleaseEvent
+        self.returnPressed.connect(go)
+
+    def show_address(self, address: str) -> None:
+        """Have the box say where the page is, unless you are typing another address there."""
+        self._page_address = address
+        if self.hasFocus() and (self.isModified() or self.text() == address):
+            return              # you are typing there, or it says so already: what is picked out stays picked out
+        self._put_back()
+
+    def _put_back(self) -> None:
+        self.setText(self._page_address)       # which also has it count as not typed in
+        self.setCursorPosition(0)              # show the start of a long address, not its tail
+        self.setToolTip(self._page_address)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt's naming)
+        super().focusInEvent(event)            # which picks it all out for the Tab key, or a key such as Ctrl+L
+        self._pick_all = event.reason() == Qt.FocusReason.MouseFocusReason
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        super().mouseReleaseEvent(event)
+        # The click that brought the keyboard here has put the cursor where it was. Unless it dragged
+        # over some of the address, it picks out the whole of it.
+        if self._pick_all and not self.hasSelectedText():
+            self.selectAll()
+        self._pick_all = False
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        super().focusOutEvent(event)
+        # Not for the box's own menu, or a while in another window: what you typed is still wanted then.
+        if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self._put_back()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            self._put_back()
+            self.selectAll()
+            return
+        super().keyPressEvent(event)
+
+
+class FindBar(QFrame):
+    """The GitHub panel's find, as Chrome's is: a box at the top right of its page, opened with Ctrl+F.
+
+    What you type is looked for as you type it. Every place it is on the page is marked, the one you
+    are at more strongly, and the box says which of them that is and how many there are. Enter goes
+    on to the next and Shift+Enter back to the one before, as its arrows do. Case does not count, as
+    in Chrome. Escape or its cross closes the box, takes the marks off the page, and gives the
+    keyboard back to the page.
+
+    It finds in one pane, the one in front when it opened: another pane coming in front of that one
+    closes it (see DocketWindow._github_pane_changed). It floats over the page, rather than taking
+    a line of its own, so that the page does not jump down as it opens.
+    """
+
+    WIDTH = 380            # as wide as Chrome's, in a panel with the room for it
+    MARGIN = 20            # from the right of the page, clear of its scroll bar
+
+    def __init__(self, over: QWidget, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._over = over                                # what it floats over: the GitHub panel's stack of panes
+        self.view: QWebEngineView | None = None          # the pane it finds in while it is open
+        self.setObjectName("find")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 3, 4, 3)
+        row.setSpacing(0)
+        self.field = QLineEdit()
+        self.field.setFrame(False)
+        self.field.setPlaceholderText("Find in page")
+        self.field.setAccessibleName("Find in the GitHub panel's page")
+        self.field.setMinimumWidth(60)
+        self.field.textChanged.connect(lambda _text: self.find())
+        self.field.installEventFilter(self)              # for Enter, Shift+Enter and Escape
+        row.addWidget(self.field, 1)
+        self.count = QLabel()
+        self.count.setAccessibleName("Which match this is, of how many")
+        row.addWidget(self.count)
+        rule = QFrame()
+        rule.setObjectName("rule")
+        rule.setFixedSize(1, 20)
+        row.addSpacing(6)
+        row.addWidget(rule)
+        row.addSpacing(4)
+        self.previous = self._button("Previous match (Shift+Enter)", lambda: self.find(backward=True))
+        self.next = self._button("Next match (Enter)", self.find)
+        self.closer = self._button("Close (Escape)", self.close_find)
+        for button in (self.previous, self.next, self.closer):
+            row.addWidget(button)
+        self._show_count(0, 0)
+        over.installEventFilter(self)                    # to keep to its top right as it moves and changes size
+        self.hide()
+
+    def _button(self, tip: str, run) -> QToolButton:
+        button = QToolButton()
+        button.setToolTip(tip)
+        button.setAccessibleName(tip.split(" (")[0])
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # the keyboard stays in the box while they are clicked
+        button.setIconSize(QSize(16, 16))
+        button.clicked.connect(lambda _checked=False: run())
+        return button
+
+    def restyle(self, words: QColor) -> None:
+        """Draw the box in the window's colors, its buttons as the strip's are. Done again when the desktop goes from light to dark."""
+        tint = f"{words.red()}, {words.green()}, {words.blue()}"
+        self.setStyleSheet(
+            "#find { background: palette(window); border: 1px solid palette(mid); border-radius: 8px; }"
+            "#find QLineEdit { background: transparent; border: 0; padding: 4px 0; }"
+            f"#find QLabel {{ color: rgba({tint}, 0.6); padding: 0 2px 0 8px; }}"
+            "#find #rule { background: palette(mid); }"
+            "#find QToolButton { border: 0; border-radius: 13px; padding: 5px; background: transparent; }"
+            f"#find QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
+            f"#find QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
+        )
+        for name, icon in _finding(words).items():
+            getattr(self, name).setIcon(icon)
+
+    def open_on(self, view: QWebEngineView) -> None:
+        """Open the box on a pane, or come back to it there. The keyboard comes to it, with what was typed before picked out."""
+        if self.view is not view:
+            self._let_go()
+            self.view = view
+            view.page().findTextFinished.connect(self._found)
+            view.loadStarted.connect(self._new_page)
+            if self.field.text():
+                self.find()                              # what was typed before, marked on this page
+        self._place()
+        self.show()
+        self.raise_()
+        self.field.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.field.selectAll()
+
+    def close_find(self) -> None:
+        """Close the box and take its marks off the page. The keyboard, if it was in the box, goes back to the page."""
+        focused = QApplication.focusWidget()
+        if focused is not None and self.isAncestorOf(focused):
+            # Before the box is hidden: Qt would pass the keyboard on as the Tab key does, into some page's first box.
+            if self.view is not None and isValid(self.view):
+                self.view.setFocus()
+            else:
+                focused.clearFocus()
+        self._let_go()
+        self.hide()
+
+    def find(self, backward: bool = False) -> None:
+        """Look for what is typed in the pane: from the top for words just typed, and to the next or the one before for the same words again."""
+        view = self.view
+        if view is None or not isValid(view):
+            return
+        text = self.field.text()
+        if not text:
+            view.page().findText("")                     # nothing to look for: the marks go
+            self._show_count(0, 0)
+        elif backward:
+            view.page().findText(text, QWebEnginePage.FindFlag.FindBackward)
+        else:
+            view.page().findText(text)
+
+    def _found(self, result) -> None:
+        self._show_count(result.activeMatch(), result.numberOfMatches())
+
+    def _show_count(self, at: int, of: int) -> None:
+        self.count.setText(f"{at}/{of}" if self.field.text() else "")
+        for button in (self.previous, self.next):
+            button.setEnabled(of > 0)
+
+    def _new_page(self) -> None:
+        # The page goes, and its marks with it. Enter, or an arrow, looks again on the new one.
+        self.count.clear()
+        for button in (self.previous, self.next):
+            button.setEnabled(bool(self.field.text()))
+
+    def _let_go(self) -> None:
+        """Stop finding in the pane, and take the marks off it."""
+        view, self.view = self.view, None
+        self.count.clear()
+        if view is not None and isValid(view):
+            view.page().findTextFinished.disconnect(self._found)
+            view.loadStarted.disconnect(self._new_page)
+            view.page().findText("")
+
+    def _place(self) -> None:
+        """Keep to the top right of the page, as wide as Chrome's where there is the room for it, and narrower where there is not."""
+        room = self._over.geometry()                     # in the panel's terms, as the box is
+        width = max(min(self.WIDTH, room.width() - 2 * self.MARGIN), self.minimumSizeHint().width())
+        height = self.sizeHint().height()
+        self.setGeometry(room.right() + 1 - self.MARGIN - width, room.top() + 6, width, height)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt's naming)
+        kind = event.type()
+        if watched is self._over and kind in (QEvent.Type.Resize, QEvent.Type.Move):
+            if not self.isHidden():
+                self._place()
+        elif watched is self.field and kind == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.find(backward=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                return True
+            if event.key() == Qt.Key.Key_Escape:
+                self.close_find()
+                return True
+        return False
 
 
 class KeepInside(QObject):
@@ -1744,8 +1977,9 @@ class DocketWindow(QMainWindow):
     def _github_panel(self) -> QWidget:
         """The GitHub panel: a strip for getting about GitHub over its stack of panes.
 
-        The strip has what a browser tab would have given: back, forward, reload, and a way home.
-        Its keys are taken away while you type in a terminal or read the details; see _scope_keys.
+        The strip has what a browser tab would have given: back, forward, reload, a way home, and
+        an address to type in. Its keys are taken away while you type in a terminal or read the
+        details; see _scope_keys. Ctrl+F finds in the page, in a box over its top right.
 
         Qt's web view has no keys of its own for any of these: in Chrome they belong to the browser
         around the page, not to the page, so each one this window has is one the strip gives it here.
@@ -1776,15 +2010,12 @@ class DocketWindow(QMainWindow):
                              (Qt.Key.Key_F5, Qt.Modifier.CTRL | Qt.Key.Key_R))
         self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home, (Qt.Modifier.ALT | Qt.Key.Key_Home,))
 
-        # Where the pane is, to read and to copy. It is not a place to type: the list is how you get around.
-        self.address = QLineEdit()
+        # Where the pane is, to read and to copy, and a place to type another address to go to; see AddressBox.
+        # It cannot be typed in while the panel has no page to send anywhere.
+        self.address = AddressBox(self._go_typed)
         self.address.setReadOnly(True)
-        # A box that cannot be typed in shows the arrow, but its words can still be picked out to copy, so the
-        # pointer says so, as Chrome's address does.
-        self.address.setCursor(Qt.CursorShape.IBeamCursor)
         self.address.setFrame(False)
         self.address.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.address.setStyleSheet("background: transparent; padding: 0 8px;")
         self.address.setAccessibleName("Address of the page in the GitHub panel")
         bar.addWidget(self.address)
 
@@ -1794,7 +2025,15 @@ class DocketWindow(QMainWindow):
         self.close_action = action(
             "Close", "Close this pull request's panels (Ctrl+W)", self.close_row, (Qt.Modifier.CTRL | Qt.Key.Key_W,), button=False
         )
-        self._style_browsing()
+        # Chrome's keys for finding in the page and for typing an address, with no buttons. They are the
+        # panel's only while the keyboard is in it, as the page is all they are for.
+        self.find_action = action(
+            "Find", "Find in this page (Ctrl+F)", self.open_find, (Qt.Modifier.CTRL | Qt.Key.Key_F,), button=False
+        )
+        self.address_action = action(
+            "Address", "Type an address to go to (Ctrl+L)", self.edit_address, (Qt.Modifier.CTRL | Qt.Key.Key_L,), button=False
+        )
+        self._panel_keys = (self.find_action, self.address_action)
 
         # A line under the strip that fills as the GitHub pane loads. It keeps its place when idle,
         # so nothing below it jumps.
@@ -1814,20 +2053,33 @@ class DocketWindow(QMainWindow):
         layout.addWidget(bar)
         layout.addWidget(self.progress)
         layout.addWidget(self.stacks["github"], 1)
+        # Made after the stack, so that it is drawn over it.
+        self.finder = FindBar(self.stacks["github"], panel)
+        self.stacks["github"].currentChanged.connect(lambda _index: self._github_pane_changed())
+        self._style_browsing()
         return panel
 
     def _style_browsing(self) -> None:
         """Make the GitHub panel's buttons look like Chrome's. Back, forward, reload and home are plain pictures,
         a little quieter than the words around them and fainter on a button that cannot be used just then, each in
-        a circle that shows as the pointer comes over it. Open in browser keeps its words, in a pill as tall as the
-        circles, faintly filled in so that it is not taken for more of the address, and a step deeper under the
-        pointer. Done again when the desktop goes from light to dark, for the color of its words."""
+        a circle that shows as the pointer comes over it. The address is a longer pill, faintly filled in, that
+        turns the color of a box to type in, ringed in the theme's highlight, while the keyboard is in it. Open in
+        browser keeps its words, in a pill as tall as the circles, faintly filled in so that it is not taken for
+        more of the address, and a step deeper under the pointer. The find box's buttons are drawn as these are.
+        Done again when the desktop goes from light to dark, for the color of its words."""
         words = self.palette().color(QPalette.ColorRole.ButtonText)
         tint = f"{words.red()}, {words.green()}, {words.blue()}"
         under_pointer = (
             f"QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
             f"QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
         )
+        self.address.setStyleSheet(
+            "QLineEdit { border: 2px solid transparent; border-radius: 15px; padding: 0 10px; min-height: 26px;"
+            f" margin: 0 4px 0 6px; background: rgba({tint}, 0.06); }}"
+            "QLineEdit:focus { border-color: palette(highlight); background: palette(base); }"
+            "QLineEdit:read-only { background: transparent; }"           # nothing in the panel to send anywhere
+        )
+        self.finder.restyle(words)
         circle = "QToolButton { border: 0; border-radius: 15px; padding: 5px; margin: 0 1px; background: transparent; }"
         for name, icon in _browsing(words).items():
             action = getattr(self, name)
@@ -1849,12 +2101,12 @@ class DocketWindow(QMainWindow):
         self.reload.setEnabled(browsing)
         self.home.setEnabled(browsing and bool(view.property("home")))
         self.outside.setEnabled(browsing)
+        self.find_action.setEnabled(browsing)
+        self.address_action.setEnabled(browsing)
         self.close_action.setEnabled(self.current is not None)
         url = view.url() if browsing else QUrl()
-        shown = url.toString() if url.scheme() in ("http", "https") else ""
-        self.address.setText(shown)
-        self.address.setCursorPosition(0)        # show the start of a long address, not its tail
-        self.address.setToolTip(shown)
+        self.address.setReadOnly(not browsing)
+        self.address.show_address(url.toString() if url.scheme() in ("http", "https") else "")
         self._show_progress()
         self._scope_keys()
 
@@ -1866,7 +2118,9 @@ class DocketWindow(QMainWindow):
 
         In a terminal every key is Claude Code's: Ctrl+W, F5, Ctrl+R and the Alt arrows included.
         The details are one page of this app, with nothing to go back to or reload; there
-        Ctrl+W still closes the pull request. The strip's buttons work whatever has the keyboard.
+        Ctrl+W still closes the pull request. Ctrl+F and Ctrl+L are the GitHub panel's only while
+        the keyboard is in it: its page, its address, or its find box. The strip's buttons work
+        whatever has the keyboard.
         """
         focused = QApplication.focusWidget()
         side = None
@@ -1875,7 +2129,10 @@ class DocketWindow(QMainWindow):
                 side = self.stacks[panel].currentWidget().property("side")
         in_terminal, in_details = side == "claude", side == "details"      # the details, or a Claude panel with no review
         for action, keys in self._keys:
-            off = in_terminal or (in_details and action is not self.close_action)
+            if action in self._panel_keys:
+                off = side != "github"
+            else:
+                off = in_terminal or (in_details and action is not self.close_action)
             wanted = [] if off else keys
             if action.shortcuts() != wanted:
                 action.setShortcuts(wanted)
@@ -1896,6 +2153,38 @@ class DocketWindow(QMainWindow):
         view = self.github_view()
         if view is not None and view.url().scheme() in ("http", "https"):
             QDesktopServices.openUrl(view.url())
+
+    def edit_address(self) -> None:
+        """Take the keyboard to the GitHub panel's address, all of it picked out, to type another over it."""
+        if self.github_view() is not None:
+            self.address.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self.address.selectAll()
+
+    def _go_typed(self) -> None:
+        """Send the GitHub panel's pane to the address typed in its strip, and the keyboard back to the page.
+
+        The pane goes there as it would follow a link: it may be another pull request's page, or not
+        GitHub's at all. What is not an address (see typed_address) stays as it was typed, to put right.
+        """
+        view = self.github_view()
+        address = typed_address(self.address.text())
+        if view is None or address is None:
+            return
+        self.address.setModified(False)
+        self.address.show_address(address)           # until the page says where it has got to
+        view.setUrl(QUrl(address))
+        view.setFocus()
+
+    def open_find(self) -> None:
+        """Open the find box over the GitHub panel's page, or take the keyboard back to it if it is open."""
+        view = self.github_view()
+        if view is not None:
+            self.finder.open_on(view)
+
+    def _github_pane_changed(self) -> None:
+        """Close the find box once the pane it finds in is no longer the one in the GitHub panel."""
+        if self.finder.view is not None and self.finder.view is not self.github_view():
+            self.finder.close_find()
 
     # ------------------------------- remembering the layout and the zoom
 
@@ -2054,17 +2343,7 @@ def _browsing(colour: QColor) -> dict[str, QIcon]:
     """The pictures for back, forward, reload and home, in the shapes Chrome gives them: an arrow each way, a
     circle not quite closed with a head on one end, and a house. Drawn here, in the color of the words beside
     them, because a style's own may be anything: solid triangles, a blue swirl for reload, a folder for home.
-
-    Like Chrome's, each is a little quieter than the words, and fainter still while its button cannot be used.
-    Each is drawn solid and then faded as a whole, so that where its strokes cross is no darker than the rest.
     """
-
-    def lines(*outlines):
-        def paint(painter: QPainter) -> None:
-            for outline in outlines:
-                painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
-
-        return paint
 
     def reload(painter: QPainter) -> None:
         # Most of a circle, from its top right round against the clock to a little below its right, and on the
@@ -2074,16 +2353,44 @@ def _browsing(colour: QColor) -> dict[str, QIcon]:
         painter.setBrush(colour)
         painter.drawPolygon(QPolygonF([QPointF(35, 29.5), QPointF(53.5, 29.5), QPointF(53.5, 11)]))
 
-    shapes = {
-        "back": lines([(31, 13), (12, 32), (31, 51)], [(12, 32), (52, 32)]),          # a head pointing left, and its shaft
-        "forward": lines([(33, 13), (52, 32), (33, 51)], [(52, 32), (12, 32)]),
+    return _pictures(colour, {
+        "back": _lines([(31, 13), (12, 32), (31, 51)], [(12, 32), (52, 32)]),          # a head pointing left, and its shaft
+        "forward": _lines([(33, 13), (52, 32), (33, 51)], [(52, 32), (12, 32)]),
         "reload": reload,
-        "home": lines(
+        "home": _lines(
             [(7, 33), (32, 10), (57, 33)],                    # the roof
             [(15, 27), (15, 55), (49, 55), (49, 27)],         # the walls
             [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
         ),
-    }
+    })
+
+
+def _finding(colour: QColor) -> dict[str, QIcon]:
+    """The pictures for the find box's buttons, as Chrome's are: a chevron up for the match before, one down for the
+    next, and a cross to close the box. Drawn as the strip's are, and for the same reason."""
+    return _pictures(colour, {
+        "previous": _lines([(14, 41), (32, 23), (50, 41)]),
+        "next": _lines([(14, 23), (32, 41), (50, 23)]),
+        "closer": _lines([(18, 18), (46, 46)], [(46, 18), (18, 46)]),
+    })
+
+
+def _lines(*outlines):
+    """A picture of lines, each through the points given, on a square 64 across."""
+
+    def paint(painter: QPainter) -> None:
+        for outline in outlines:
+            painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in outline]))
+
+    return paint
+
+
+def _pictures(colour: QColor, shapes: dict) -> dict[str, QIcon]:
+    """Draw each of the shapes as a button's picture, in round-ended strokes of `colour`.
+
+    Like Chrome's, each is a little quieter than the words, and fainter still while its button cannot be used.
+    Each is drawn solid and then faded as a whole, so that where its strokes cross is no darker than the rest.
+    """
     side = 64
     icons = {}
     for name, paint in shapes.items():

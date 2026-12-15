@@ -116,6 +116,16 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   browser. The keys are the panel's only while you are not typing in a terminal, where every
   key is Claude Code's, or reading the details. Ctrl+W closes the pull request from anywhere
   but a terminal.
+- **The address can be typed in**, as in Chrome. Click it, or press Ctrl+L, and all of it is
+  selected, ready to type over. Enter goes to what you typed (`https://` is added if you left
+  it off), and Escape puts back the page's own address. Only web pages are opened from it:
+  words that are not an address stay there for you to fix.
+- **Ctrl+F finds in the GitHub page**, in a box at its top right. It finds as you type,
+  ignoring case, and says which match you are on and how many there are. Enter and
+  Shift+Enter (or the box's arrows) go to the next match and the one before, and Escape
+  closes it. Ctrl+F and Ctrl+L belong to the GitHub panel only while the keyboard is in it, so
+  they do nothing in the list, a terminal or the details. Moving to another pull request
+  closes the find box.
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
   you last clicked in, and Ctrl+0 puts it back. A pinch on a touchpad zooms the side it is
   over the same way, rather than magnifying the page until its next load. The list has one
