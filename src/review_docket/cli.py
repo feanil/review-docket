@@ -489,7 +489,7 @@ class BackgroundServer:
         self.thread = thread
 
     def stop(self, wait: float = 20.0) -> None:
-        """Stop serving, and wait while the app winds down: its terminals end, and so does any reading.
+        """Stop serving, and wait while the app winds down: it lets go of its terminals, and any reading ends.
 
         Without the wait the process would exit around a server still shutting down,
         and what the app does on its way out would be cut off.

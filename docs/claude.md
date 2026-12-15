@@ -171,7 +171,12 @@ use slash commands and skills.
 - **The session keeps running when you look elsewhere.** Switching to another row, or
   bringing another tab in front of the terminal, hides it and nothing more. Reloading it, or
   its pane being closed to make room, joins the same process again. It ends when you choose
-  **End session** in its ⋯ menu, when Claude Code exits, or when the app does. In the desktop window the
+  **End session** in its ⋯ menu, or when Claude Code exits.
+- **It keeps running when you close the app.** Claude carries on, mid-turn or waiting for
+  you, and when the app starts again the session is still in its terminal, with what it
+  printed while the app was closed. A session you leave that way runs until you end it, so
+  end the ones you are done with. Logging out or shutting the computer down does end it; the
+  session itself is kept, to resume. In the desktop window the
   Claude tab stays, and says the session has ended there, with **Resume here** and **Open in
   desktop app**. After **Move to desktop app** it says the session has moved, with the same two.
 - **A Claude panel in a place of its own resumes the session** when its pull request is opened

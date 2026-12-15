@@ -25,3 +25,24 @@ def xdg_dirs(tmp_path_factory, monkeypatch) -> XdgDirs:
     monkeypatch.setenv("XDG_DATA_HOME", str(dirs.data))
     monkeypatch.delenv("REVIEW_DOCKET_CONFIG", raising=False)
     return dirs
+
+
+@pytest.fixture
+def holders():
+    """A folder for the sockets of terminal holders, which outlive whatever started them.
+
+    Short, as a socket's path must be, which a test's own temporary folder is not. Any
+    holder still running there afterwards is ended, and the folder removed.
+    """
+    import shutil
+    import tempfile
+
+    from review_docket.terminal import attach
+
+    folder = Path(tempfile.mkdtemp(prefix="rd-", dir="/tmp"))
+    yield folder
+    for path in folder.glob("*.sock"):
+        terminal = attach(path)
+        if terminal is not None:
+            terminal.end(patience=0.5)
+    shutil.rmtree(folder, ignore_errors=True)

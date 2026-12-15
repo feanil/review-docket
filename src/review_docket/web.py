@@ -37,7 +37,7 @@ from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer, SyncStats
-from .terminal import TerminalManager
+from .terminal import TerminalManager, holders_dir
 from .views import (
     GROUPINGS,
     ROLES,
@@ -285,7 +285,7 @@ def create_app(
     # list says so until the next sync brings them onto your list, and offers to take the request back.
     requested_here: set[str] = set()
     sessions = session_manager or SessionManager(config)
-    terminals = terminal_manager or TerminalManager(sessions)
+    terminals = terminal_manager or TerminalManager(sessions, holders_dir(config.data_dir))
     sessions.has_keyboard = terminals.has_keyboard      # a turn that ends in the terminal you are typing in is not news
     store = StateStore(config.state_dir, config.local_state_dir)
     # History looks after every sync and every reading, and after each change made here that can move a row.
@@ -306,10 +306,11 @@ def create_app(
             manager.keep_fresh(config.server.sync_minutes, last_sync)
         if watch_sessions:
             sessions.start_watching()
+        await run_in_threadpool(terminals.adopt)       # the terminals left running when the app last closed
         yield
         manager.stop()
         sessions.stop_watching()     # running reviews carry on; the next start picks them up again
-        await run_in_threadpool(terminals.close_all)     # terminals do not: they end with the app
+        await run_in_threadpool(terminals.let_go)      # and so do terminals, for the next start to join
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")

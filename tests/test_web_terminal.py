@@ -5,6 +5,7 @@ session rules, the terminal it runs on, and the socket that carries it.
 """
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -47,7 +48,7 @@ class ShellInstead:
 
 
 @pytest.fixture
-def site(plain_site, tmp_path):  # noqa: F811
+def site(plain_site, tmp_path, holders):  # noqa: F811
     """The site with one finished review of PR2, and terminals that run a shell script."""
     from datetime import datetime, timezone
 
@@ -55,7 +56,7 @@ def site(plain_site, tmp_path):  # noqa: F811
 
     _, world = plain_site
     shell = ShellInstead(world.manager)
-    terminals = TerminalManager(shell)
+    terminals = TerminalManager(shell, holders)
     app = create_app(
         world.config,
         sync_manager=SyncManager(world.config, run=lambda full: SyncStats()),
@@ -94,6 +95,15 @@ def wait_for(check, seconds=8.0):
     while time.monotonic() < deadline and not check():
         time.sleep(0.02)
     return bool(check())
+
+
+def running(pid: int) -> bool:
+    """Say whether the process that stands in for Claude Code is still there."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 # ------------------------------------------------------------------ the page
@@ -232,14 +242,14 @@ def test_a_page_that_comes_back_joins_the_same_terminal(site):
         read_until(first, b"ready at")
         first.send_bytes(b"one\n")
         read_until(first, b"got:one\n")
-    process = terminals.get(session.id).process
-    assert process.poll() is None                               # the page went; the terminal did not
+    child = terminals.get(session.id).child
+    assert running(child)                                       # the page went; the terminal did not
 
     with socket(client, session.id) as second:
         second.send_json({"type": "start", "cols": 80, "rows": 24})
         assert second.receive_json() == {"type": "live", "fresh": False}
         assert b"got:one\n" in read_until(second, b"got:one\n")       # sent what it missed
-        assert terminals.get(session.id).process is process and terminals.get(session.id).size == (80, 24)
+        assert terminals.get(session.id).child == child and terminals.get(session.id).size == (80, 24)
         second.send_bytes(b"two\n")
         assert b"got:two\n" in read_until(second, b"got:two\n")
 
@@ -338,11 +348,11 @@ def test_moving_to_the_desktop_app_ends_the_terminal_first(site):
         ws.send_json({"type": "start", "cols": 100, "rows": 30})
         ws.receive_json()
         read_until(ws, b"ready at")
-        process = terminals.get(session.id).process
+        child = terminals.get(session.id).child
 
         ended_first = []
         hand_over = world.hand_over
-        world.manager._hand_over = lambda *args: ended_first.append(process.poll() is not None) or hand_over(*args)
+        world.manager._hand_over = lambda *args: ended_first.append(not running(child)) or hand_over(*args)
         assert client.post(f"/session/{session.id}/open", headers=FETCH).status_code == 204
         assert ended_first == [True]                            # the terminal had gone before the desktop app was asked
         assert world.handed_over[0][1] == session.id
@@ -359,9 +369,9 @@ def test_removing_a_session_ends_its_terminal(site):
         ws.send_json({"type": "start", "cols": 100, "rows": 30})
         ws.receive_json()
         read_until(ws, b"ready at")
-        process = terminals.get(session.id).process
+        child = terminals.get(session.id).child
         assert client.post(f"/session/{session.id}/remove", headers=FETCH).status_code == 204
-        assert process.poll() is not None and world.manager.store.get(session.id) is None
+        assert not running(child) and world.manager.store.get(session.id) is None
     assert terminals.live() == frozenset()
 
 
@@ -372,24 +382,39 @@ def test_removing_a_session_from_one_list_keeps_its_terminal_while_another_has_i
         ws.send_json({"type": "start", "cols": 100, "rows": 30})
         ws.receive_json()
         read_until(ws, b"ready at")
-        process = terminals.get(session.id).process
+        child = terminals.get(session.id).child
         assert client.post(f"/session/{session.id}/remove", data={"pr": "PR2"}, headers=FETCH).status_code == 204
-        assert process.poll() is None and terminals.live() == frozenset({session.id})
+        assert running(child) and terminals.live() == frozenset({session.id})
         assert world.manager.store.for_pr("PR2") == [] and [s.id for s in world.manager.store.for_pr("PR4")] == [session.id]
         assert client.post(f"/session/{session.id}/remove", data={"pr": "PR4"}, headers=FETCH).status_code == 204
-        assert process.poll() is not None and world.manager.store.get(session.id) is None
+        assert not running(child) and world.manager.store.get(session.id) is None
     assert terminals.live() == frozenset()
 
 
-def test_the_app_ends_its_terminals_when_it_stops(site):
+def test_a_terminal_outlives_the_app_and_is_there_when_it_starts_again(site):
     client, _, terminals, session = site
     with client:                                                # starts the app, and stops it on the way out
         with socket(client, session.id) as ws:
             ws.send_json({"type": "start", "cols": 100, "rows": 30})
             ws.receive_json()
             read_until(ws, b"ready at")
-            process = terminals.get(session.id).process
-    assert process.poll() is not None and terminals.live() == frozenset()
+            ws.send_bytes(b"before\n")
+            read_until(ws, b"got:before\n")
+            child = terminals.get(session.id).child
+    assert running(child) and terminals.live() == frozenset()  # the app let go of it, and no more
+
+    with client:                                                # started again, it joins the terminal at once
+        assert terminals.live() == {session.id}
+        assert f'data-terminal="{session.id}"' in client.get("/").text
+        with socket(client, session.id) as ws:
+            ws.send_json({"type": "start", "cols": 100, "rows": 30})
+            assert ws.receive_json() == {"type": "live", "fresh": False}
+            assert b"got:before\n" in read_until(ws, b"got:before\n")     # with what it printed before
+            ws.send_bytes(b"after\n")
+            read_until(ws, b"got:after\n")
+            assert terminals.get(session.id).child == child
+        assert client.post(f"/session/{session.id}/terminal/close", headers=FETCH).status_code == 204
+    assert not running(child)
 
 
 # ------------------------------------------------- the first pass, as it runs

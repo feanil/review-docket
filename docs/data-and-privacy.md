@@ -8,12 +8,20 @@ The configuration file is `~/.config/review-docket/config.toml`, or wherever `--
 
 | Folder | Holds | Leaves this machine? |
 |---|---|---|
-| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in, and its layout: its size, zoom, each pull request's arrangement of panels, and the pull request it last had open; when you last opened the list of mentions on this machine; History, where your pull requests moved, day by day; and, for sensitive pull requests, your pins, lane changes, snoozes, pull requests you chose to watch, and review notes | Never |
+| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in, and its layout: its size, zoom, each pull request's arrangement of panels, and the pull request it last had open; when you last opened the list of mentions on this machine; History, where your pull requests moved, day by day; the sockets of Claude sessions' terminals, in `terminals/`; and, for sensitive pull requests, your pins, lane changes, snoozes, pull requests you chose to watch, and review notes | Never |
 | `state_dir`, by default `~/.local/share/review-docket/shared/` | Your pins, lane changes, snoozes and pull requests you chose to watch, for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
 | `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
 
 When `XDG_DATA_HOME` is set, the two defaults are under `$XDG_DATA_HOME/review-docket/`
 instead.
+
+A Claude session in a terminal is held by a small process of its own, which keeps running
+when the app closes (see [Carrying a review on](claude.md#carrying-a-review-on)). It keeps
+the latest megabyte of what Claude printed there in memory, never on disk, and listens on a
+socket that only you can reach. The socket's name is made from the session's ID and says
+nothing else. A socket's path can only be about 100 characters long, so when `data_dir` is
+too deep for that, the sockets go in a folder of yours in the system's temporary folder
+instead, `review-docket-<your user ID>/`.
 
 ## Sensitive pull requests
 

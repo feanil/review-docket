@@ -13,10 +13,14 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   `addPullRequestReview` with no `event`, which is what leaves a review pending, and then
   `addPullRequestReviewThread` for each comment (`pending.py`).
 - **Carry on in a terminal**: `claude --resume <uuid> --model ... --effort ...
-  --permission-mode ...`, with the same `--settings`, runs on a pseudo-terminal that the app's
-  server holds (`terminal.py`). A page draws it with [xterm.js](https://xtermjs.org),
-  which is shipped in `static/vendor/xterm/`, and a WebSocket carries the output one way
-  and the typing the other. The socket is refused to any page that is not this app's own.
+  --permission-mode ...`, with the same `--settings`, runs on a pseudo-terminal held by a
+  small process of its own (`holder.py`), started detached for each session so that the
+  session outlives the app. The holder keeps the latest megabyte of output and listens on a
+  Unix socket, only this user's, under `data_dir/terminals/`. The app's server connects
+  there (`terminal.py`), and joins any holders still running when it starts. A page draws
+  the terminal with [xterm.js](https://xtermjs.org), which is shipped in
+  `static/vendor/xterm/`, and a WebSocket carries the output one way and the typing the
+  other. The socket is refused to any page that is not this app's own.
 - **Open in the desktop app**: `claude --desktop --resume <uuid>` hands the session over
   as `local_<uuid>`. It needs a terminal, so the app runs it under a pseudo-terminal. It
   refuses `--session-id`, `--model`, `--effort` and `--name`, which is why the desktop app

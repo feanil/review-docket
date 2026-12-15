@@ -132,10 +132,10 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   zoom, and the GitHub panels, the terminals and the details each share another. All are
   saved as you change them and are there the next time you open the window.
 - **It serves itself, and only while it is open.** The window runs the web app on a thread
-  of its own, and quitting stops it: its Claude terminals end (each session is kept, to
-  resume), and so does any reading Claude is doing, which picks up again in a later pass.
-  A review whose first pass is still running carries on, and the window takes it up again
-  the next time it opens.
+  of its own, and quitting stops it, and any reading Claude is doing, which picks up again
+  in a later pass. Claude sessions carry on: a review whose first pass is still running, and
+  a session in a terminal, mid-turn or waiting for you. The window takes them up again the
+  next time it opens.
 - **It takes over from `serve`.** A Review Docket already serving on the window's port, such
   as a `review-docket serve` left running, is asked to stop, and the window serves in its
   place. Two servers over the same data would each sync, have Claude read, and watch the

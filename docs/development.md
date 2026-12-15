@@ -31,7 +31,8 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 | `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
 | `pending.py` | Read the review a first pass drafted, and post it to GitHub as a pending review |
-| `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list |
+| `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list: starting each one's holder, and joining it |
+| `holder.py` | The process that holds a session's terminal, apart from the app, so that the session outlives it |
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
 | `desktop.py` | The desktop window: the list, with a pull request's panels beside it (GitHub, its review's terminal, its details) |
