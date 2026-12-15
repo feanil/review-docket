@@ -458,16 +458,16 @@ def place(
     reviewing: SessionView | None = None,
     choice: PrState = NO_CHOICE,
     hidden: bool = False,
-    timeless: bool = False,
+    for_history: bool = False,
 ) -> tuple[Status, str]:
     """Where a pull request goes, and what put it in that lane last: "rules", "claude" (its reading of the
     conversation), "session" (a Claude review in hand) or "you" (a lane you chose by hand).
 
-    `timeless` leaves out what time alone does to a row, for History, which records only what someone did. The
-    row never goes stalled, a Claude review in hand never goes stale, and a snooze is looked past: a snoozed row
-    is where it would be without the snooze.
+    `for_history` places it as History counts lanes. A row goes stalled as it does on the list, but a Claude
+    review in hand never goes stale, and a snooze is looked past: a snoozed row is where it would be without the
+    snooze, since snoozing is mostly tidying.
     """
-    status = compute_status(facts, viewer, config.status, now, stall=not timeless, stepped_back_at=choice.stepped_back_at)
+    status = compute_status(facts, viewer, config.status, now, stepped_back_at=choice.stepped_back_at)
     by = "rules"
     read = apply_verdict(status, verdict, hide_words=hidden)
     if read.lane != status.lane:
@@ -477,12 +477,12 @@ def place(
         # A session that your own pull request's description names moves the row as any other does. But its
         # sentence says only where GitHub named it, so the row keeps the rules' own words for where it stands.
         sentence = None if reviewing.found_in == "description" else reviewing.sentence
-        touched_at = now.strftime(db.TIME_FORMAT) if timeless else reviewing.touched_at
+        touched_at = now.strftime(db.TIME_FORMAT) if for_history else reviewing.touched_at
         held = apply_session(status, reviewing.kind, sentence, touched_at, config.status, now, reviewing.began_at)
         if held.lane != status.lane:
             by = "session"
         status = held
-    if timeless and choice.lane == SNOOZED:
+    if for_history and choice.lane == SNOOZED:
         return status, by
     chosen = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
     if chosen.overridden:

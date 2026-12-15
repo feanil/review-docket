@@ -651,12 +651,36 @@ a.mention-title:hover { text-decoration: underline; }
 
 /* --------------------------------------------------------------- history */
 
-/* Each day is headed by its date, which stays at the top of the sheet while its pull requests scroll under it. */
-.history-date {
-  position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.85rem 0 0.35rem;
+/* The day's head stays at the top of the sheet while its pull requests scroll under it: its date between the
+   arrows to the days before and after, and under that, its counts, each the link that shows only what it counts. */
+.history-day-head {
+  position: sticky; top: 0; z-index: 1; padding: 0.7rem 0 0.6rem;
   background: var(--surface); border-bottom: 1px solid var(--ink-3);
-  font-size: 0.98rem; font-weight: 680;
 }
+.history-days { display: flex; align-items: center; gap: 0.6rem; }
+.history-date { margin: 0; font-size: 0.98rem; font-weight: 680; }
+.history-so-far { margin-left: 0.2rem; color: var(--ink-3); font-weight: 400; }
+.history-step {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
+  border: 1px solid var(--rule); border-radius: 5px; color: var(--ink-2); text-decoration: none; font-size: 1.1rem;
+}
+a.history-step:hover { color: var(--ink); border-color: var(--ink-3); }
+span.history-step { color: var(--rule); }
+.history-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.55rem; }
+.history-chip {
+  display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.12rem 0.5rem;
+  border: 1px solid var(--rule); border-radius: 5px; color: var(--ink-2); text-decoration: none; font-size: 0.9rem;
+}
+.history-chip b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.history-chip:hover { border-color: var(--ink-3); color: var(--ink); }
+/* A count that did not change, or is nothing, steps back. */
+.history-chip.is-quiet, .history-chip.is-quiet b { color: var(--ink-3); font-weight: 400; }
+.history-chip.is-on, .history-chip.is-on b { background: var(--iris-wash); border-color: var(--iris); color: var(--ink); }
+.history-chip .court { height: 0.8rem; grid-template-columns: 0.42rem 0.42rem; }
+.history-chip .thread-state { margin-top: 0; }
+.history-chip .thread-state .icon { width: 0.95rem; height: 0.95rem; }
+.history-group { margin: 0.9rem 0 0; font-size: 0.93rem; font-weight: 650; color: var(--ink-2); }
+.history-group .count { margin-left: 0.3rem; color: var(--ink-3); font-weight: 400; }
 .history-pr {
   display: grid; grid-template-columns: 1.15rem minmax(0, 1fr); column-gap: 0.7rem; align-items: start;
   padding: 0.6rem 0; border-bottom: 1px solid var(--rule);
@@ -686,10 +710,9 @@ a.history-title:hover { text-decoration: underline; }
 .history-between > details > summary:hover { color: var(--ink); }
 .history-reading { display: block; color: var(--ink-3); }
 .history-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
-.history-more { margin-top: 0.9rem; }
 .history-note { margin-top: 0.75rem; }
 .history-page { max-width: 64rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
-.history-page .history-date { background: var(--paper); }
+.history-page .history-day-head { background: var(--paper); }
 
 /* A row the list of mentions has just shown you: lit up for a moment, so the eye finds it. */
 @media (prefers-reduced-motion: no-preference) {

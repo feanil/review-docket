@@ -276,15 +276,34 @@ fails, the sync says so and the rest of it goes on.
 
 ## History
 
-**History** is a record of where your pull requests moved, day by day. It is for looking
-back: to remind yourself what you did, to report on it, and to get back to a pull request
+**History** is a record of what happened to the pull requests on your list, one day at a
+time. It is for finding out quickly what has changed, and for getting back to a pull request
 that merged or closed and so dropped off your list. The clock with an arrow going back round
 it, on the list's top bar between the @ and the eye, opens it over the list (press `h` for it
 too).
 
-It goes by day, newest first, for the last 30 days, with **Show 30 more days** at the foot
-while there is more. Within a day, each pull request that moved has one entry, the latest to
-move first: its title, with its repository and number under it, then what happened to it that
+It opens on today. The arrows either side of the date, or the `←` and `→` keys, go to the
+day before and after that anything moved: days when nothing did are skipped.
+
+At the head of the day, a row of counts says how it went:
+
+- **Each lane but Snoozed**, with how many pull requests stood in it as the day began and as
+  it ended: "Your turn 12 → 9". Today's say how many stand there now. A lane whose count did
+  not change shows the count alone, dimmed. On the day History began, which it saw only
+  part of, the lanes show only how the day ended.
+- **Merged**, **Closed** and **Dropped**: how many pull requests the day took off your list
+  each way. Dropped is one that left it without being merged or closed: your review request
+  was withdrawn, say, or you stopped watching it.
+- **Everything**: how many pull requests moved that day.
+
+Each count is also a link that shows only what it counts, one at a time. A lane shows the
+pull requests that ended the day in it, and under them the ones that started the day there
+and left it, so that together they explain the change. Merged, Closed and Dropped show the
+pull requests the day ended that way. Choose the count again, or **Everything**, to see the
+whole day. What you choose stays as you go from day to day, until you close History.
+
+Under the counts, each pull request that moved that day has one entry, the latest to move
+first: its title, with its repository and number under it, then what happened to it that
 day, in order and with the time of each. An entry with four moves or more shows the day's
 first and last, with the ones in between folded away under a line such as **▸ 3 more**: click
 it to open them out where they happened. They stay open while History is up, and are folded
@@ -298,11 +317,14 @@ line to open one move would save no room. History writes down:
 - **A pull request joining your list**, and why: "@carol asked for your review".
 - **One leaving it**: merged or closed, and by whom, or no longer one you track.
 - **One reopened**, back on your list.
+- **A row going stalled**, when nobody has done anything on it for `stalled_after_days`:
+  "Their turn → Stalled · quiet for 14 days". It is dated when the time ran out, whenever
+  the app noticed.
 
-It leaves out what time alone does. Snoozing a row, waking it, and a snooze running out are
-not written down: a snoozed row counts as being where it would be without the snooze. Nor is
-a row going stalled, or a Claude review going stale, since nobody did anything. When someone
-acts on such a row later, where that moves it is written down.
+Snoozing a row, waking it, and a snooze running out are not written down: a snoozed row
+counts as being where it would be without the snooze, so History's counts can differ from
+the list's while anything is snoozed. Nor is a Claude review going stale. When someone acts
+on such a row later, where that moves it is written down.
 
 History looks after every sync, after Claude reads conversations, and when you move a row or
 start, connect, stop or remove a Claude session. It sees only what the app sees, so while

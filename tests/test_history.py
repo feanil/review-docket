@@ -1,9 +1,11 @@
 """History: what it writes down as pull requests move, and how the dialog shows it."""
 
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi.testclient import TestClient
+from jinja2 import Environment, FileSystemLoader
 
 from review_docket import db, history
 from review_docket.config import parse_config
@@ -100,13 +102,27 @@ class World:
         finally:
             conn.close()
 
-    def page(self, *, show_sensitive=False, days=30):
+    def page(self, *, show_sensitive=False, day=None, ended=None):
         conn = db.connect(self.config.cache_db_path)
         try:
             listed = listed_ids(conn)
         finally:
             conn.close()
-        return build_history(self.config, listed, show_sensitive=show_sensitive, now=self.now, days=days, zone=UTC)
+        return build_history(self.config, listed, show_sensitive=show_sensitive, now=self.now, day=day, ended=ended, zone=UTC)
+
+
+def prs(page) -> list:
+    """Every pull request a History page shows, group after group."""
+    return [pr for group in page.groups for pr in group.prs]
+
+
+def counts(page) -> dict:
+    """Each lane's count on a History page, as it began the day and as it ended it."""
+    return {chip.key: (chip.start, chip.end) for chip in page.lanes}
+
+
+def day_of(when: str) -> date:
+    return at(when).date()
 
 
 def asked_of_me(pr_id: str, number: int, *, author: str, asker: str, when: str, repo: str = CORE, **fields) -> dict:
@@ -139,7 +155,9 @@ def test_the_first_look_writes_nothing_down(tmp_path):
     assert world.sync("01-01 10:00") == 0
     assert world.moves() == []
     page = world.page()
-    assert page.days == () and page.began == "Tuesday, January 1"
+    assert page.groups == () and page.empty == "Nothing has moved today." and page.began == "Tuesday, January 1"
+    # It counts what it saw. Where things stood as the day began, before it looked, it cannot say.
+    assert counts(page)["not_started"] == (None, 1) and page.earlier is None and page.later is None
 
 
 def test_moves_are_written_down_with_who_did_what_and_when(tmp_path):
@@ -171,18 +189,28 @@ def test_moves_are_written_down_with_who_did_what_and_when(tmp_path):
         ("PR2", "merged", "not_started", None, "github", "by @bob", stamp("01-05 12:00")),
     ]
 
+    # It opens on today, and steps back through the days that anything moved.
     page = world.page()
-    assert [day.title for day in page.days] == [
-        "Today, Saturday, January 5", "Yesterday, Friday, January 4", "Thursday, January 3", "Wednesday, January 2",
-    ]
-    gone = page.days[0].prs[0]
+    assert page.title == "Today, Saturday, January 5" and page.today
+    assert (page.earlier.title, page.earlier.href) == ("Yesterday, Friday, January 4", "/history?day=2030-01-04")
+    assert page.later is None
+    [gone] = prs(page)
     assert (gone.ref, gone.marker, gone.in_list, gone.href) == (f"{CORE}#2", "merged", False, f"https://github.com/{CORE}/pull/2")
     assert gone.moves[0].what == (("Merged", True), (" by @bob", False)) and gone.moves[0].then == "left your list"
-    back = page.days[1].prs[0]
+    assert counts(page)["not_started"] == (1, 0) and {chip.key: chip.end for chip in page.endings}["merged"] == 1
+
+    page = world.page(day=day_of("01-04 00:00"))
+    assert page.title == "Yesterday, Friday, January 4" and not page.today
+    assert (page.later.title, page.later.href) == ("Today, Saturday, January 5", "/history")
+    [back] = prs(page)
     assert (back.ref, back.marker, back.in_list, back.href) == (f"{CORE}#1", "your_turn", True, "/pr/PR1")
     assert back.moves[0].what == (("Their turn → ", False), ("Your turn", True))
     assert (back.moves[0].time, back.moves[0].then) == ("9:00 AM", "@alice commented")
-    joined = page.days[3].prs[0].moves[0]
+    assert counts(page)["their_turn"] == (1, 0) and counts(page)["your_turn"] == (0, 1)
+
+    page = world.page(day=day_of("01-02 00:00"))
+    assert page.earlier is None and page.later.title == "Thursday, January 3"
+    joined = prs(page)[0].moves[0]
     assert joined.what == (("Joined your list in ", False), ("Not started", True)) and joined.time == "8:00 AM"
 
 
@@ -210,19 +238,54 @@ def test_snoozing_is_left_out_and_a_lane_you_choose_is_yours(tmp_path):
     ]
 
 
-def test_going_quiet_is_left_out(tmp_path):
+def test_going_quiet_is_written_down_when_the_time_ran_out(tmp_path):
     world = World(tmp_path)
     world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
     i_reviewed(world, "PR1", "01-01 10:00")
     world.sync("01-01 11:00")
-    # Weeks on, with nobody acting, the list shows it stalled. Time passing is nobody's act.
+    # Weeks on, with nobody acting, the list shows it stalled.
     later = at("03-01 09:00")
     conn = db.connect(world.config.cache_db_path)
     try:
         assert compute_all(conn, "me", world.config.status, later)["PR1"].lane == "stalled"
     finally:
         conn.close()
-    assert world.look("03-01 09:00") == 0
+    # History writes that down too: nobody's act, dated when it had been quiet for long enough.
+    assert world.look("03-01 09:00") == 1
+    assert [(m["from_lane"], m["to_lane"], m["by"], m["words"], m["at"]) for m in world.moves()] == [
+        ("their_turn", "stalled", None, "quiet for 14 days", stamp("01-15 10:00")),
+    ]
+    page = world.page(day=day_of("01-15 00:00"))
+    assert counts(page)["their_turn"] == (1, 0) and counts(page)["stalled"] == (0, 1)
+    assert prs(page)[0].marker == "stalled"
+    # When someone acts on it again, it comes back, by what they did.
+    world.change("PR1", "03-02 09:00", comment("C1", "alice", "03-02 09:00"))
+    assert world.sync("03-02 10:00") == 1
+    assert [(m["from_lane"], m["to_lane"], m["words"]) for m in world.moves()][-1] == ("stalled", "your_turn", "@alice commented")
+
+
+def test_rows_that_went_quiet_before_history_counted_that_are_caught_up_with(tmp_path):
+    world = World(tmp_path)
+    world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
+    world.add(asked_of_me("PR2", 2, author="dave", asker="dave", when="01-05 09:00"), "review-requested:@me")
+    i_reviewed(world, "PR1", "01-01 10:00")
+    i_reviewed(world, "PR2", "01-05 10:00")
+    world.sync("01-16 11:00")
+    # History began on the 16th, before it counted rows going quiet. So it saw the first, quiet since the 15th, in
+    # the lane it would be in otherwise, and has never written down that it went quiet.
+    conn = history.connect(world.config.history_db_path)
+    conn.execute("UPDATE seen SET lane = 'their_turn' WHERE pr_id = 'PR1'")
+    conn.execute("DELETE FROM meta WHERE key = 'stalls_counted_at'")
+    conn.commit()
+    conn.close()
+    # The second went quiet on the 19th, after History began: that is written down, when it happened. The first went
+    # quiet before History began, so as far as History knows it had always stood there.
+    assert world.look("01-20 09:00") == 1
+    assert [(m["pr_id"], m["from_lane"], m["to_lane"], m["words"], m["at"]) for m in world.moves()] == [
+        ("PR2", "your_turn", "stalled", "quiet for 14 days", stamp("01-19 10:00")),
+    ]
+    assert counts(world.page())["stalled"] == (2, 2)
+    assert world.look("01-20 10:00") == 0
 
 
 def test_a_move_claude_made_keeps_its_reading_and_a_masked_row_shows_neither_names_nor_reading(tmp_path):
@@ -252,57 +315,125 @@ def test_a_move_claude_made_keeps_its_reading_and_a_masked_row_shows_neither_nam
     assert (move["from_lane"], move["to_lane"], move["by"], move["at"]) == ("your_turn", "blocked", "claude", stamp("01-02 09:01"))
     assert move["reading"] == "Alice is waiting for the 4.2 release before going on."
 
-    shown = world.page(show_sensitive=True).days[0].prs[0]
+    shown = prs(world.page(show_sensitive=True))[0]
     assert shown.ref == f"{ADVISORY}#1"
     assert [m.then for m in shown.moves] == [
         "@alice commented and added the label “embargo”", "@alice added the label “embargo”",
     ]
     assert shown.moves[-1].reading == "Alice is waiting for the 4.2 release before going on."
 
-    masked = world.page().days[0].prs[0]
+    masked = prs(world.page())[0]
     assert (masked.ref, masked.title, masked.hidden) == ("(sensitive)", "Sensitive pull request, masked", True)
     assert masked.moves[-1].then == "@alice added a label"
     assert masked.moves[-1].reading is None and masked.moves[-1].reading_masked
 
 
-def test_each_day_lists_the_latest_pull_request_to_move_first_with_its_moves_in_order(tmp_path):
+def seed(tmp_path, prs, moves, began=None):
+    """A History store written straight: `prs` as (ID, number, state, lane), as it saw them last, and `moves` as (ID,
+    time, kind, from, to, words). It began at `began`, by default the first of January."""
     config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}}, base_dir=tmp_path)
     conn = history.connect(config.history_db_path)
-    for pr_id, number in (("A", 1), ("B", 2)):
+    for pr_id, number, state, lane in prs:
         conn.execute(
-            "INSERT INTO seen (pr_id, repo, number, title, url, state, lane, known_at) VALUES (?, ?, ?, ?, ?, 'listed', 'your_turn', ?)",
-            (pr_id, CORE, number, f"Pull request {number}", f"https://github.com/{CORE}/pull/{number}", stamp("01-01 00:00")),
+            "INSERT INTO seen (pr_id, repo, number, title, url, state, lane, known_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (pr_id, CORE, number, f"Pull request {number}", f"https://github.com/{CORE}/pull/{number}", state, lane,
+             stamp("01-01 00:00")),
         )
-    for pr_id, when, kind, before, after in (
-        ("A", "01-10 09:00", "moved", "not_started", "their_turn"),
-        ("B", "01-10 10:00", "joined", None, "not_started"),
-        ("A", "01-10 11:00", "moved", "their_turn", "your_turn"),
-        ("B", "11-25 10:00", "joined", None, "not_started"),        # from the year before: 46 days back
-    ):
-        stamped = stamp(when).replace("2030-11", "2029-11")
+    for pr_id, when, kind, before, after, words in moves:
         conn.execute(
-            "INSERT INTO moves (pr_id, at, noticed_at, kind, from_lane, to_lane) VALUES (?, ?, ?, ?, ?, ?)",
-            (pr_id, stamped, stamped, kind, before, after),
+            "INSERT INTO moves (pr_id, at, noticed_at, kind, from_lane, to_lane, words) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (pr_id, when, when, kind, before, after, words),
         )
+    conn.execute("INSERT INTO meta (key, value) VALUES ('began_at', ?)", (began or stamp("01-01 00:00"),))
     conn.commit()
     conn.close()
+    return config
+
+
+def test_a_day_lists_the_latest_pull_request_to_move_first_with_its_moves_in_order(tmp_path):
+    last_year = stamp("11-25 10:00").replace("2030", "2029")
+    config = seed(tmp_path, [("A", 1, "listed", "your_turn"), ("B", 2, "listed", "their_turn")], [
+        ("B", last_year, "joined", None, "not_started", ""),
+        ("A", stamp("01-10 09:00"), "moved", "not_started", "their_turn", ""),
+        ("B", stamp("01-10 10:00"), "moved", "not_started", "their_turn", ""),
+        ("A", stamp("01-10 11:00"), "moved", "their_turn", "your_turn", ""),
+    ], began=last_year)
 
     now = at("01-10 12:00")
     page = build_history(config, {"A", "B"}, now=now, zone=UTC)
-    assert [day.title for day in page.days] == ["Today, Thursday, January 10"]
-    day = page.days[0]
-    assert [pr.id for pr in day.prs] == ["A", "B"]
-    assert [move.time for move in day.prs[0].moves] == ["9:00 AM", "11:00 AM"]
-    assert day.prs[0].marker == "your_turn" and day.prs[1].marker == "not_started"
-    assert page.older and page.span == 30
-    # Asking for more reaches back to it, with the year, since it is not this one.
-    further = build_history(config, {"A", "B"}, now=now, zone=UTC, days=60)
-    assert [day.title for day in further.days][-1] == "Sunday, November 25, 2029" and not further.older
+    assert page.title == "Today, Thursday, January 10"
+    assert [pr.id for pr in prs(page)] == ["A", "B"]
+    assert [move.time for move in prs(page)[0].moves] == ["9:00 AM", "11:00 AM"]
+    assert [pr.marker for pr in prs(page)] == ["your_turn", "their_turn"]
+    # The day before it that anything moved, with the year, since it is not this one.
+    assert (page.earlier.title, page.earlier.href) == ("Sunday, November 25, 2029", "/history?day=2029-11-25")
     # Days are counted where you are. Ten hours behind UTC, 9 AM there on the 10th was 11 PM on the 9th.
     behind = build_history(config, {"A", "B"}, now=now, zone=timezone(timedelta(hours=-10)))
-    assert [day.title for day in behind.days] == ["Today, Thursday, January 10", "Yesterday, Wednesday, January 9"]
-    assert [pr.id for pr in behind.days[0].prs] == ["A", "B"] and [pr.id for pr in behind.days[1].prs] == ["A"]
-    assert behind.days[1].prs[0].moves[0].time == "11:00 PM"
+    assert [pr.id for pr in prs(behind)] == ["A", "B"] and behind.earlier.title == "Yesterday, Wednesday, January 9"
+    before = build_history(config, {"A", "B"}, now=now, zone=timezone(timedelta(hours=-10)), day=date(2030, 1, 9))
+    assert [pr.id for pr in prs(before)] == ["A"] and prs(before)[0].moves[0].time == "11:00 PM"
+
+
+def test_a_day_counts_each_lane_as_it_began_and_ended_and_each_count_shows_what_it_counts(tmp_path):
+    config = seed(tmp_path, [
+        ("A", 1, "listed", "your_turn"), ("B", 2, "listed", "their_turn"), ("C", 3, "merged", None),
+        ("D", 4, "listed", "not_started"), ("E", 5, "listed", "their_turn"), ("F", 6, "closed", None),
+        ("G", 7, "listed", "your_turn"), ("H", 8, "listed", "their_turn"),
+    ], [
+        ("A", stamp("01-10 09:00"), "moved", "their_turn", "your_turn", ""),
+        ("B", stamp("01-10 10:00"), "moved", "your_turn", "their_turn", ""),
+        ("C", stamp("01-10 11:00"), "merged", "your_turn", None, ""),
+        ("D", stamp("01-10 12:00"), "joined", None, "not_started", ""),
+        ("F", stamp("01-10 13:00"), "closed", "their_turn", None, ""),
+        # Out of its lane and back in the same day.
+        ("G", stamp("01-10 14:00"), "moved", "your_turn", "blocked", ""),
+        ("G", stamp("01-10 15:00"), "moved", "blocked", "your_turn", ""),
+        ("H", stamp("01-11 09:00"), "moved", "your_turn", "their_turn", ""),
+    ])
+
+    def page(ended=None):
+        return build_history(config, set(), now=at("01-11 12:00"), zone=UTC, day=date(2030, 1, 10), ended=ended)
+
+    everything = page()
+    # E, which nothing happened to, counts in its lane all the same, and so does H, which moved the next day.
+    assert counts(everything) == {
+        "your_turn": (4, 3), "ready": (0, 0), "their_turn": (3, 2), "blocked": (0, 0), "stalled": (0, 0),
+        "not_started": (0, 1),
+    }
+    assert {chip.key: chip.end for chip in everything.endings} == {"merged": 1, "closed": 1, "dropped": 0}
+    assert (everything.everything.end, everything.everything.on) == (6, True)
+    assert [pr.id for pr in prs(everything)] == ["G", "F", "D", "C", "B", "A"]
+    assert everything.later.href == "/history" and everything.earlier is None
+
+    # A lane shows what ended the day in it, then what left it. Its own link shows everything again; the others
+    # show only theirs, on the same day, and so do the arrows to other days.
+    mine = page("your_turn")
+    assert [(group.title, [pr.id for pr in group.prs]) for group in mine.groups] == [
+        ("Ended the day in Your turn", ["G", "A"]), ("Left Your turn that day", ["C", "B"]),
+    ]
+    chips = {chip.key: chip for chip in mine.lanes}
+    assert chips["your_turn"].on and chips["your_turn"].href == "/history?day=2030-01-10"
+    assert chips["their_turn"].href == "/history?day=2030-01-10&ended=their_turn"
+    assert mine.later.href == "/history?ended=your_turn"
+    assert chips["your_turn"].words == "Your turn: 4 as the day began, 3 as it ended"
+
+    assert [pr.id for pr in prs(page("merged"))] == ["C"]
+    assert [pr.id for pr in prs(page("closed"))] == ["F"]
+    # G went into Blocked and out again: it ended the day elsewhere.
+    blocked = page("blocked")
+    assert blocked.groups == () and blocked.empty == "Nothing moved into or out of Blocked that day."
+    assert page("dropped").empty == "Nothing was dropped from your list that day."
+    # Asking for nonsense shows everything.
+    assert page("nonsense").everything.on
+
+    # Drawn, each count is the link that shows what it counts, and says how it changed when it did.
+    templates = Environment(loader=FileSystemLoader(Path(history.__file__).parent / "templates"), autoescape=True)
+    html = templates.get_template("_history.html").render(history=mine)
+    chip = html.split('data-history-go="your_turn"')[1].split("</a>")[0]
+    assert 'aria-current="true"' in chip and "<b>4 → 3</b>" in chip and 'href="/history?day=2030-01-10"' in html
+    assert "<b>0</b>" in html.split('data-history-go="ready"')[1].split("</a>")[0]
+    assert "Ended the day in Your turn" in html and "so far" not in html
+    assert 'data-history-go="later"' in html and 'data-history-go="earlier"' not in html
 
 
 def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(tmp_path):
@@ -352,7 +483,7 @@ def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(
     assert f'href="https://github.com/{CORE}/pull/2"' in part and "data-out" in part
     # Without the page's script it is a page of its own.
     assert "<h1 class=\"page-title\">History</h1>" in client.get("/history").text
-    assert client.get("/history?partial=1&days=nonsense").status_code == 200
+    assert client.get("/history?partial=1&day=nonsense&ended=nonsense").status_code == 200
     # A masked row's link goes by way of the app, which sends the browser on.
     hop = client.get("/history/PR2/github", follow_redirects=False)
     assert hop.status_code == 302 and hop.headers["location"] == f"https://github.com/{CORE}/pull/2"
@@ -360,32 +491,21 @@ def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(
 
 
 def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_two_or_more_between_folded(tmp_path):
-    config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}}, base_dir=tmp_path)
-    conn = history.connect(config.history_db_path)
-    for pr_id, number in (("A", 1), ("B", 2), ("C", 3), ("D", 4)):
-        conn.execute(
-            "INSERT INTO seen (pr_id, repo, number, title, url, state, lane, known_at) VALUES (?, ?, ?, ?, ?, 'listed', 'your_turn', ?)",
-            (pr_id, CORE, number, f"Pull request {number}", f"https://github.com/{CORE}/pull/{number}", stamp("01-01 00:00")),
-        )
     # Close to noon UTC, so that every one falls on the same day wherever the machine running this is.
-    for pr_id, when, before, after, words in (
-        ("A", "01-02 12:00", "not_started", "their_turn", "first of A"),
-        ("C", "01-02 12:01", "not_started", "your_turn", "only one of C"),
-        ("B", "01-02 12:05", "not_started", "their_turn", "first of B"),
-        ("D", "01-02 12:06", "not_started", "their_turn", "first of D"),
-        ("D", "01-02 12:07", "their_turn", "your_turn", "second of D"),
-        ("D", "01-02 12:08", "your_turn", "their_turn", "last of D"),
-        ("A", "01-02 12:10", "their_turn", "your_turn", "second of A"),
-        ("B", "01-02 12:15", "their_turn", "your_turn", "last of B"),
-        ("A", "01-02 12:20", "your_turn", "their_turn", "third of A"),
-        ("A", "01-02 12:30", "their_turn", "blocked", "last of A"),
-    ):
-        conn.execute(
-            "INSERT INTO moves (pr_id, at, noticed_at, kind, from_lane, to_lane, words) VALUES (?, ?, ?, 'moved', ?, ?, ?)",
-            (pr_id, stamp(when), stamp(when), before, after, words),
+    config = seed(tmp_path, [(pr_id, number, "listed", "your_turn") for pr_id, number in (("A", 1), ("B", 2), ("C", 3), ("D", 4))], [
+        (pr_id, stamp(when), "moved", before, after, words) for pr_id, when, before, after, words in (
+            ("A", "01-02 12:00", "not_started", "their_turn", "first of A"),
+            ("C", "01-02 12:01", "not_started", "your_turn", "only one of C"),
+            ("B", "01-02 12:05", "not_started", "their_turn", "first of B"),
+            ("D", "01-02 12:06", "not_started", "their_turn", "first of D"),
+            ("D", "01-02 12:07", "their_turn", "your_turn", "second of D"),
+            ("D", "01-02 12:08", "your_turn", "their_turn", "last of D"),
+            ("A", "01-02 12:10", "their_turn", "your_turn", "second of A"),
+            ("B", "01-02 12:15", "their_turn", "your_turn", "last of B"),
+            ("A", "01-02 12:20", "your_turn", "their_turn", "third of A"),
+            ("A", "01-02 12:30", "their_turn", "blocked", "last of A"),
         )
-    conn.commit()
-    conn.close()
+    ])
     manager = SyncManager(config, run=lambda full: SyncStats())
     app = create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",),
                      clock=lambda: at("01-02 12:45"))

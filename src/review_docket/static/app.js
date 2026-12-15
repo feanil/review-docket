@@ -838,21 +838,22 @@
 
   // ----------------------------------------------------------- history
 
-  // History: where your pull requests moved, day by day. A dialog over the list, from the clock on the top bar or the
-  // "h" key. It is fetched each time it opens, and again whenever the list is redrawn while it is up: what redrew the
-  // list has just been looked at. "Show 30 more days" reaches further back, for as long as the dialog is up.
+  // History: what happened to your pull requests, one day at a time. A dialog over the list, from the clock on the top
+  // bar or the "h" key. It opens on today, showing everything, and is fetched each time it opens, and again whenever
+  // the list is redrawn while it is up: what redrew the list has just been looked at. The arrows, and the left and
+  // right keys, go to the days before and after; a count shows only what it counts. Both are links, followed here.
   const historyDialog = document.getElementById("history");
   const historyList = document.getElementById("history-list");
   const historyError = document.getElementById("history-error");
   let historyAsked = 0;
   let historyOpener = null;
-  let historyDays = null;      // how many days back it reaches, once you have asked for more; else the server's own
+  let historyAddress = "/history";       // the day shown, and what of it: today and everything until you choose
 
   const historyItems = () => [...historyList.querySelectorAll(".history-pr")];
 
   // Draw History afresh. `again` keeps your place: how far down it is scrolled, the pull request you were on (by
-  // its place, since one pull request can be under several days), the keyboard there, and the moves you opened out
-  // between a pull request's first and last of the day. Opened afresh, they are all folded again.
+  // its place), the keyboard there, and the moves you opened out between a pull request's first and last of the day.
+  // Opened afresh, or on another day, they are all folded again.
   async function loadHistory(again = false) {
     if (!historyDialog) return;
     const mine = ++historyAsked;
@@ -861,7 +862,7 @@
     const place = historyList.scrollTop;
     let html;
     try {
-      html = await partial(historyDays ? `/history?days=${historyDays}` : "/history");
+      html = await partial(historyAddress);
     } catch (error) {
       if (mine === historyAsked) historyList.textContent = `Could not load History. ${error.message}`;
       return;
@@ -884,7 +885,7 @@
     if (!historyDialog || historyDialog.open) return;
     historyOpener = opener || document.activeElement;
     historyError.hidden = true;
-    historyDays = null;
+    historyAddress = "/history";
     await loadHistory();
     historyDialog.showModal();
     historyList.scrollTop = 0;
@@ -900,8 +901,30 @@
     if (focus) item.querySelector(".history-title[href]")?.focus();
   }
 
+  // Show another day, or only part of one: whatever a link at the head of the day says. The keyboard stays on the
+  // arrow or count it was on, where the day has it; else it goes to the first pull request.
+  async function goHistory(link) {
+    const target = new URL(link.href, location.href);
+    const key = link.dataset.historyGo;
+    historyAddress = target.pathname + target.search;
+    await loadHistory();
+    historyList.scrollTop = 0;
+    const first = historyItems()[0];
+    historyCursor(first, false, false);
+    const same = historyList.querySelector(`a[data-history-go="${CSS.escape(key)}"]`);
+    if (same) same.focus();
+    else first?.querySelector(".history-title[href]")?.focus();
+  }
+
   function historyKeys(event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const step = historyList.querySelector(`a[data-history-go="${event.key === "ArrowLeft" ? "earlier" : "later"}"]`);
+      if (!step) return;
+      event.preventDefault();
+      goHistory(step);
+      return;
+    }
     if (event.key !== "j" && event.key !== "k") return;
     event.preventDefault();
     const all = historyItems();
@@ -919,16 +942,10 @@
         return;
       }
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const more = event.target.closest?.("a[data-history-more]");
-      if (more) {
-        // The days it brings go on at the foot, and the keyboard goes to the first of what they add, where you are.
+      const go = event.target.closest?.("a[data-history-go]");
+      if (go) {
         event.preventDefault();
-        const shown = historyItems().length;
-        historyDays = Number(new URL(more.href, location.href).searchParams.get("days")) || null;
-        loadHistory(true).then(() => {
-          const items = historyItems();
-          historyCursor(items[shown] || items[items.length - 1]);
-        });
+        goHistory(go);
         return;
       }
       const link = event.target.closest?.("a[data-show-in-list], a[data-out]");

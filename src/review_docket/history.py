@@ -6,9 +6,9 @@ you make in the app, and writes down a move wherever a lane differs: from where,
 cause it, and when. It also writes down a pull request joining your list, leaving it, being merged or closed,
 and being reopened.
 
-It records only what someone did. Time passing is nobody's act, so History looks past what time alone does to
-a row: here a row never goes stalled, a Claude review in hand never goes stale, and a snooze is looked past,
-since snoozing is mostly tidying. See views.place.
+It records what someone did, and one thing time does: a row going stalled, when nobody has done anything on it
+for long enough. That move is dated when the time ran out. Otherwise it looks past what time alone does: a Claude
+review in hand never goes stale, and a snooze is looked past, since snoozing is mostly tidying. See views.place.
 
 What it records is only as fine as how often it looks. While the app is closed it looks at nothing, so a pull
 request that moved twice in that time shows one move, from where it was to where it is. Each move is dated by
@@ -29,12 +29,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
+from urllib.parse import urlencode
 
 from . import ai, db
 from .config import Config
 from .sessions import Session, SessionView, describe
 from .state import PrState, StateStore
-from .status import LANE_TITLES, Event, Status, load_facts
+from .status import LANE_TITLES, LANES, SNOOZED, Event, Status, load_facts
 from .views import HIDDEN_REF, HIDDEN_TITLE, place, reviewing_session, safe_url
 
 SCHEMA_VERSION = 1
@@ -95,7 +96,6 @@ PLAIN_ACTS = {
     "reopened": "reopened it",
 }
 ENDED = {"MERGED": "merged", "CLOSED": "closed"}
-DAYS_SHOWN = 30            # how many days the dialog shows at first, and how many more each time you ask
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -222,7 +222,7 @@ def list_standing(
         reviewing = reviewing_session([describe(session, now) for session in sessions.get(pr_id, ())])
         verdict = verdicts.get(pr_id)
         status, by = place(
-            pr_facts, viewer, config, now, verdict=verdict, reviewing=reviewing, choice=choice, timeless=True
+            pr_facts, viewer, config, now, verdict=verdict, reviewing=reviewing, choice=choice, for_history=True
         )
         found[pr_id] = Listed(
             row=row, lane=status.lane, by=by, status=status, choice=choice, verdict=verdict, reviewing=reviewing,
@@ -246,7 +246,12 @@ def _compare(
     seen = {row["pr_id"]: row for row in history.execute("SELECT * FROM seen")}
     latest = dict(history.execute("SELECT pr_id, MAX(at) FROM moves GROUP BY pr_id").fetchall())
     last_by = {pr_id: by for pr_id, by in history.execute("SELECT pr_id, by FROM moves ORDER BY at, id")}
-    first = _get_meta(history, "began_at") is None
+    began = _get_meta(history, "began_at")
+    first = began is None
+    # History began to count rows going stalled after it began to look. Until its first look since then, any row it
+    # sees stalled went quiet before it counted that.
+    stalls_counted = first or _get_meta(history, "stalls_counted_at") is not None
+    stall_days = config.status.stalled_after_days
     written = 0
 
     def floor(pr_id: str) -> str | None:
@@ -273,8 +278,17 @@ def _compare(
             write(pr_id, _joined(item, viewer, floor(pr_id), now_text))
         elif before["state"] in ENDED.values():
             write(pr_id, _reopened(item, viewer, floor(pr_id), now_text))
+        elif before["lane"] != item.lane and item.lane == "stalled" and not stalls_counted:
+            # It went quiet when History did not count that. Written down when it did, if History was looking by then.
+            # If not, it had stood there all along, as far as History knows.
+            went = _stalled_at(item, stall_days)
+            if went and went >= began and went <= now_text:
+                words = _quiet_words(stall_days)
+                write(pr_id, Move("moved", went, before["lane"], "stalled", None, words, words))
         elif before["lane"] != item.lane:
-            write(pr_id, _moved(item, before["lane"], viewer, floor(pr_id), now_text, last_by.get(pr_id), latest.get(pr_id)))
+            write(pr_id, _moved(
+                item, before["lane"], viewer, floor(pr_id), now_text, last_by.get(pr_id), latest.get(pr_id), stall_days,
+            ))
 
     followed = {key for key, choice in store.all().items() if choice.followed}
     for pr_id, before in seen.items():
@@ -294,6 +308,8 @@ def _compare(
 
     if first:
         _set_meta(history, "began_at", now_text)
+    if first or not stalls_counted:
+        _set_meta(history, "stalls_counted_at", now_text)
     return written
 
 
@@ -333,9 +349,10 @@ def _moved(
     now: str,
     last_by: str | None = None,
     last_at: str | None = None,
+    stall_days: int = 14,
 ) -> Move:
     """A pull request that moved from one lane to another, and what moved it. `last_by` and `last_at` say what moved
-    it the time before, and when, if it has moved before."""
+    it the time before, and when, if it has moved before. `stall_days` is how long it takes a quiet one to stall."""
     def move(by: str | None, at: str | None, words: str = "", masked: str | None = None, reading: str | None = None) -> Move:
         return Move(
             "moved", _when(at, floor, now), from_lane, item.lane, by, words,
@@ -358,6 +375,9 @@ def _moved(
                         "Claude read the conversation", "Claude read the conversation", reading)
         words, masked, _ = _who_did(acts[-1].actor, acts, viewer)
         return Move("moved", _when(acts[-1].at, last_at, now), from_lane, item.lane, "claude", words, masked, reading)
+    if item.lane == "stalled":
+        # Nobody did anything on it for long enough. That is nobody's act, and it happened when the time ran out.
+        return move(None, _stalled_at(item, stall_days), _quiet_words(stall_days))
 
     status = item.status
     # You took yourself off its reviewers, with Watch instead of reviewing, and the rules see one you watch now.
@@ -382,6 +402,18 @@ def _moved(
         return move("you", None, "you put it back where the rules put it") if last_by == "you" else move(None, None)
     words, masked, at = _who_did(acts[-1].actor, acts, viewer)
     return move("github", at, words, masked)
+
+
+def _stalled_at(item: Listed, stall_days: int) -> str | None:
+    """When a stalled pull request went stalled: once it had been quiet for `stall_days`."""
+    quiet_since = _plain(item.status.last_activity_at)
+    if not quiet_since:
+        return None
+    return (_parse(quiet_since) + timedelta(days=stall_days)).strftime(TIME_FORMAT)
+
+
+def _quiet_words(stall_days: int) -> str:
+    return f"quiet for {stall_days} day{'' if stall_days == 1 else 's'}"
 
 
 def _joined(item: Listed, viewer: str, floor: str | None, now: str) -> Move:
@@ -559,6 +591,13 @@ def _set_meta(history: sqlite3.Connection, key: str, value: str) -> None:
 
 # ------------------------------------------------------------------- showing
 
+# The lanes History counts: every lane but Snoozed, since a snooze is looked past.
+COUNTED_LANES = tuple(lane for lane in LANES if lane != SNOOZED)
+# The ways a pull request can end a day off your list, as History shows them, and the moves that take it there.
+ENDINGS = {"merged": "merged", "closed": "closed", "dropped": "left"}
+ENDING_TITLES = {"merged": "Merged", "closed": "Closed", "dropped": "Dropped"}
+ENDING_WORDS = {"merged": "merged", "closed": "closed", "dropped": "dropped from your list"}
+
 
 @dataclass(frozen=True)
 class MoveView:
@@ -586,18 +625,49 @@ class PrDay:
 
 
 @dataclass(frozen=True)
-class Day:
-    key: str                                 # the date, YYYY-MM-DD
-    title: str                               # "Today, Monday, December 14"
+class Chip:
+    """One count at the head of a day. Its link shows only the pull requests it counts, or, when those are what is
+    shown, everything again."""
+
+    key: str                                 # a lane, or merged, closed or dropped; "" for everything
+    title: str                               # "Your turn"
+    end: int                                 # for a lane, how many stood in it as the day ended, or stand there now;
+                                             # otherwise, how many pull requests the day ended that way
+    href: str
+    on: bool                                 # what is shown is only these
+    words: str                               # the count in words, for the pointer
+    start: int | None = None                 # for a lane, how many stood in it as the day began, if History knows
+
+    @property
+    def changed(self) -> bool:
+        return self.start is not None and self.start != self.end
+
+
+@dataclass(frozen=True)
+class Group:
+    title: str | None                        # what the pull requests under it have in common, if it needs saying
     prs: tuple[PrDay, ...]
 
 
 @dataclass(frozen=True)
+class DayLink:
+    href: str
+    title: str                               # "Yesterday, Monday, December 14"
+
+
+@dataclass(frozen=True)
 class HistoryView:
-    days: tuple[Day, ...]
-    span: int                                # how many days back it reaches
-    older: bool                              # whether anything older is kept
     began: str | None                        # the day History first looked, in words; None before it has
+    key: str = ""                            # the day shown, YYYY-MM-DD
+    title: str = ""                          # "Today, Monday, December 14"
+    today: bool = False                      # the day is not over, so its counts are as things stand now
+    everything: Chip | None = None           # every pull request that moved that day
+    lanes: tuple[Chip, ...] = ()
+    endings: tuple[Chip, ...] = ()
+    groups: tuple[Group, ...] = ()
+    empty: str | None = None                 # what to say when nothing is shown
+    earlier: DayLink | None = None           # the last day before it that anything moved
+    later: DayLink | None = None             # the next day after it that anything moved, or today
     error: str | None = None                 # why the last look failed
 
 
@@ -607,45 +677,155 @@ def build_history(
     *,
     show_sensitive: bool = False,
     now: datetime | None = None,
-    days: int = DAYS_SHOWN,
+    day: date | None = None,
+    ended: str | None = None,
     zone: tzinfo | None = None,
     error: str | None = None,
 ) -> HistoryView:
-    """What the History dialog shows: the last `days` days, newest first, each with the pull requests that moved
-    that day, the latest to move first, and under each, what happened to it in order.
+    """What the History dialog shows: one day, today unless `day` says otherwise. At its head, how many pull requests
+    stood in each lane as the day began and as it ended, and how many the day ended merged, closed, or dropped from
+    your list. Under that, each pull request that moved that day, the latest to move first, with what happened to it
+    in order.
 
-    `listed` holds the IDs of the pull requests on your list now. `zone` is the time zone days are counted in:
-    this machine's own, unless a test says otherwise.
+    `ended` shows only the pull requests that ended the day one way: in a lane, with those that left that lane
+    during the day under them; or merged, closed or dropped. `listed` holds the IDs of the pull requests on your list
+    now. `zone` is the time zone days are counted in: this machine's own, unless a test says otherwise.
     """
     now = now or datetime.now(timezone.utc)
     today = _local(now, zone).date()
-    first_day = today - timedelta(days=days - 1)
-    start = _midnight(first_day, zone).astimezone(timezone.utc).strftime(TIME_FORMAT)
     path = config.history_db_path
     if not path.exists():
-        return HistoryView((), days, False, None, error)
+        return HistoryView(None, error=error)
     history = connect(path)
     try:
         began_at = _get_meta(history, "began_at")
         rows = history.execute(
             "SELECT m.*, s.repo, s.number, s.title, s.url, s.is_sensitive FROM moves m JOIN seen s USING (pr_id) "
-            "WHERE m.at >= ? ORDER BY m.at, m.id",
-            (start,),
+            "ORDER BY m.at, m.id"
         ).fetchall()
-        older = history.execute("SELECT 1 FROM moves WHERE at < ? LIMIT 1", (start,)).fetchone() is not None
+        seen = {row["pr_id"]: row for row in history.execute("SELECT pr_id, state, lane FROM seen")}
     finally:
         history.close()
+    if not began_at:
+        return HistoryView(None, error=error)
 
-    by_day: dict[date, dict[str, list]] = {}
+    began = _local(_parse(began_at), zone).date()
+    days = sorted({_local(_parse(row["at"]), zone).date() for row in rows})
+    # A move can be dated before History began, by what caused it: the request for a review that brought a pull
+    # request onto your list, say. Its day can be shown, though History knows nothing else about it.
+    day = min(max(day or today, min(days[0], began) if days else began), today)
+    if ended not in (*COUNTED_LANES, *ENDINGS):
+        ended = None
+    start = _utc_text(_midnight(day, zone))
+    end = _utc_text(_midnight(day + timedelta(days=1), zone))     # for today, after every move there is
+
+    by_pr: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
-        day = _local(_parse(row["at"]), zone).date()
-        by_day.setdefault(day, {}).setdefault(row["pr_id"], []).append(row)
-    shown = []
-    for day in sorted(by_day, reverse=True):
-        prs = sorted(by_day[day].values(), key=lambda moves: moves[-1]["at"], reverse=True)
-        shown.append(Day(day.isoformat(), _day_title(day, today), tuple(_pr_day(moves, listed, show_sensitive, zone) for moves in prs)))
-    began = _day_title(_local(_parse(began_at), zone).date(), today, plain=True) if began_at else None
-    return HistoryView(tuple(shown), days, older, began, error)
+        by_pr.setdefault(row["pr_id"], []).append(row)
+
+    def standing(pr_id: str, moment: str) -> str | None:
+        """Where a pull request stood at `moment`: a lane, how it left your list, or None if it was not on it."""
+        moves = by_pr.get(pr_id, ())
+        before = [move for move in moves if move["at"] < moment]
+        if before:
+            return _after(before[-1])
+        if moves:
+            return _before(moves[0])
+        row = seen[pr_id]
+        return row["lane"] if row["state"] == "listed" else None
+
+    def tally(moment: str) -> dict[str, int]:
+        counts = dict.fromkeys(COUNTED_LANES, 0)
+        for pr_id in seen:
+            place = standing(pr_id, moment)
+            if place in counts:
+                counts[place] += 1
+        return counts
+
+    moved: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        if start <= row["at"] < end:
+            moved.setdefault(row["pr_id"], []).append(row)
+    order = sorted(moved, key=lambda pr_id: moved[pr_id][-1]["at"], reverse=True)
+    began_with = {pr_id: standing(pr_id, start) for pr_id in order}
+    ended_with = {pr_id: standing(pr_id, end) for pr_id in order}
+    shown = {pr_id: _pr_day(moved[pr_id], listed, show_sensitive, zone) for pr_id in order}
+
+    is_today = day == today
+    when = "today" if is_today else "that day"
+
+    def href(on_day: date, only: str | None) -> str:
+        query = {key: value for key, value in (("day", "" if on_day == today else on_day.isoformat()), ("ended", only)) if value}
+        return f"/history?{urlencode(query)}" if query else "/history"
+
+    def chip(key: str, title: str, count: int, words: str, start_count: int | None = None) -> Chip:
+        on = (ended or "") == key
+        return Chip(key, title, count, href(day, None if on or not key else key), on, words, start_count)
+
+    # Where things stood as the day began is unknown for the day History began, and any before it.
+    at_start = tally(start) if day > began else None
+    at_end = tally(end)
+    lanes = []
+    for lane in COUNTED_LANES:
+        title = LANE_TITLES[lane]
+        then = f"{at_start[lane]} as the day began, " if at_start else ""
+        words = f"{title}: {then}{at_end[lane]} {'now' if is_today else 'as it ended'}"
+        lanes.append(chip(lane, title, at_end[lane], words, at_start[lane] if at_start else None))
+    endings = []
+    for key, title in ENDING_TITLES.items():
+        count = sum(1 for pr_id in order if ended_with[pr_id] == key)
+        endings.append(chip(key, title, count, f"{count} {ENDING_WORDS[key]} {when}"))
+    everything = chip("", "Everything", len(order), f"{len(order)} moved {when}")
+
+    if ended is None:
+        groups = [Group(None, tuple(shown[pr_id] for pr_id in order))]
+        empty = f"Nothing has moved {when}." if is_today else f"Nothing moved {when}."
+    elif ended in ENDINGS:
+        groups = [Group(None, tuple(shown[pr_id] for pr_id in order if ended_with[pr_id] == ended))]
+        empty = f"Nothing was {ENDING_WORDS[ended]} {when}."
+    else:
+        title = LANE_TITLES[ended]
+        groups = [
+            Group(f"In {title} now" if is_today else f"Ended the day in {title}",
+                  tuple(shown[pr_id] for pr_id in order if ended_with[pr_id] == ended)),
+            Group(f"Left {title} {when}",
+                  tuple(shown[pr_id] for pr_id in order if began_with[pr_id] == ended and ended_with[pr_id] != ended)),
+        ]
+        empty = f"Nothing moved into or out of {title} {when}."
+    groups = [group for group in groups if group.prs]
+
+    earlier = [other for other in days if other < day]
+    later = [other for other in days if day < other <= today] or ([today] if day < today else [])
+    return HistoryView(
+        began=_day_title(began, today, plain=True),
+        key=day.isoformat(),
+        title=_day_title(day, today),
+        today=is_today,
+        everything=everything,
+        lanes=tuple(lanes),
+        endings=tuple(endings),
+        groups=tuple(groups),
+        empty=None if groups else empty,
+        earlier=DayLink(href(earlier[-1], ended), _day_title(earlier[-1], today)) if earlier else None,
+        later=DayLink(href(later[0], ended), _day_title(later[0], today)) if later else None,
+        error=error,
+    )
+
+
+def _after(move: sqlite3.Row) -> str | None:
+    """Where a move left a pull request: a lane, or how it left your list."""
+    if move["kind"] in ("moved", "joined", "reopened"):
+        return move["to_lane"]
+    return "dropped" if move["kind"] == "left" else move["kind"]
+
+
+def _before(move: sqlite3.Row) -> str | None:
+    """Where a pull request stood before a move: a lane, or None if it was not on your list."""
+    return None if move["kind"] in ("joined", "reopened") else move["from_lane"]
+
+
+def _utc_text(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime(TIME_FORMAT)
 
 
 def _pr_day(moves: list[sqlite3.Row], listed: set[str], show_sensitive: bool, zone: tzinfo | None) -> PrDay:
@@ -662,7 +842,7 @@ def _pr_day(moves: list[sqlite3.Row], listed: set[str], show_sensitive: bool, zo
     last = moves[-1]
     if last["kind"] in ("merged", "closed", "left"):
         marker = last["kind"]
-        marker_title = {"merged": "Merged", "closed": "Closed", "left": "Off your list"}[marker]
+        marker_title = {"merged": "Merged", "closed": "Closed", "left": "Dropped from your list"}[marker]
     else:
         marker = last["to_lane"]
         marker_title = LANE_TITLES.get(marker, marker)

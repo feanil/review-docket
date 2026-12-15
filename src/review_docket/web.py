@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
@@ -31,7 +31,7 @@ from . import claude, db, queries
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, GitHubError, find_token
-from .history import DAYS_SHOWN, Recorder, build_history, listed_ids, seen_url
+from .history import Recorder, build_history, listed_ids, seen_url
 from .mentions import build_mentions, count_new
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
@@ -1144,25 +1144,24 @@ def create_app(
 
     @app.get("/history", response_class=HTMLResponse)
     def history_list(request: Request):
-        """Where your pull requests moved, day by day: a page of its own, or for the list's dialog. `days` says
-        how far back it reaches."""
+        """Where your pull requests moved, one day at a time: a page of its own, or for the list's dialog. `day`
+        says which, as YYYY-MM-DD, and today without it. `ended` shows only those that ended the day one way: in a
+        lane, or merged, closed or dropped."""
         try:
-            days = min(max(int(request.query_params.get("days") or DAYS_SHOWN), 1), 36500)
+            day = date.fromisoformat(request.query_params.get("day") or "")
         except ValueError:
-            days = DAYS_SHOWN
+            day = None
         conn = open_db()
         try:
             listed = listed_ids(conn)
         finally:
             conn.close()
         data = build_history(
-            config, listed, show_sensitive=wants_sensitive(request), now=clock() if clock else None, days=days,
-            error=recorder.error,
+            config, listed, show_sensitive=wants_sensitive(request), now=clock() if clock else None, day=day,
+            ended=request.query_params.get("ended") or None, error=recorder.error,
         )
         partial = request.query_params.get("partial") == "1"
-        return templates.TemplateResponse(
-            request, "_history.html" if partial else "history.html", {"history": data, "more": DAYS_SHOWN},
-        )
+        return templates.TemplateResponse(request, "_history.html" if partial else "history.html", {"history": data})
 
     @app.get("/history/{pr_id}/github")
     def history_to_github(pr_id: str):
