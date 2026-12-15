@@ -1,6 +1,7 @@
 """Mentions of you: finding them in what people wrote, syncing them, and the list the @ on the top bar opens."""
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -301,11 +302,14 @@ def test_the_list_says_what_each_one_is_and_offers_what_fits(tmp_path):
 
     tracked = row_of(html, "PR1")
     assert 'href="/pr/PR1" data-show-in-list' in tracked and "data-comment" in tracked and ">Watch</button>" not in tracked
+    assert "icon-in-list" in tracked
 
     open_one = row_of(html, "PR2")
     assert 'data-out title="Open it on GitHub">Pull request 2</a>' in open_one
     assert "/mentions/PR2/track" in open_one and "/mentions/PR2/request-review" in open_one
     assert ">Watch</button>" in open_one and ">I'll review</button>" in open_one
+    # Each button leads with its picture. The one for GitHub stands for the arrow that followed the word.
+    assert "icon-external" in open_one and "icon-binoculars" in open_one and "icon-hand" in open_one and "↗" not in open_one
     assert "if a &lt; b &amp; alert(1) holds?" in open_one and "<script>" not in open_one
     assert "<strong>@me</strong>" in open_one and "@carol in a comment" in open_one
 
@@ -350,11 +354,22 @@ def test_asking_for_your_review_tells_github_and_can_be_taken_back(tmp_path):
     assert github.review_requests == [("PR2", "U_me")] and started == [True]
     row = row_of(client.get("/mentions?partial=1").text, "PR2")
     assert "GitHub has you as a reviewer now" in row and "/mentions/PR2/withdraw" in row and ">Won't review</button>" in row
+    assert 'id="struck-hand-off-PR2"' in row and 'mask="url(#struck-hand-off-PR2)"' in row
 
     assert client.post("/mentions/PR2/withdraw", headers=FETCH).status_code == 204
     assert github.rest_calls == [("DELETE", "/repos/openedx/openedx-core/pulls/2/requested_reviewers", {"reviewers": ["me"]})]
     assert "withdraw" not in row_of(client.get("/mentions?partial=1").text, "PR2")
     assert client.post("/mentions/PR2/withdraw", headers=FETCH).status_code == 404
+
+
+def test_each_struck_picture_has_a_mask_of_its_own(tmp_path):
+    client, *_ = an_app(tmp_path)
+    for thread in ("PR2", "PR4"):
+        client.post(f"/mentions/{thread}/track", data={"followed": "1"}, headers=FETCH)
+    html = client.get("/mentions?partial=1").text
+    masks = re.findall(r'<mask id="([^"]+)"', html)
+    assert sorted(masks) == ["struck-binoculars-off-PR2", "struck-binoculars-off-PR4"]
+    assert 'mask="url(#struck-binoculars-off-PR4)"' in row_of(html, "PR4")
 
 
 def test_a_refused_review_request_says_why(tmp_path):

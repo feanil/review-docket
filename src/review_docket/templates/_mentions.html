@@ -51,30 +51,30 @@
     </div>
     <div class="mention-acts">
       {% if row.in_list %}
-      <a class="button" href="/pr/{{ row.id }}" data-show-in-list>Show in list</a>
+      <a class="button" href="/pr/{{ row.id }}" data-show-in-list>{{ icon("in-list") }}Show in list</a>
       {% elif row.url %}
-      <a class="button" href="{{ row.url }}" target="_blank" rel="noopener" data-out>GitHub <span aria-hidden="true">↗</span></a>
+      <a class="button" href="{{ row.url }}" target="_blank" rel="noopener" data-out>{{ icon("external") }}GitHub</a>
       {% endif %}
       {% if row.can_track %}
       <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
         <input type="hidden" name="followed" value="1">
-        <button type="submit" title="Keep it on your list as one you watch, without telling GitHub anything">Watch</button>
+        <button type="submit" title="Keep it on your list as one you watch, without telling GitHub anything">{{ icon("binoculars") }}Watch</button>
       </form>
       {% endif %}
       {% if row.can_request %}
       <form method="post" action="/mentions/{{ row.id }}/request-review" data-async data-syncs>
-        <button type="submit" title="Ask GitHub to add you as a reviewer. The author can see that, and it joins your list.">I'll review</button>
+        <button type="submit" title="Ask GitHub to add you as a reviewer. The author can see that, and it joins your list.">{{ icon("hand") }}I'll review</button>
       </form>
       {% endif %}
       {% if row.followed and (row.in_list or row.pending == "followed") %}
       <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
         <input type="hidden" name="followed" value="0">
-        <button type="submit" class="quiet" title="Stop watching it. It stays on your list only if something else puts it there.">Stop watching</button>
+        <button type="submit" class="quiet" title="Stop watching it. It stays on your list only if something else puts it there.">{{ icon("binoculars-off", row.id) }}Stop watching</button>
       </form>
       {% endif %}
       {% if row.id in requested %}
       <form method="post" action="/mentions/{{ row.id }}/withdraw" data-async data-syncs>
-        <button type="submit" class="quiet" title="Take back the request for your review that you made here">Won't review</button>
+        <button type="submit" class="quiet" title="Take back the request for your review that you made here">{{ icon("hand-off", row.id) }}Won't review</button>
       </form>
       {% endif %}
     </div>

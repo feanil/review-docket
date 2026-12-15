@@ -59,10 +59,20 @@
 </details>
 {%- endmacro %}
 
-{# Small pictures for the buttons that have no words, and the mark on a heading whose explanation shows when the
-   pointer rests on it ("about"). Each takes the colour of what it is in. #}
-{% macro icon(name) -%}
+{# Small pictures for the buttons that have no words, the ones in the list of mentions that lead with one, and the
+   mark on a heading whose explanation shows when the pointer rests on it ("about"). Each takes the color of what it
+   is in.
+
+   A picture struck through ("-off", but for the eye, which is drawn with its gaps) is the picture under a mask
+   that clears a band either side of the stroke across it, so that the stroke stands apart from the lines it
+   crosses on any background. The mask is named for `key`, which no other picture of the same name on the page may
+   share: the row's id, say. #}
+{% macro icon(name, key="") -%}
+{%- set struck = name in ("binoculars-off", "hand-off") -%}
 <svg class="icon icon-{{ name }}" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{%- if struck -%}
+<mask id="struck-{{ name }}-{{ key }}" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff" stroke="none"/><path d="M2 2l12 12" stroke="#000" stroke-width="3.6"/></mask><g mask="url(#struck-{{ name }}-{{ key }})">
+{%- endif -%}
 {%- if name == "pin" -%}
 <g transform="rotate(40 8 8)"><path class="icon-body" d="M6.25 2v4.5L4 10h8L9.75 6.5V2z"/><path d="M5 2h6M8 10v4.75"/></g>
 {%- elif name == "snooze" -%}
@@ -82,10 +92,21 @@
 <path d="M4.5 6 8 2.5 11.5 6M4.5 10 8 13.5 11.5 10"/>
 {%- elif name == "collapse-all" -%}
 <path d="M4.5 2.5 8 6 11.5 2.5M4.5 13.5 8 10 11.5 13.5"/>
-{#- Binoculars, for a pull request you only watch: two lenses, the barrels above them, and the bridge between. The
-    lenses, which the eye takes for the whole, sit a little above the middle, so that it looks level with words. -#}
-{%- elif name == "binoculars" -%}
+{#- Binoculars, for a pull request you only watch, and on Watch: two lenses, the barrels above them, and the bridge
+    between. The lenses, which the eye takes for the whole, sit a little above the middle, so that it looks level
+    with words. Struck through, on Stop watching. -#}
+{%- elif name in ("binoculars", "binoculars-off") -%}
 <circle cx="4.25" cy="9.25" r="2.75"/><circle cx="11.75" cy="9.25" r="2.75"/><path d="M1.6 8.7 3.1 2.75h2.5L7 8.6M14.4 8.7 12.9 2.75h-2.5L9 8.6M6.3 5.75h3.4"/>
+{#- A raised hand, on I'll review, as a hand goes up to take something on: three fingers and a thumb, over the
+    palm. Struck through, on Won't review. -#}
+{%- elif name in ("hand", "hand-off") -%}
+<path d="M13 9.25V4.75a1.25 1.25 0 0 0-2.5 0V7.5V3.25a1.25 1.25 0 0 0-2.5 0V7.5V4.25a1.25 1.25 0 0 0-2.5 0V10L4.15 8.65a1.15 1.15 0 0 0-1.65 1.6L5.25 13.2A4 4 0 0 0 8.35 14.75h1.15a3.5 3.5 0 0 0 3.5-3.5z"/>
+{#- An arrow pointing into a list, on Show in list. -#}
+{%- elif name == "in-list" -%}
+<path d="M7 4h6.5M7 8h6.5M7 12h6.5M1.75 8h3.25M3.5 6.25 5.25 8 3.5 9.75"/>
+{#- A box with an arrow leaving it, for a link out of the app: GitHub, in the list of mentions. -#}
+{%- elif name == "external" -%}
+<path d="M9.5 2.5h4v4M13.5 2.5 7.75 8.25M12 9.25v3.25a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.25"/>
 {#- An at sign, for the list of mentions of you. -#}
 {%- elif name == "mention" -%}
 <circle cx="8" cy="8" r="2.5"/><path d="M10.5 5.5V9a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.14 4.6"/>
@@ -108,6 +129,9 @@
 <circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/>
 {%- elif name == "issue-closed" -%}
 <circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.25 7.25 10 10.5 6.25"/>
+{%- endif -%}
+{%- if struck -%}
+</g><path d="M2 2l12 12"/>
 {%- endif -%}
 </svg>
 {%- endmacro %}

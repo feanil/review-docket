@@ -643,7 +643,11 @@ a.mention-title:hover { text-decoration: underline; }
 .mention-pending { margin-top: 0.35rem; font-size: 0.93rem; color: var(--ink-2); }
 .mention-acts { display: flex; flex-direction: column; align-items: stretch; gap: 0.35rem; }
 .mention-acts form { display: contents; }
-.mention-acts .button, .mention-acts button { white-space: nowrap; text-align: center; font-size: 0.93rem; }
+/* Each button leads with its picture, and its words start at the left, so the pictures line up down the column. */
+.mention-acts .button, .mention-acts button {
+  display: flex; align-items: center; gap: 0.4rem; white-space: nowrap; text-align: left; font-size: 0.93rem;
+}
+.mention-acts .icon { width: 14px; height: 14px; }
 
 /* --------------------------------------------------------------- history */
 
