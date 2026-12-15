@@ -404,7 +404,7 @@ def _joined(item: Listed, viewer: str, floor: str | None, now: str) -> Move:
     if "authored" in reasons:
         return move("you", row["created_at"], "you opened it")
     if "followed" in reasons:
-        return move("you", None, "you tracked it by hand")
+        return move("you", None, "you chose to watch it")
     if "engaged" in reasons:
         mine = [event for event in item.events if event.kind in ACTS and event.who == viewer.lower()]
         if mine:
@@ -453,7 +453,7 @@ def _ended(
         words = f"{_who(withdrawn[-1].actor, viewer)} withdrew the request for your review"
         return Move("left", _when(withdrawn[-1].at, floor, now), from_lane, None, "github", words, words)
     if "followed" in json.loads(before["reasons"] or "[]") and not still_followed:
-        return Move("left", now, from_lane, None, "you", "you stopped tracking it", "you stopped tracking it")
+        return Move("left", now, from_lane, None, "you", "you stopped watching it", "you stopped watching it")
     return Move("left", now, from_lane, None)
 
 

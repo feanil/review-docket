@@ -189,7 +189,7 @@ class Syncer:
         for batch in _chunks(wanted, LOOKUP_BATCH):
             refs = [(*repo.split("/", 1), number) for repo, number in batch]
             result = self.gh.query(queries.issue_or_pr_lookup(refs))
-            self._note_errors(result.errors, "pull requests you track by hand")
+            self._note_errors(result.errors, "pull requests you chose to watch")
             for index in range(len(batch)):
                 node = (result.data.get(f"r{index}") or {}).get("issueOrPullRequest")
                 if node and node.get("__typename") == "PullRequest" and node.get("prState") == "OPEN":

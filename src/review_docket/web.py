@@ -1020,7 +1020,7 @@ def create_app(
         followed = (await _form(request)).get("followed", "1") == "1"
         row = open_pull(thread_id) if followed else mention_thread(thread_id)
         if row is None:
-            return PlainTextResponse("Only an open pull request can be tracked.", status_code=404)
+            return PlainTextResponse("Only an open pull request can be watched.", status_code=404)
         store.set_followed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), followed=followed)
         manager.start(again=True)
         return _done(request)
@@ -1039,7 +1039,7 @@ def create_app(
         finally:
             conn.close()
         if row is None or followed and row["state"] != "OPEN":
-            return PlainTextResponse("Only an open pull request can be tracked.", status_code=404)
+            return PlainTextResponse("Only an open pull request can be watched.", status_code=404)
         store.set_followed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), followed=followed)
         manager.start(again=True)
         return _done(request)

@@ -68,7 +68,7 @@ KEPT_BY = (
 # reviewing, with Watch instead of reviewing, says so before any of them.
 STEPPED_BACK_WORDS = "You stepped back from reviewing it."
 WATCHED_BY = (
-    ("followed", "You track it by hand, from the list of mentions."),
+    ("followed", "You chose to watch it, from the list of mentions."),
     ("watched_repo", "You watch its repository."),
     ("watched_epic", "You watch an epic it is under."),
 )
@@ -848,7 +848,7 @@ def build_detail(
         threads=threads,
         events=events,
         tracked_because=[
-            "tracked by hand" if reason == "followed" else reason for reason in json.loads(row["tracked_because"] or "[]")
+            "watched by hand" if reason == "followed" else reason for reason in json.loads(row["tracked_because"] or "[]")
         ],
         sessions=[describe(session, now, in_terminal=session.id in in_terminal) for session in sessions.get(pr_id, ())],
         launch=launch_options(config),

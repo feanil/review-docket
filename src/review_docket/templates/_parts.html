@@ -11,10 +11,10 @@
 
 {# A row's lane marker, as the button that moves it to another lane: it opens the list of lanes, hung from
    its left. The lane it is in is marked and not offered. Snoozed is left to the snooze button. A lane you
-   chose can be handed back to the rules. A pull request you track by hand, from the list of mentions, can be
+   chose can be handed back to the rules. A pull request you chose to watch, from the list of mentions, can be
    taken off it here: it goes at once, with a way to undo that, unless something else keeps it on your list. Where
    your review was asked of you by name, not of a team you are in, you can watch it instead: that takes you off its
-   reviewers on GitHub and keeps it on your list, tracked by hand, with a way to undo that too. "m" opens the list
+   reviewers on GitHub and keeps it on your list as one you watch, with a way to undo that too. "m" opens the list
    for the selected row. #}
 {% macro move_menu(row) -%}
 {% set here = lane_titles[row.lane] %}
@@ -39,7 +39,7 @@
     {% endif %}
     <p class="move-note">A lane you choose holds until someone next acts on the pull request.</p>
     {% if row.can_step_back %}
-    {# Its Undo sends this back with each "1" a "0": your review asked for again, and tracking by hand stopped, but
+    {# Its Undo sends this back with each "1" a "0": your review asked for again, and watching it stopped, but
        only where this began it. #}
     <form method="post" action="/pr/{{ row.id }}/watch-instead" data-async data-syncs data-undo="Took you off the reviewers of {{ 'a sensitive pull request' if row.hidden else row.ref }}. You watch it now.">
       <input type="hidden" name="watching" value="1">
@@ -49,9 +49,9 @@
     <p class="move-note">Takes you off its reviewers on GitHub. It stays on your list, under Watching.</p>
     {% endif %}
     {% if row.followed %}
-    <form method="post" action="/pr/{{ row.id }}/track" data-async data-syncs{% if not row.kept_by %} data-undo="Stopped tracking {{ 'a sensitive pull request' if row.hidden else row.ref }}."{% endif %}>
+    <form method="post" action="/pr/{{ row.id }}/track" data-async data-syncs{% if not row.kept_by %} data-undo="Stopped watching {{ 'a sensitive pull request' if row.hidden else row.ref }}."{% endif %}>
       <input type="hidden" name="followed" value="0">
-      <button type="submit" class="choice choice-more" title="{% if row.kept_by %}Stop tracking it by hand. It stays on your list: {{ row.kept_by }}.{% else %}Take it off your list. You tracked it by hand, and nothing else puts it there.{% endif %}">Stop tracking{% if row.kept_by %} by hand{% endif %}</button>
+      <button type="submit" class="choice choice-more" title="{% if row.kept_by %}Stop watching it. It stays on your list: {{ row.kept_by }}.{% else %}Take it off your list. You chose to watch it, and nothing else puts it there.{% endif %}">Stop watching</button>
     </form>
     {% if row.kept_by %}<p class="move-note">It stays on your list: {{ row.kept_by }}.</p>{% endif %}
     {% endif %}

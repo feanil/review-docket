@@ -193,18 +193,18 @@ with its marker; the lane it is in is marked "where it is". Choose one and the r
 there. Snoozed is not in the list: the snooze button is that. A lane you choose holds until someone next acts on the pull request, and while it
 does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
 
-**To take off a pull request you track by hand** (with Track, from the list of mentions),
-choose **Stop tracking** at the foot of the same list. The row goes at once, and the notice
+**To take off a pull request you chose to watch** (with Watch, from the list of mentions),
+choose **Stop watching** at the foot of the same list. The row goes at once, and the notice
 under the top bar offers **Undo** for a few seconds. If something else also puts the pull request on
-your list (you have commented on it, say), the list says so, offers **Stop tracking by
-hand**, and the row stays. A pull request on your list only because you watch its
+your list (you have commented on it, say), the list says so under **Stop watching**, and the
+row stays. A pull request on your list only because you watch its
 repository or epic is taken off in the configuration file, not here.
 
 **To watch a pull request instead of reviewing it**, when someone asked for your review
 and others have the review in hand, choose **Watch instead of reviewing** at the foot of
 the same list. It takes you off the pull request's reviewers on GitHub, as the Reviewers
 box on its page would, so everyone on the pull request can see that you did. The pull
-request stays on your list, tracked by hand, as one you watch: the row has binoculars at
+request stays on your list as one you watch: the row has binoculars at
 once, and the notice under the top bar offers **Undo** for a few seconds, which asks GitHub
 for your review again. It stays one you watch until someone asks for your review again,
 or you review it after all. The list offers this only when your review was asked of you
@@ -214,7 +214,7 @@ pull requests in that repository, say), the notice says why, and nothing changes
 
 **Binoculars before a row's sentence** mean you only watch it: you are neither its author
 nor one of its reviewers, and it is on your list because you stepped back from reviewing
-it, track it by hand, or watch its repository or an epic it is under. Rest the pointer on
+it, chose to watch it from the list of mentions, or watch its repository or an epic it is under. Rest the pointer on
 them to see which. They are there
 whatever the sentence says, so a lane can be scanned for them, and the rail's **Watching**,
 under "Your part", lists just those rows.
@@ -257,10 +257,11 @@ out, so a reply that quotes an old mention does not count it again.
 
 **An open pull request that is not on your list** has two more buttons:
 
-- **Track** follows it on your list without telling GitHub anything. It joins the list
-  with a sync that starts at once, in whatever lane the rules give a pull request you
-  watch, and stays while it is open. **Stop tracking**, on its row in the list of mentions
-  or in its lane marker's list, takes it off again, unless something else puts it there.
+- **Watch** keeps it on your list, as one you watch, without telling GitHub anything. It
+  joins the list with a sync that starts at once, in whatever lane the rules give a pull
+  request you watch, and stays while it is open. **Stop watching**, on its row in the list
+  of mentions or in its lane marker's list, takes it off again, unless something else puts
+  it there.
 - **I'll review** asks GitHub to add you as a reviewer, as the Reviewers box on its
   page would. The author can see that you did, and it joins your list as a request for
   your review. It is offered only where you may ask for reviews (triage access or more),
@@ -401,7 +402,7 @@ That row keeps the status the rules give it, such as "Your draft. It is not in r
 
 - **Tracked pull requests**: open ones where a review is requested from you or a team you
   are on, ones you have reviewed or commented on, ones you wrote, everything in the
-  repositories and epics you watch, and the ones you chose to track from the list of
+  repositories and epics you watch, and the ones you chose to watch from the list of
   mentions.
 - **Epics**: an epic is any issue that has sub-issues, whatever its labels. A pull request
   belongs to an epic when an issue it is linked to sits under that epic. Formal links

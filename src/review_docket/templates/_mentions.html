@@ -3,7 +3,7 @@
 
    A pull request on your list is shown there ("Show in list") and opened, and a link to the comment opens its
    GitHub panel at that comment. Anything else opens on GitHub: in your usual browser, from the desktop window. An
-   open pull request that is not on your list can be tracked by hand, or you can ask to review it. #}
+   open pull request that is not on your list can be watched, or you can ask to review it. #}
 {% from "_parts.html" import icon %}
 {% set state_words = {
   "pr-open": "Open pull request", "pr-draft": "Draft pull request", "pr-merged": "Merged pull request",
@@ -44,7 +44,7 @@
       </a>
       {% endif %}
       {% if row.pending == "followed" %}
-      <p class="mention-pending" role="status">Tracking it. It joins your list once the sync under way is done.</p>
+      <p class="mention-pending" role="status">Watching it. It joins your list once the sync under way is done.</p>
       {% elif row.pending == "requested" %}
       <p class="mention-pending" role="status">GitHub has you as a reviewer now. It joins your list once the sync under way is done.</p>
       {% endif %}
@@ -58,7 +58,7 @@
       {% if row.can_track %}
       <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
         <input type="hidden" name="followed" value="1">
-        <button type="submit" title="Follow it in your list, without telling GitHub anything">Track</button>
+        <button type="submit" title="Keep it on your list as one you watch, without telling GitHub anything">Watch</button>
       </form>
       {% endif %}
       {% if row.can_request %}
@@ -69,7 +69,7 @@
       {% if row.followed and (row.in_list or row.pending == "followed") %}
       <form method="post" action="/mentions/{{ row.id }}/track" data-async data-syncs>
         <input type="hidden" name="followed" value="0">
-        <button type="submit" class="quiet" title="Stop tracking it by hand. It stays on your list only if something else puts it there.">Stop tracking</button>
+        <button type="submit" class="quiet" title="Stop watching it. It stays on your list only if something else puts it there.">Stop watching</button>
       </form>
       {% endif %}
       {% if row.id in requested %}

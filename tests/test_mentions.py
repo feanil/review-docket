@@ -300,12 +300,12 @@ def test_the_list_says_what_each_one_is_and_offers_what_fits(tmp_path):
     assert order == sorted(order)                      # the newest mention first
 
     tracked = row_of(html, "PR1")
-    assert 'href="/pr/PR1" data-show-in-list' in tracked and "data-comment" in tracked and "Track" not in tracked
+    assert 'href="/pr/PR1" data-show-in-list' in tracked and "data-comment" in tracked and ">Watch</button>" not in tracked
 
     open_one = row_of(html, "PR2")
     assert 'data-out title="Open it on GitHub">Pull request 2</a>' in open_one
     assert "/mentions/PR2/track" in open_one and "/mentions/PR2/request-review" in open_one
-    assert ">Track</button>" in open_one and ">I'll review</button>" in open_one
+    assert ">Watch</button>" in open_one and ">I'll review</button>" in open_one
     assert "if a &lt; b &amp; alert(1) holds?" in open_one and "<script>" not in open_one
     assert "<strong>@me</strong>" in open_one and "@carol in a comment" in open_one
 
@@ -336,7 +336,7 @@ def test_tracking_one_by_hand_starts_a_sync_and_can_be_taken_back(tmp_path):
     store = StateStore(config.state_dir, config.local_state_dir)
     assert store.followed() == [(CORE, 2)] and started == [True]      # behind any sync under way
     row = row_of(client.get("/mentions?partial=1").text, "PR2")
-    assert "Tracking it. It joins your list" in row and "Stop tracking" in row and "request-review" not in row
+    assert "Watching it. It joins your list" in row and ">Stop watching</button>" in row and "request-review" not in row
 
     client.post("/mentions/PR2/track", data={"followed": "0"}, headers=FETCH)
     assert store.followed() == [] and len(started) == 2
@@ -418,11 +418,11 @@ def test_a_row_tracked_by_hand_says_so_and_its_lane_marker_can_take_it_off_at_on
     client, config, _, started = an_app(tmp_path, followed=[(6, ())])
     page = client.get("/").text
     row = board_row(page, "PR6")
-    assert '<p class="reason"><span class="watching" role="img" aria-label="Watching" title="Watching. You track it by hand' in row
-    assert 'action="/pr/PR6/track" data-async data-syncs data-undo="Stopped tracking openedx/openedx-core#6."' in row
-    assert ">Stop tracking</button>" in row and "It stays on your list" not in row
+    assert '<p class="reason"><span class="watching" role="img" aria-label="Watching" title="Watching. You chose to watch it' in row
+    assert 'action="/pr/PR6/track" data-async data-syncs data-undo="Stopped watching openedx/openedx-core#6."' in row
+    assert ">Stop watching</button>" in row and "It stays on your list" not in row
     assert 'class="watching"' not in board_row(page, "PR1") and "/pr/PR1/track" not in board_row(page, "PR1")
-    assert "tracked by hand" in client.get("/pr/PR6?partial=1").text      # in the details' "Tracked because"
+    assert "watched by hand" in client.get("/pr/PR6?partial=1").text      # in the details' "Tracked because"
 
     assert client.post("/pr/PR6/track", data={"followed": "0"}, headers=FETCH).status_code == 204
     assert StateStore(config.state_dir, config.local_state_dir).followed() == [] and started == [True]
@@ -437,7 +437,7 @@ def test_a_row_tracked_by_hand_says_so_and_its_lane_marker_can_take_it_off_at_on
 def test_a_row_something_else_keeps_says_so_and_stays(tmp_path):
     client, *_ = an_app(tmp_path, followed=[(7, ("commenter:@me",))])
     row = board_row(client.get("/").text, "PR7")
-    assert ">Stop tracking by hand</button>" in row and "data-undo" not in row
+    assert ">Stop watching</button>" in row and "data-undo" not in row
     assert "It stays on your list: you have reviewed or commented on it." in row
 
     client.post("/pr/PR7/track", data={"followed": "0"}, headers=FETCH)
@@ -456,13 +456,13 @@ def test_the_list_of_mentions_agrees_that_a_row_you_stopped_tracking_has_gone(tm
 def test_a_row_you_only_watch_has_binoculars_before_its_sentence_and_says_why(tmp_path):
     client, *_ = an_app(tmp_path, followed=[(6, ())], track={"watch_repos": ["openedx/watched"]})
     page = client.get("/").text
-    assert 'title="Watching. You track it by hand, from the list of mentions."' in board_row(page, "PR6")
+    assert 'title="Watching. You chose to watch it, from the list of mentions."' in board_row(page, "PR6")
     assert "icon-binoculars" in board_row(page, "PR6") and "icon-binoculars" not in board_row(page, "PR1")
     # The binoculars say you only watch it, so its sentence does not say so again.
     assert "</span>Open, but no reviewer has been asked.</p>" in board_row(page, "PR6") and "follow" not in board_row(page, "PR6").split('class="reason"')[1].split("</p>")[0].split("</span>")[-1]
     # The details say so too, and so does the status the desktop window's strip shows.
     assert 'class="standing-reason"><span class="watching"' in client.get("/pr/PR6?partial=1").text
-    assert client.get("/pr/PR6/status").json()["watching"] == "You track it by hand, from the list of mentions."
+    assert client.get("/pr/PR6/status").json()["watching"] == "You chose to watch it, from the list of mentions."
     assert client.get("/pr/PR1/status").json()["watching"] == ""
 
 
@@ -508,7 +508,7 @@ def test_a_review_asked_of_you_by_name_can_be_watched_instead_and_taken_back(tmp
     # One you watch at once, before the sync brings word from GitHub, and nothing else keeps it on your list.
     row = board_row(client.get("/").text, "PR9")
     assert 'title="Watching. You stepped back from reviewing it."' in row and "Open, but no reviewer has been asked." in row
-    assert "watch-instead" not in row and ">Stop tracking</button>" in row
+    assert "watch-instead" not in row and ">Stop watching</button>" in row
     assert client.get("/pr/PR9/status").json()["watching"] == "You stepped back from reviewing it."
 
     # Undo: the same form, the other way round. GitHub asks for your review again, and tracking by hand stops.
