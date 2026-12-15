@@ -806,8 +806,10 @@ def build_history(
         groups = [Group(None, tuple(shown[pr_id] for pr_id in found))]
         empty = f"Nothing has moved {when}." if is_today else f"Nothing moved {when}."
     elif ended in ENDINGS:
-        groups = [Group(None, tuple(shown[pr_id] for pr_id in found if ended_with[pr_id] == ended))]
-        empty = f"Nothing was {ENDING_WORDS[ended]} {when}."
+        # Headed with what it shows, as a lane's are: "Merged today".
+        words = ENDING_WORDS[ended]
+        groups = [Group(f"{words[0].upper()}{words[1:]} {when}", tuple(shown[pr_id] for pr_id in found if ended_with[pr_id] == ended))]
+        empty = f"Nothing was {words} {when}."
     else:
         title = LANE_TITLES[ended]
         groups = [

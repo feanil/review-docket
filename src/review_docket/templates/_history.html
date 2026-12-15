@@ -69,15 +69,15 @@
 {%- endmacro %}
 
 {# A count at the head of the day, as the link that shows only what it counts. Its marker and number are enough to
-   tell it by, so its name is shown only once it is chosen; until then the name is there for a screen reader, and the
-   pointer has it in words. Everything has no marker, so its name is always shown. #}
+   tell it by, so its name is not shown, chosen or not: it is there for a screen reader, the pointer has it in words,
+   and what is shown under a chosen count is headed with it. Everything has no marker, so its name is shown. #}
 {% macro chip(c) -%}
 <a class="history-chip{% if c.on %} is-on{% endif %}{% if not c.changed and (c.start is not none or not c.end) %} is-quiet{% endif %}"
    href="{{ c.href }}" data-history-go="{{ c.key or 'everything' }}" title="{{ c.words }}"{% if c.on %} aria-current="true"{% endif %}>
   {%- if c.key in ("merged", "closed") %}<span class="thread-state state-pr-{{ c.key }}" aria-hidden="true">{{ icon("pr-" ~ c.key) }}</span>
   {%- elif c.key == "dropped" %}<span class="court court-untracked" aria-hidden="true"></span>
   {%- elif c.key %}<span class="court court-{{ c.key }}" aria-hidden="true"></span>{% endif %}
-  <span class="history-chip-name{% if c.key and not c.on %} visually-hidden{% endif %}">{{ c.title }}</span>
+  <span class="history-chip-name{% if c.key %} visually-hidden{% endif %}">{{ c.title }}</span>
   <b>{% if c.changed %}{{ c.start }} → {{ c.end }}{% else %}{{ c.end }}{% endif %}</b>
 </a>
 {%- endmacro %}

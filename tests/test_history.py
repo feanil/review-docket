@@ -198,6 +198,7 @@ def test_moves_are_written_down_with_who_did_what_and_when(tmp_path):
     assert (gone.ref, gone.marker, gone.in_list, gone.href) == (f"{CORE}#2", "merged", False, f"https://github.com/{CORE}/pull/2")
     assert gone.moves[0].what == (("Merged", True), (" by @bob", False)) and gone.moves[0].then == "left your list"
     assert counts(page)["not_started"] == (1, 0) and {chip.key: chip.end for chip in page.endings}["merged"] == 1
+    assert world.page(ended="merged").groups[0].title == "Merged today"
 
     page = world.page(day=day_of("01-04 00:00"))
     assert page.title == "Yesterday, Friday, January 4" and not page.today
@@ -425,8 +426,9 @@ def test_a_day_counts_each_lane_as_it_began_and_ended_and_each_count_shows_what_
     assert mine.later.href == "/history?ended=your_turn"
     assert chips["your_turn"].words == "Your turn: 4 as the day began, 3 as it ended"
 
-    assert [pr.id for pr in prs(page("merged"))] == ["C"]
-    assert [pr.id for pr in prs(page("closed"))] == ["F"]
+    # How the day took pull requests off your list shows them under a line that says so.
+    assert [(group.title, [pr.id for pr in group.prs]) for group in page("merged").groups] == [("Merged that day", ["C"])]
+    assert [(group.title, [pr.id for pr in group.prs]) for group in page("closed").groups] == [("Closed that day", ["F"])]
     # G went into Blocked and out again: it ended the day elsewhere.
     blocked = page("blocked")
     assert blocked.groups == () and blocked.empty == "Nothing moved into or out of Blocked that day."
@@ -440,10 +442,10 @@ def test_a_day_counts_each_lane_as_it_began_and_ended_and_each_count_shows_what_
     chip = html.split('data-history-go="your_turn"')[1].split("</a>")[0]
     assert 'aria-current="true"' in chip and "<b>4 → 3</b>" in chip and 'href="/history?day=2030-01-10"' in html
     assert "<b>0</b>" in html.split('data-history-go="ready"')[1].split("</a>")[0]
-    # Only the chosen count, and Everything, show their names. The others keep theirs for a screen reader.
+    # Only Everything shows its name. The others, the chosen one too, keep theirs for a screen reader.
     def name(key):
         return html.split(f'data-history-go="{key}"')[1].split('<span class="history-chip-name')[1].split("</span>")[0]
-    assert name("your_turn") == '">Your turn' and name("everything") == '">Everything'
+    assert name("everything") == '">Everything' and name("your_turn") == ' visually-hidden">Your turn'
     assert name("ready") == ' visually-hidden">Ready to merge' and name("merged") == ' visually-hidden">Merged'
     assert "Ended the day in Your turn" in html and "so far" not in html
     assert 'data-history-go="later"' in html and 'data-history-go="earlier"' not in html
