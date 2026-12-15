@@ -74,7 +74,7 @@
       {% endif %}
       {% if row.id in requested %}
       <form method="post" action="/mentions/{{ row.id }}/withdraw" data-async data-syncs>
-        <button type="submit" class="quiet" title="Take back the request for your review that you made here">Withdraw request</button>
+        <button type="submit" class="quiet" title="Take back the request for your review that you made here">Won't review</button>
       </form>
       {% endif %}
     </div>

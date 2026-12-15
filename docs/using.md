@@ -265,8 +265,8 @@ out, so a reply that quotes an old mention does not count it again.
 - **I'll review** asks GitHub to add you as a reviewer, as the Reviewers box on its
   page would. The author can see that you did, and it joins your list as a request for
   your review. It is offered only where you may ask for reviews (triage access or more),
-  and not on your own pull requests. While the app runs, the row offers **Withdraw
-  request** to take it back.
+  and not on your own pull requests. While the app runs, the row offers **Won't
+  review** to take it back.
 
 Each sync looks for mentions with one search: you, and your teams, with `OR`. A search can
 only say that a thread changed lately, not when it mentioned you, so the app reads the

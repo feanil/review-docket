@@ -349,7 +349,7 @@ def test_asking_for_your_review_tells_github_and_can_be_taken_back(tmp_path):
     assert client.post("/mentions/PR2/request-review", headers=FETCH).status_code == 204
     assert github.review_requests == [("PR2", "U_me")] and started == [True]
     row = row_of(client.get("/mentions?partial=1").text, "PR2")
-    assert "GitHub has you as a reviewer now" in row and "/mentions/PR2/withdraw" in row
+    assert "GitHub has you as a reviewer now" in row and "/mentions/PR2/withdraw" in row and ">Won't review</button>" in row
 
     assert client.post("/mentions/PR2/withdraw", headers=FETCH).status_code == 204
     assert github.rest_calls == [("DELETE", "/repos/openedx/openedx-core/pulls/2/requested_reviewers", {"reviewers": ["me"]})]
