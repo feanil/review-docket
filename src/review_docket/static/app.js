@@ -851,7 +851,8 @@
   const historyItems = () => [...historyList.querySelectorAll(".history-pr")];
 
   // Draw History afresh. `again` keeps your place: how far down it is scrolled, the pull request you were on (by
-  // its place, since one pull request can be under several days), and the keyboard there.
+  // its place, since one pull request can be under several days), the keyboard there, and the moves you opened out
+  // between a pull request's first and last of the day. Opened afresh, they are all folded again.
   async function loadHistory(again = false) {
     if (!historyDialog) return;
     const mine = ++historyAsked;
@@ -866,9 +867,13 @@
       return;
     }
     if (mine !== historyAsked) return;
+    const opened = new Set([...historyList.querySelectorAll("details[data-moves][open]")].map((d) => d.dataset.moves));
     // The fragment is rendered by this app's own server, which escapes everything in it.
     historyList.innerHTML = html;
     if (again) {
+      for (const details of historyList.querySelectorAll("details[data-moves]")) {
+        details.open = opened.has(details.dataset.moves);
+      }
       historyList.scrollTop = place;
       const items = historyItems();
       historyCursor(items[Math.min(Math.max(was, 0), items.length - 1)], focused, false);

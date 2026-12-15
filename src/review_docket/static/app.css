@@ -664,7 +664,8 @@ a.mention-title:hover { text-decoration: underline; }
 .history-pr.is-cursor { background: var(--iris-wash); box-shadow: -1.1rem 0 0 var(--iris-wash), 1.1rem 0 0 var(--iris-wash); }
 .history-mark { display: inline-flex; margin-top: 0.2rem; }
 .history-mark .thread-state { margin-top: 0; }
-.history-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.5rem; }
+/* Its title on a line of its own, and under it the repository and number. */
+.history-headline { display: flex; flex-direction: column; align-items: flex-start; gap: 0.05rem; }
 .history-headline .ref { color: var(--ink-2); font-size: 0.93rem; }
 .history-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 a.history-title:hover { text-decoration: underline; }
@@ -676,6 +677,13 @@ a.history-title:hover { text-decoration: underline; }
 }
 .history-moves time { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .history-moves strong { color: var(--ink); font-weight: 650; }
+/* What happened between the day's first and last move, folded away under the words, in line with them. */
+.history-moves li.history-between { display: block; }
+.history-between > details > summary {
+  width: fit-content; margin-left: 4.8rem;
+  cursor: pointer; color: var(--ink-3);
+}
+.history-between > details > summary:hover { color: var(--ink); }
 .history-reading { display: block; color: var(--ink-3); }
 .history-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
 .history-more { margin-top: 0.9rem; }

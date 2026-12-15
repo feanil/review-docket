@@ -359,6 +359,52 @@ def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(
     assert client.get("/history/NOPE/github").status_code == 404
 
 
+def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_the_rest_folded_between(tmp_path):
+    config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}}, base_dir=tmp_path)
+    conn = history.connect(config.history_db_path)
+    for pr_id, number in (("A", 1), ("B", 2), ("C", 3)):
+        conn.execute(
+            "INSERT INTO seen (pr_id, repo, number, title, url, state, lane, known_at) VALUES (?, ?, ?, ?, ?, 'listed', 'your_turn', ?)",
+            (pr_id, CORE, number, f"Pull request {number}", f"https://github.com/{CORE}/pull/{number}", stamp("01-01 00:00")),
+        )
+    # Close to noon UTC, so that every one falls on the same day wherever the machine running this is.
+    for pr_id, when, before, after, words in (
+        ("A", "01-02 12:00", "not_started", "their_turn", "first of A"),
+        ("C", "01-02 12:01", "not_started", "your_turn", "only one of C"),
+        ("B", "01-02 12:05", "not_started", "their_turn", "first of B"),
+        ("A", "01-02 12:10", "their_turn", "your_turn", "second of A"),
+        ("B", "01-02 12:15", "their_turn", "your_turn", "last of B"),
+        ("A", "01-02 12:20", "your_turn", "their_turn", "third of A"),
+        ("A", "01-02 12:30", "their_turn", "blocked", "last of A"),
+    ):
+        conn.execute(
+            "INSERT INTO moves (pr_id, at, noticed_at, kind, from_lane, to_lane, words) VALUES (?, ?, ?, 'moved', ?, ?, ?)",
+            (pr_id, stamp(when), stamp(when), before, after, words),
+        )
+    conn.commit()
+    conn.close()
+    manager = SyncManager(config, run=lambda full: SyncStats())
+    app = create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",),
+                     clock=lambda: at("01-02 12:45"))
+    part = TestClient(app).get("/history?partial=1").text
+
+    def item(pr_id):
+        return part.split(f'data-id="{pr_id}"')[1].split('<li class="history-pr"')[0]
+
+    a, b, c = item("A"), item("B"), item("C")
+    # The title comes first, on a line of its own, and the repository and number under it.
+    assert a.index(">Pull request 1</a>") < a.index(f'<span class="ref">{CORE}#1</span>')
+    # The first move and the last are out, and the two between are folded away under one line.
+    folded = a.split("<details")[1].split("</details>")[0]
+    assert 'data-moves="' in folded and '/A"' in folded and "<summary>2 more</summary>" in folded
+    assert "second of A" in folded and "third of A" in folded
+    assert "first of A" not in folded and "last of A" not in folded
+    assert a.index("first of A") < a.index("<details") < a.index("second of A") < a.index("third of A") < a.index("last of A")
+    # With two moves, or one, there is nothing between to fold.
+    assert "<details" not in b and b.index("first of B") < b.index("last of B")
+    assert "<details" not in c and c.count("only one of C") == 1
+
+
 def test_moving_a_row_by_hand_is_written_down_at_once(tmp_path):
     world = World(tmp_path)
     world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
