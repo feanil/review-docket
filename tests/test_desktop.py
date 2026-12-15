@@ -17,9 +17,10 @@ from review_docket.config import parse_config
 
 class Answer(http.server.BaseHTTPRequestHandler):
     body = b"{}"
+    code = 200
 
     def do_GET(self):  # noqa: N802 (http.server's naming)
-        self.send_response(200)
+        self.send_response(self.code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(self.body)
@@ -30,11 +31,11 @@ class Answer(http.server.BaseHTTPRequestHandler):
 
 @pytest.fixture
 def listening():
-    """Start a local server that answers every request with the given JSON, and return its port."""
+    """Start a local server that answers every request with the given JSON, and the given status, and return its port."""
     servers = []
 
-    def start(answer: dict) -> int:
-        handler = type("Handler", (Answer,), {"body": json.dumps(answer).encode()})
+    def start(answer: dict, code: int = 200) -> int:
+        handler = type("Handler", (Answer,), {"body": json.dumps(answer).encode(), "code": code})
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)     # see bar_page
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -1611,7 +1612,7 @@ def test_the_list_can_be_put_away_and_brought_back_and_is_on_show_whenever_the_w
     try:
         again.show()
         qt.processEvents()
-        # Nothing is beside the list when the window opens, so the list is on show, however it was left.
+        # The list is on show when the window opens, however it was left: the pull request from last time may be gone.
         assert not again.list.isHidden() and again.list_toggle.isChecked()
         again.show_row("PR1")
         again.toggle_list(False)
@@ -1621,6 +1622,196 @@ def test_the_list_can_be_put_away_and_brought_back_and_is_on_show_whenever_the_w
     finally:
         again.close()
         again.release()
+
+
+def standing() -> dict:
+    """What the server says of a pull request on the list, with a review for its Claude panel."""
+    return {"tracked": True, "lane": "their_turn", "lane_title": "Their turn", "reason": "Waiting on the author.",
+            "times": "2h", "said": "Waiting on someone else for 2 hours", "review": SESSION}
+
+
+def last_time(tmp_path, **beside) -> None:
+    """Write down what was beside the list when the window last closed, as the window would."""
+    (tmp_path / "desktop").mkdir(exist_ok=True)
+    (tmp_path / "desktop" / "window.json").write_text(json.dumps({"beside": beside}))
+
+
+def kept_beside(tmp_path):
+    return json.loads((tmp_path / "desktop" / "window.json").read_text()).get("beside")
+
+
+def reopened(window, monkeypatch) -> list:
+    """Have the window open last time's pull request again, and return a list that the server's answer is added to
+    once the window has taken it."""
+    answered = []
+    took = window._reopen_came
+    monkeypatch.setattr(window, "_reopen_came", lambda reply: (took(reply), answered.append(True)))
+    window.reopen()
+    return answered
+
+
+@needs_qt
+def test_the_pull_request_beside_the_list_when_the_window_closed_is_there_again_when_it_opens(qt, tmp_path, listening, monkeypatch):
+    from review_docket.desktop import DocketWindow
+
+    base = f"http://127.0.0.1:{listening(standing())}"
+    first = DocketWindow(base, tmp_path)
+    guard = offline(first)
+    first.resize(700, 500)
+    first.show_row("PR2")
+    first.show_row("PR1", "details")                # on show when the window closes, with its details in front
+    first.splitter.setSizes([250, 450])
+    first.show()
+    qt.processEvents()
+    kept_sizes = first.splitter.sizes()
+    first.close()
+    first.release()
+    del guard
+    # On this machine only, with the window's size: under the data directory, never in the shared store.
+    assert kept_beside(tmp_path) == {"row": "PR1", "tab": "details"}
+
+    again = DocketWindow(base, tmp_path)
+    guard = offline(again)
+    try:
+        again.show()
+        qt.processEvents()
+        answered = reopened(again, monkeypatch)
+        assert wait_for(lambda: answered)
+        assert again.row == "PR1" and again.tab() == "details" and again.current == "details:PR1"
+        assert list(again.panes) == ["details:PR1"]           # PR2's panes went with the last run, as they always have
+        assert not again.beside.isHidden() and not again.list.isHidden()
+        assert (again.width(), again.height()) == (700, 500) and again.splitter.sizes() == kept_sizes
+        assert again._told_panels == ["details"]              # the list was told, so its row is marked and selected
+        assert has_keyboard(again, again.list)                # the keyboard starts in the list, as it always has
+        assert wait_for(lambda: again.reason.text() == "Waiting on the author.")      # and the strip says where it stands
+
+        # Its Claude panel in front, the list put away: the review's terminal is back, by the server's word on which
+        # review it has, and not the offer to start one. The list is on show, with the divider where it was.
+        again.show_row("PR1", "claude")
+        again.list.setFocus()
+        again.toggle_list(False)
+        again.close()
+    finally:
+        again.release()
+        del guard
+    assert kept_beside(tmp_path) == {"row": "PR1", "tab": "claude"}
+
+    third = DocketWindow(base, tmp_path)
+    guard = offline(third)
+    try:
+        third.show()
+        qt.processEvents()
+        answered = reopened(third, monkeypatch)
+        assert wait_for(lambda: answered)
+        assert third.review["PR1"] == SESSION and third.current == CLAUDE and "claude-start:PR1" not in third.panes
+        assert third.view().url().toString() == f"{base}/session/{SESSION}/terminal?pr=PR1"
+        assert not third.list.isHidden() and third.list_toggle.isChecked() and third.splitter.sizes() == kept_sizes
+        assert has_keyboard(third, third.list)                # not taken by the terminal: you did not ask for it now
+    finally:
+        third.close()
+        third.release()
+        del guard
+
+
+@needs_qt
+def test_the_window_opens_with_the_list_alone_when_last_times_pull_request_has_left_the_list(qt, tmp_path, listening, monkeypatch):
+    from review_docket.desktop import DocketWindow
+
+    # Merged or closed since: the server says it is not on the list.
+    last_time(tmp_path, row="PR1", tab="claude")
+    gone = DocketWindow(f"http://127.0.0.1:{listening({'tracked': False}, 404)}", tmp_path)
+    try:
+        gone.show()
+        qt.processEvents()
+        answered = reopened(gone, monkeypatch)
+        assert wait_for(lambda: answered)
+        assert gone.beside.isHidden() and not gone.list.isHidden() and gone.row is None and gone.panes == {}
+        gone.close()
+    finally:
+        gone.release()
+    assert kept_beside(tmp_path) is None              # and so it is forgotten: the next time, the list alone as well
+
+    # A server that does not answer as it should, or at all: the list alone too.
+    for base in (f"http://127.0.0.1:{listening({'hello': 'world'})}", BASE):
+        last_time(tmp_path, row="PR1", tab="github")
+        window = DocketWindow(base, tmp_path)
+        try:
+            window.show()
+            answered = reopened(window, monkeypatch)
+            assert wait_for(lambda answered=answered: answered)
+            assert window.beside.isHidden() and window.row is None and window.panes == {}
+        finally:
+            window.release()
+
+
+@needs_qt
+def test_nothing_is_opened_again_the_first_time_or_over_what_you_chose_first(qt, tmp_path, listening, monkeypatch):
+    from review_docket.desktop import DocketWindow
+
+    base = f"http://127.0.0.1:{listening(standing())}"
+    # The first time the window opens there is nothing to open again, and the server is not asked.
+    first = DocketWindow(base, tmp_path)
+    try:
+        asked = []
+        monkeypatch.setattr(first.network, "get", asked.append)
+        first.show()
+        first.reopen()
+        assert asked == [] and first.beside.isHidden() and first.row is None
+        first.close()                                   # with nothing beside the list, nothing is written down for next time
+    finally:
+        first.release()
+    assert kept_beside(tmp_path) is None
+
+    # A pull request you open before the server answers stays on show.
+    last_time(tmp_path, row="PR1", tab="claude")
+    window = DocketWindow(base, tmp_path)
+    guard = offline(window)
+    try:
+        window.show()
+        answered = reopened(window, monkeypatch)
+        window.show_row("PR2", "details")
+        assert wait_for(lambda: answered)
+        assert window.row == "PR2" and window.tab() == "details" and "PR1" not in window.review
+        assert not any(view.property("row") == "PR1" for view in window.panes.values())
+    finally:
+        window.release()
+        del guard
+
+    # The window closed before the server answered: the one from last time is still the one to open next time.
+    last_time(tmp_path, row="PR1", tab="claude")
+    window = DocketWindow(base, tmp_path)
+    try:
+        window.show()
+        window.close()
+    finally:
+        window.release()
+    assert kept_beside(tmp_path) == {"row": "PR1", "tab": "claude"}
+
+    # A page that is no pull request's own is not opened again.
+    window = DocketWindow(base, tmp_path)
+    guard = offline(window)
+    try:
+        window.show()
+        window.show_other("https://example.invalid/docs")
+        window.close()
+    finally:
+        window.release()
+        del guard
+    assert kept_beside(tmp_path) is None
+
+
+@needs_qt
+def test_what_was_written_down_about_last_times_pull_request_is_taken_only_if_it_makes_sense(qt):
+    from review_docket.desktop import _kept_beside
+
+    assert _kept_beside({}) is None
+    assert _kept_beside({"beside": {"row": "PR1", "tab": "claude"}}) == ("PR1", "claude")
+    # A panel that is not one of today's is taken for the first.
+    assert _kept_beside({"beside": {"row": "PR1", "tab": "wiki"}}) == ("PR1", "github")
+    assert _kept_beside({"beside": {"row": "PR1", "tab": ["claude"]}}) == ("PR1", "github")
+    assert _kept_beside({"beside": {"row": "PR1"}}) == ("PR1", "github")
+    for damaged in ("PR1", ["PR1"], {"row": 5}, {"row": ""}, {"row": "P" * 301}, {"tab": "claude"}, None):
+        assert _kept_beside({"beside": damaged}) is None, damaged
 
 
 @needs_qt

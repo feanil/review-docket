@@ -2,15 +2,21 @@
 
 ## The desktop window
 
-`review-docket app` opens Review Docket as a window of its own. It opens with the list
-alone; choose a row's title (or press `Enter` on the row) and that pull request opens on the
-right, and its row is selected. Drag the divider to give either side more room; the window
-remembers its size and the divider's place. The list keeps the width you left it at, so if
-the window opens narrower than it was then (put back from maximized, say, or narrowed while
-the list had it to itself), the first pull request you open widens it again, as far as the
-screen allows, to give the panels their room. A maximized or full-screen window is left as
-it is. Close the last pull request on the right (Ctrl+W) and the list has the window to
-itself again.
+`review-docket app` opens Review Docket as a window of its own. Choose a row's title (or
+press `Enter` on the row) and that pull request opens on the right, and its row is selected.
+Drag the divider to give either side more room; the window remembers its size and the
+divider's place. The list keeps the width you left it at, so if the window opens narrower
+than it was then (put back from maximized, say, or narrowed while the list had it to
+itself), the first pull request you open widens it again, as far as the screen allows, to
+give the panels their room. A maximized or full-screen window is left as it is. Close the
+last pull request on the right (Ctrl+W) and the list has the window to itself again.
+
+**The window opens as you left it.** The pull request that was on the right when you last
+closed the window is there again, with the same panel in front, the divider where it was,
+and its row selected. Its pages load afresh, and the keyboard starts in the list, as it
+always does. The first time you open the window, or if that pull request has left the list
+since (merged or closed, say), the window opens with the list alone. Which pull request it
+was is kept with the window's size, under `desktop/` in `data_dir`, on this machine only.
 
 **Each pull request has three panels of its own** on the right, as tabs of one place to
 begin with, in this order, with GitHub in front:
@@ -92,7 +98,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   GitHub page is live and takes a few hundred megabytes. Ctrl+W closes the panes of the one
   on show. A review in a terminal carries on without its pane.
 - **Panes last as long as the window.** Quit the app and they are gone; what you had
-  submitted to GitHub is of course kept there. The arrangements stay.
+  submitted to GitHub is of course kept there. The arrangements stay, and the pull request
+  on show opens again next time, with fresh pages.
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
   and takes it to the comment. Nothing else moves a GitHub page that is already open.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by

@@ -5,7 +5,9 @@ the list and a pull request side by side. A window of our own can. It holds
 browser views side by side; GitHub is the whole page of the one on the right, not
 a frame inside the list, so GitHub's rule does not come into it.
 
-Until a pull request is chosen, the list has the window to itself. Every pull request
+When the window opens, the pull request that was beside the list when it last closed
+is there again, with the panel that was in front, if it is still on the list. If not,
+the list has the window to itself until a pull request is chosen. Every pull request
 you open then has three panels of its own beside the list: its page on GitHub, its
 Claude review, and its details. They are tabs, all in one place to begin with, drawn by
 the Advanced Docking System (ADS, through PySide6-QtAds): a tab can be dragged out of
@@ -423,6 +425,19 @@ def _kept_arrangements(kept: dict) -> dict[str, str]:
     return found
 
 
+def _kept_beside(kept: dict) -> tuple[str, str] | None:
+    """The pull request that was beside the list when the window last closed, and the panel that was in front of it,
+    as that run wrote them down under "beside". None if nothing was, or if what was written is damaged. A panel
+    that is not one of today's is taken for the first.
+    """
+    beside = kept.get("beside")
+    row = beside.get("row") if isinstance(beside, dict) else None
+    if not isinstance(row, str) or not 0 < len(row) <= 300:
+        return None
+    tab = beside.get("tab")
+    return row, tab if isinstance(tab, str) and tab in PANELS else FIRST_PANEL
+
+
 class DocketWindow(QMainWindow):
     def __init__(self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark") -> None:
         super().__init__()
@@ -442,6 +457,9 @@ class DocketWindow(QMainWindow):
         # How each pull request's panels were last arranged, least recently shown first. One left as
         # they all start, tabs of one place with GitHub in front, needs no remembering.
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
+        # The pull request that was beside the list when the window last closed, and its panel in front, to open
+        # again once the server says it is still on the list: see reopen. None once anything has been shown.
+        self._reopening: tuple[str, str] | None = _kept_beside(self._kept)
         # The session each pull request's Claude panel shows. One with no review offers to start one there.
         self.review: dict[str, str] = {}
         # The session a pull request's Claude panel last said was taken off it, which the list's word does not bring back.
@@ -701,6 +719,7 @@ class DocketWindow(QMainWindow):
 
     def _bring(self, row: str | None, keys: list[str]) -> None:
         """Put panes on show, the last of `keys` in front, and have everything around them say so."""
+        self._reopening = None                             # something is on show now: last time's does not open over it
         if row != self._arranged_for:
             self._capture()                                # how the one going away was arranged
         if row != self.row:
@@ -1907,13 +1926,57 @@ class DocketWindow(QMainWindow):
         across = width - self.splitter.handleWidth()
         return [round(across * LIST_SHARE), across - round(across * LIST_SHARE)]
 
+    def reopen(self) -> None:
+        """Open the pull request that was beside the list when the window last closed, with the panel that was in front.
+
+        The server is asked first whether it is still on the list. One that has left it since, merged
+        or closed say, is not opened, and the list has the window to itself, as it does the first time
+        the window opens; so it does if the server cannot say. Anything opened before the server
+        answers is left on show.
+        """
+        if self._reopening is None:
+            return
+        request = QNetworkRequest(QUrl(f"{self.base}/pr/{quote(self._reopening[0], safe='')}/status"))
+        request.setTransferTimeout(10_000)
+        reply = self.network.get(request)
+        reply.finished.connect(lambda: self._reopen_came(reply))
+
+    def _reopen_came(self, reply: QNetworkReply) -> None:
+        """Open the pull request from last time, now that the server has said whether it is still on the list.
+
+        What the server says includes which review the pull request has, so that a Claude panel in
+        front shows its terminal at once and not the offer to start one. The keyboard stays in the
+        list, where the window starts it: you did not ask for the terminal this time.
+        """
+        reply.deleteLater()
+        waiting, self._reopening = self._reopening, None
+        if waiting is None or reply.error() != QNetworkReply.NetworkError.NoError:
+            return
+        try:
+            status = json.loads(bytes(reply.readAll().data()).decode("utf-8"))
+        except ValueError:
+            return
+        if not isinstance(status, dict) or status.get("tracked") is not True:
+            return
+        row, tab = waiting
+        if isinstance(status.get("review"), str):
+            self.learn(row, status["review"])
+        focused = self.focusWidget()
+        in_list = focused is not None and (focused is self.list or self.list.isAncestorOf(focused))
+        self.show_row(row, tab)
+        if in_list:
+            self.list.setFocus()
+
     def _save_state(self, *, layout: bool) -> None:
         """Write down the zoom and how each pull request's panels are arranged; and with `layout` the
-        window's size and the divider's place as well.
+        window's size, the divider's place, and the pull request beside the list as well.
 
         The zoom and the arrangements are saved the moment they change, so that they survive the window
-        being killed. The window's size is only read off it when it closes. The divider's place is
-        where it was while the list and the panels were both on show.
+        being killed. The window's size is only read off it when it closes, and so is what is beside
+        the list: the pull request on show and the panel in front, for the window to open again next
+        time (see reopen). A page that is no pull request's is not opened again. The divider's place
+        is where it was while the list and the panels were both on show. All of it is kept under the
+        data directory, on this machine only, sensitive pull requests and all.
 
         What older windows wrote down that means nothing now is left out: the tab each pull request
         was left on before there were panels, and whether the list was put away.
@@ -1930,6 +1993,11 @@ class DocketWindow(QMainWindow):
             state["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
             both = not self.list.isHidden() and not self.beside.isHidden()
             state["splitter"] = self.splitter.sizes() if both or not self._sizes else self._sizes
+            if self.row is not None:
+                state["beside"] = {"row": self.row, "tab": self.tab() or FIRST_PANEL}
+            elif self._reopening is None:
+                # Nothing beside the list. One closed before the server answered about last time's is still to open.
+                state.pop("beside", None)
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
             self._state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -1951,6 +2019,7 @@ class DocketWindow(QMainWindow):
         self._save_soon.stop()
         self._taking_back.stop()
         self._status_soon.stop()
+        self._reopening = None            # should the server answer about last time's pull request now, nothing opens
         for view in (self.list, *self.panes.values()):
             page = view.page()
             view.setPage(None)
@@ -2157,7 +2226,9 @@ def run(
     window = DocketWindow(base, data_dir, keep_open, terminal_theme)
     window.show()
     if check is not None:
-        _check(app, window, check)
+        _check(app, window, check)       # which opens a pull request of its own choosing, not yours from last time
+    else:
+        window.reopen()
     code = app.exec()
     window.release()
     return code
