@@ -371,6 +371,41 @@ class KeepInside(QObject):
         return not window.rect().contains(window.mapFromGlobal(event.globalPosition().toPoint()))
 
 
+class Pinches(QObject):
+    """Has a pinch on a touchpad zoom the page it is over, as Ctrl and the wheel do, and not magnify it.
+
+    Left to itself, Chromium takes a pinch for a magnifying glass: what is on show gets bigger, but the
+    page's zoom does not change and nothing says that anything has, and the page's next load puts it
+    back at its own size. Following a link from a Claude terminal to its GitHub panel is such a load.
+    As a zoom, a pinch lasts: the window remembers it for every page of the kind, as it does a zoom
+    with the keys.
+
+    A pinch goes to the widget inside a view that draws its page, which Qt makes anew whenever the
+    view goes to another site. Each view is watched, and so each widget it is given.
+    """
+
+    def __init__(self, zoom, parent=None) -> None:
+        super().__init__(parent)
+        self._zoom = zoom          # called with the view and how much bigger a step of a pinch makes it: 0.1 for a tenth
+
+    def watch(self, view: QWebEngineView) -> None:
+        view.installEventFilter(self)
+        if view.focusProxy() is not None:
+            view.focusProxy().installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt's naming)
+        kind = event.type()
+        if kind == QEvent.Type.ChildPolished and isinstance(watched, QWebEngineView):
+            event.child().installEventFilter(self)          # a new widget for its page: see above
+        elif kind == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+            view = watched if isinstance(watched, QWebEngineView) else watched.parentWidget()
+            if isinstance(view, QWebEngineView):
+                self._zoom(view, event.value())
+                event.accept()                               # or Qt hands it on to the view, which would count it again
+                return True                                  # Chromium's magnifying glass never sees it
+        return False
+
+
 def _kept_arrangements(kept: dict) -> dict[str, str]:
     """How each pull request's panels were arranged, as an earlier run wrote it down, least recently shown first.
 
@@ -414,6 +449,8 @@ class DocketWindow(QMainWindow):
         # Where each pull request is on GitHub, as the server says it, to tell a link to it from any other.
         self.addresses: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
+        self._pinched: float | None = None  # the zoom a pinch has come to, unrounded: see pinch
+        self.pinches = Pinches(self.pinch, self)
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
@@ -1460,6 +1497,7 @@ class DocketWindow(QMainWindow):
         # A page can come up at its own size again after loading. Put ours back if it has.
         view.loadFinished.connect(lambda _ok, view=view, side=side: self._apply_zoom(view, side))
         view.page().zoomFactorChanged.connect(lambda factor, view=view, side=side: self._noticed_zoom(view, side, factor))
+        self.pinches.watch(view)
 
     def _apply_zoom(self, view: QWebEngineView, side: str) -> None:
         """Bring one view to its side's zoom, if it is not there already."""
@@ -1471,10 +1509,25 @@ class DocketWindow(QMainWindow):
                 self._zooming = False
 
     def _noticed_zoom(self, view: QWebEngineView, side: str, factor: float) -> None:
-        """A view's zoom changed without the keys below: Ctrl and the wheel, or a pinch."""
+        """A view's zoom changed without the keys below or a pinch: Ctrl and the wheel."""
         if self._zooming or view.page().isLoading():
             return        # our own doing, or a page settling as it loads: not a choice of yours
         self._set_zoom(side, factor)
+
+    def pinch(self, view: QWebEngineView, change: float) -> None:
+        """Zoom the kind of view a pinch is over by one step of the pinch: `change` is how much bigger, 0.1 for a tenth.
+
+        A pinch comes as many small steps, each too small to change a zoom kept to hundredths. What it
+        has come to is kept unrounded, and carried on from while the zoom is still what it made it.
+        """
+        side = view.property("side")
+        if side not in self.zoom:
+            return
+        start = self.zoom[side]
+        if self._pinched is not None and abs(_a_zoom(self._pinched) - start) < 0.004:
+            start = self._pinched
+        self._pinched = min(max(start * (1 + change), ZOOM_STEPS[0]), ZOOM_STEPS[-1])
+        self._set_zoom(side, self._pinched, soon=True)
 
     def zoom_side(self) -> str:
         """What the zoom keys act on: the list or the panel you last clicked or typed in, else the pane in front."""
@@ -1499,8 +1552,11 @@ class DocketWindow(QMainWindow):
             wanted = next((step for step in reversed(ZOOM_STEPS) if step < now - 0.004), ZOOM_STEPS[0])
         self._set_zoom(side, wanted)
 
-    def _set_zoom(self, side: str, factor: float) -> None:
-        """Make `factor` the zoom of a whole side, remember it, and say what it now is."""
+    def _set_zoom(self, side: str, factor: float, *, soon: bool = False) -> None:
+        """Make `factor` the zoom of a whole side, remember it, and say what it now is.
+
+        With `soon`, for the many steps of a pinch, it is written down a moment after the last of them.
+        """
         factor = _a_zoom(factor)
         changed = abs(factor - self.zoom[side]) > 0.004
         self.zoom[side] = factor
@@ -1508,7 +1564,10 @@ class DocketWindow(QMainWindow):
             if view.property("side") == side:
                 self._apply_zoom(view, side)
         if changed:
-            self._save_state(layout=False)
+            if soon:
+                self._save_soon.start()
+            else:
+                self._save_state(layout=False)
             QToolTip.showText(QCursor.pos(), f"{SIDES[side]}: {round(factor * 100)}%", self, QRect(), 1500)
         if side == "list":
             self._fit_strip()                       # the list's bar is bigger or smaller on the screen now: so is the strip

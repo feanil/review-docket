@@ -1841,6 +1841,75 @@ def test_details_have_a_zoom_of_their_own_that_starts_at_the_lists(qt, tmp_path)
         again.release()
 
 
+def pinch(view, *steps: float) -> None:
+    """Pinch over a view's page on a touchpad, in steps: each is how much bigger it makes it, 0.1 for a tenth."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QNativeGestureEvent, QPointingDevice
+    from PySide6.QtWidgets import QApplication
+
+    drawn = view.focusProxy()                       # the widget that draws the page, which is what a pinch goes to
+    point = QPointF(40, 40)
+    kinds = Qt.NativeGestureType
+    for kind, value in ((kinds.BeginNativeGesture, 0.0), *((kinds.ZoomNativeGesture, step) for step in steps), (kinds.EndNativeGesture, 0.0)):
+        event = QNativeGestureEvent(kind, QPointingDevice.primaryPointingDevice(), 2, point, point, drawn.mapToGlobal(point), value, QPointF())
+        QApplication.sendEvent(drawn, event)
+
+
+def run_script(view, script: str):
+    """What a bit of script says on a view's page."""
+    said = []
+    view.page().runJavaScript(script, 0, said.append)
+    assert wait_for(lambda: said)
+    return said[0]
+
+
+@needs_qt
+def test_a_pinch_zooms_the_kind_of_page_it_is_over_and_lasts_through_the_next_load(qt, tmp_path, listening):
+    """Chromium would magnify the page instead, without its zoom changing, and the page's next load would undo it:
+    following a link from a Claude terminal to the GitHub panel made what you had made bigger small again."""
+    from PySide6.QtCore import QUrl
+
+    from review_docket.desktop import DocketWindow
+
+    port = listening({})
+    window = DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    window.resize(900, 600)
+    window.show()
+    try:
+        window.show_row("PR1")
+        first = window.view()
+        window.show_row("PR2")
+        view = window.view()
+        assert wait_for(lambda: not view.page().isLoading() and view.focusProxy() is not None)
+
+        pinch(view, 0.1, 0.1, 0.1, 0.1, 0.1)
+        assert window.zoom == {**ALL_ZOOMS_AT_REST, "github": 1.61}      # bigger by a tenth five times over
+        assert view.zoomFactor() == pytest.approx(1.61) and first.zoomFactor() == pytest.approx(1.61)
+        assert run_script(view, "visualViewport.scale") == 1               # zoomed, not magnified
+        kept = tmp_path / "desktop" / "window.json"
+        assert wait_for(lambda: kept.exists() and json.loads(kept.read_text())["zoom"]["github"] == 1.61)
+
+        # A load, here of another site, which has Qt make the view a new widget for its page, keeps it. A pinch
+        # on that one zooms too, and one of many small steps adds up, though no one step changes the zoom's hundredths.
+        view.setUrl(QUrl(f"http://localhost:{port}/o/r/pull/2/files"))
+        assert wait_for(lambda: view.url().host() == "localhost" and not view.page().isLoading())
+        assert view.zoomFactor() == pytest.approx(1.61)
+        window._set_zoom("github", 1.0)
+        pinch(view, *[0.002] * 100)
+        assert window.zoom["github"] == 1.22                                # 1.002 to the hundredth
+
+        # It stops at the ends of the scale, and a pinch over another kind of page zooms that kind.
+        pinch(view, *[1.0] * 5)
+        assert window.zoom["github"] == 5.0
+        pinch(view, *[-0.5] * 5)
+        assert window.zoom["github"] == 0.25
+        assert wait_for(lambda: not window.list.page().isLoading() and window.list.focusProxy() is not None)
+        pinch(window.list, 0.25)
+        assert (window.zoom["list"], window.zoom["github"]) == (1.25, 0.25)
+    finally:
+        window.release()
+
+
 @needs_qt
 def test_the_zoom_keys_act_on_the_panel_you_are_in(qt, tmp_path):
     import PySide6QtAds as ads

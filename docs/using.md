@@ -110,9 +110,10 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   key is Claude Code's, or reading the details. Ctrl+W closes the pull request from anywhere
   but a terminal.
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
-  you last clicked in, and Ctrl+0 puts it back. The list has one zoom, and the GitHub panels,
-  the terminals and the details each share another. All are saved as you change them and
-  are there the next time you open the window.
+  you last clicked in, and Ctrl+0 puts it back. A pinch on a touchpad zooms the side it is
+  over the same way, rather than magnifying the page until its next load. The list has one
+  zoom, and the GitHub panels, the terminals and the details each share another. All are
+  saved as you change them and are there the next time you open the window.
 - **It serves itself, and only while it is open.** The window runs the web app on a thread
   of its own, and quitting stops it: its Claude terminals end (each session is kept, to
   resume), and so does any reading Claude is doing, which picks up again in a later pass.
