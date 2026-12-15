@@ -578,9 +578,9 @@ kbd {
 /* -------------------------------------------------------------- mentions */
 
 /* The list of mentions of you: a sheet that drops from under the top bar, over the list of pull requests. History
-   is a sheet of the same kind. */
+   is a sheet of the same kind. Their pages without the script are as wide. */
 .mentions-dialog, .history-dialog {
-  width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - var(--bar) - 1.5rem);
+  width: min(64rem, calc(100vw - 2rem)); max-height: calc(100vh - var(--bar) - 1.5rem);
   margin: calc(var(--bar) + 0.25rem) auto auto; padding: 0;
   display: none; flex-direction: column; overflow: hidden;      /* only the list scrolls, under its heading */
   color: var(--ink); background: var(--surface);
@@ -605,7 +605,7 @@ kbd {
 .dialog-close .icon { width: 16px; height: 16px; }
 .mentions-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
 .mentions-note { margin-top: 0.75rem; }
-.mentions-page { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
+.mentions-page { max-width: 64rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 .page-title { font-size: 1.2rem; }
 
 .mention {
@@ -631,11 +631,12 @@ a.mention-title:hover { text-decoration: underline; }
 .mention:not(.is-new) .mention-title { font-weight: 560; }
 .mention-sub { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; margin-top: 0.15rem; font-size: 0.93rem; color: var(--ink-3); }
 .mention-sub .ref { color: var(--ink-2); }
-/* What was said, cut to three lines. The words around the mention, with your name in bold. */
+/* What was said, cut to three lines. The words around the mention, with your name in bold. It runs as wide as the
+   title, so the three lines hold as much of the comment as the sheet has room for. */
 .mention-excerpt {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
   margin-top: 0.35rem; padding-left: 0.6rem; border-left: 2px solid var(--rule);
-  color: var(--ink-2); text-decoration: none; overflow-wrap: anywhere; max-width: 72ch;
+  color: var(--ink-2); text-decoration: none; overflow-wrap: anywhere;
 }
 .mention-excerpt strong { color: var(--ink); font-weight: 650; }
 .mention-excerpt:hover { color: var(--ink); border-left-color: var(--ink-3); }
@@ -675,7 +676,7 @@ a.history-title:hover { text-decoration: underline; }
 .history-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
 .history-more { margin-top: 0.9rem; }
 .history-note { margin-top: 0.75rem; }
-.history-page { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
+.history-page { max-width: 64rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 .history-page .history-date { background: var(--paper); }
 
 /* A row the list of mentions has just shown you: lit up for a moment, so the eye finds it. */
