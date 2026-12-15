@@ -41,6 +41,7 @@ from .terminal import TerminalManager, holders_dir
 from .views import (
     GROUPINGS,
     ROLES,
+    TITLE_TYPES,
     Filters,
     build_board,
     build_detail,
@@ -347,6 +348,7 @@ def create_app(
         query = request.query_params
         group = query.get("group", "none")
         role = query.get("role")
+        kind = (query.get("type") or "").lower()
         return Filters(
             group_by=group if group in GROUPINGS else "none",
             role=role if role in ROLES else None,
@@ -354,6 +356,7 @@ def create_app(
             label=query.get("label") or None,
             epic=query.get("epic") or None,
             author=query.get("author") or None,
+            kind=kind if kind in TITLE_TYPES else None,
             query=(query.get("q") or "").strip()[:200] or None,
             pinned=query.get("pinned") == "1",
             session=query.get("session") == "1",

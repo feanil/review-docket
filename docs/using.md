@@ -175,6 +175,13 @@ as you click to get a browser tab instead.
 The search box narrows the list as you type. It only looks through the local cache, so
 it costs nothing and never calls GitHub.
 
+**Types**, in the filters on the left, narrows the list to one type of change, read from
+the start of each title as from a conventional commit's: `feat`, `fix`, `refactor` and the
+rest of the types Open edX uses. `feat(api):` and `feat!:` are both `feat`, and the title
+GitHub gives a revert, `Revert "…"`, is `revert`. A title that starts with anything else,
+`WIP:` say, has no type. Neither does a masked row, whose title says nothing, until you
+show names.
+
 In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
 shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
 Claude panel in the desktop window, the Review button's list in a browser),

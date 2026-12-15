@@ -16,7 +16,7 @@ from review_docket.config import parse_config
 from review_docket.sessions import SessionStore
 from review_docket.state import StateStore
 from review_docket.sync import Syncer, SyncStats
-from review_docket.views import Filters, build_board
+from review_docket.views import Filters, build_board, title_type
 from review_docket.web import SyncManager, create_app
 
 from .fakes import FakeGitHub, pr_node
@@ -958,3 +958,15 @@ def test_a_pull_request_in_an_advisorys_private_fork_says_its_checks_are_disable
     assert 'class="ci' not in html.split('data-id="PR1"', 1)[1].split("</article>", 1)[0]
     assert "<dd>disabled. GitHub does not run status checks" in client.get("/pr/PR7?partial=1").text
     assert "<dd>none reported" in client.get("/pr/PR1?partial=1").text
+
+
+def test_a_titles_type_is_the_conventional_commit_type_it_starts_with():
+    for title, kind in (
+        ("feat: Add a cache", "feat"), ("Fix(api): Stop the crash", "fix"), ("refactor!: Split the module", "refactor"),
+        ("chore(deps)!: Bump Django", "chore"), ("  docs: Say how", "docs"), ("build:no space", "build"),
+        ('Revert "feat: Add a cache"', "revert"), ("revert: feat: Add a cache", "revert"),
+    ):
+        assert title_type(title) == kind, title
+    # Any other word before a colon is no type, and neither is a type with no colon after it.
+    for title in ("WIP: Add a cache", "Studio: fix the editor", "Fix the parser", "feat!", "featured: x", "Reverted the cache", ""):
+        assert title_type(title) is None, title

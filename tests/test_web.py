@@ -50,15 +50,15 @@ def site(tmp_path):
     )
     # 2: review requested, not started.
     github.add_pr(
-        pr_node("PR2", CORE, 2, title="Add a cache", author={"__typename": "User", "login": "bob"},
+        pr_node("PR2", CORE, 2, title="feat(cache): Add a cache", author={"__typename": "User", "login": "bob"},
                 reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "User", "login": "me"}}]}),
         "review-requested:@me",
     )
     # 3: my own draft.
-    github.add_pr(pr_node("PR3", CORE, 3, title="My draft", isDraft=True, viewerDidAuthor=True, author={"__typename": "User", "login": "me"}), "author:@me")
+    github.add_pr(pr_node("PR3", CORE, 3, title="Feat!: My draft", isDraft=True, viewerDidAuthor=True, author={"__typename": "User", "login": "me"}), "author:@me")
     # 4: a security fix in a private fork.
     github.add_pr(
-        pr_node("PR4", ADVISORY, 1, title="Secret fix for the parser", private=True,
+        pr_node("PR4", ADVISORY, 1, title="fix: Secret fix for the parser", private=True,
                 reviewRequests={"nodes": [{"requestedReviewer": {"__typename": "User", "login": "me"}}]}),
         "review-requested:@me",
     )
@@ -122,6 +122,27 @@ def test_filters_and_grouping(site):
 
     partial = client.get("/?partial=1").text
     assert "<html" not in partial and 'class="shell"' in partial
+
+
+def test_the_type_of_change_a_title_starts_with_is_a_filter(site):
+    client, _, _ = site
+    rail = client.get("/").text.split("<h2>Types</h2>")[1].split("</ul>")[0]
+    # Two say they are features, one of them a breaking change. The fix is a sensitive pull request's, and says
+    # nothing of it while it is masked. The first pull request's "Fix <script>…" has no colon: it is no type.
+    assert '<a href="/?type=feat" title="Titles that start with feat">' in rail
+    assert '<span class="facet-name">feat</span> <span class="count">2</span>' in rail
+    assert "type=fix" not in rail
+    page = client.get("/?type=feat").text
+    assert "2 of 4 pull requests" in page and "/pr/PR2" in page and "/pr/PR3" in page and "/pr/PR1" not in page
+    # Chosen, it is marked, and is the way to clear it.
+    assert '<a href="/" aria-current="true" title="Titles that start with feat">' in page
+    assert '<a href="/">Clear filters</a>' in page
+    assert "2 of 4 pull requests" in client.get("/?type=FEAT").text
+    assert "4 pull requests" in client.get("/?type=wip").text and "of 4" not in client.get("/?type=wip").text
+
+    client.post("/sensitive", content="show=1", headers={"X-Requested-With": "fetch"})
+    assert "type=fix" in client.get("/").text.split("<h2>Types</h2>")[1].split("</ul>")[0]
+    assert "1 of 4 pull requests" in client.get("/?type=fix").text
 
 
 def test_detail_shows_standing_evidence_and_activity(site):

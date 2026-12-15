@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,6 +34,10 @@ HIDDEN_TITLE = "Sensitive pull request, masked"
 GROUPINGS = ("none", "epic", "stack", "advisory", "label", "repo")
 NO_CHOICE = PrState()          # a pull request you have pinned, moved, snoozed and tracked by hand nothing of
 ROLES = ("reviewer", "author", "watching")
+# The types of change a title can start with, as a conventional commit's does ("feat:", "fix(api):", "feat!:"): the set
+# Open edX uses. Any other word before a colon, as in "WIP:" or "Studio:", is no type.
+TITLE_TYPES = ("feat", "fix", "perf", "docs", "test", "build", "ci", "refactor", "style", "chore", "revert", "temp")
+TITLE_TYPE = re.compile(r'\s*(?:([a-z]+)(?:\([^()]*\))?!?:|(revert)\s+")', re.IGNORECASE)
 CI_WORDS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running", "EXPECTED": "running"}
 EVENT_WORDS = {
     "comment": "commented",
@@ -86,6 +91,7 @@ class Filters:
     label: str | None = None
     epic: str | None = None
     author: str | None = None
+    kind: str | None = None    # the type of change its title starts with (see title_type), as "type" in the address
     query: str | None = None
     pinned: bool = False
     session: bool = False      # only pull requests that have a Claude session
@@ -99,6 +105,7 @@ class Filters:
             "label": self.label,
             "epic": self.epic,
             "author": self.author,
+            "type": self.kind,
             "q": self.query,
             "pinned": "1" if self.pinned else None,
             "session": "1" if self.session else None,
@@ -109,7 +116,7 @@ class Filters:
     @property
     def narrowing(self) -> bool:
         return any(
-            (self.role, self.repo, self.label, self.epic, self.author, self.query, self.pinned, self.session)
+            (self.role, self.repo, self.label, self.epic, self.author, self.kind, self.query, self.pinned, self.session)
         )
 
 
@@ -498,6 +505,8 @@ def _matches(view: PrView, filters: Filters) -> bool:
         return False
     if filters.epic and filters.epic not in (chip.key for chip in view.epics):
         return False
+    if filters.kind and title_type(view.title) != filters.kind:
+        return False
     if filters.query:
         haystack = f"{view.ref} {view.title} {view.author or ''} {view.status.reason}".lower()
         if not all(word in haystack for word in filters.query.lower().split()):
@@ -633,8 +642,18 @@ def _stacked(
     return result
 
 
+def title_type(title: str) -> str | None:
+    """The type of change a pull request's title starts with, as a conventional commit's does: "feat" for "feat: …",
+    "Feat(api): …" and "feat!: …" alike. GitHub's own title for a revert, 'Revert "…"', is a "revert". None for a
+    title that starts with none of TITLE_TYPES, and for a masked one, which says nothing of its pull request.
+    """
+    found = TITLE_TYPE.match(title)
+    kind = (found.group(1) or found.group(2)).lower() if found else None
+    return kind if kind in TITLE_TYPES else None
+
+
 def _facets(views: list[PrView]) -> dict[str, list[Facet]]:
-    counts: dict[str, dict[str, list]] = {"repo": {}, "label": {}, "epic": {}, "author": {}, "role": {}}
+    counts: dict[str, dict[str, list]] = {"repo": {}, "label": {}, "epic": {}, "author": {}, "role": {}, "type": {}}
 
     def add(kind: str, value: str, label: str, hint: str = "") -> None:
         entry = counts[kind].setdefault(value, [label, 0, hint or label])
@@ -655,6 +674,9 @@ def _facets(views: list[PrView]) -> dict[str, list[Facet]]:
             add("label", name, name)
         for chip in view.epics:
             add("epic", chip.key, chip.title, f"{chip.ref}  {chip.title}")
+        kind = title_type(view.title)
+        if kind:
+            add("type", kind, kind, f"Titles that start with {kind}")
     return {
         kind: sorted(
             (Facet(value, label, count, hint) for value, (label, count, hint) in entries.items()),
