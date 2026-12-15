@@ -359,10 +359,10 @@ def test_history_looks_after_every_job_and_is_shown_in_a_dialog_off_the_top_bar(
     assert client.get("/history/NOPE/github").status_code == 404
 
 
-def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_the_rest_folded_between(tmp_path):
+def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_two_or_more_between_folded(tmp_path):
     config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}}, base_dir=tmp_path)
     conn = history.connect(config.history_db_path)
-    for pr_id, number in (("A", 1), ("B", 2), ("C", 3)):
+    for pr_id, number in (("A", 1), ("B", 2), ("C", 3), ("D", 4)):
         conn.execute(
             "INSERT INTO seen (pr_id, repo, number, title, url, state, lane, known_at) VALUES (?, ?, ?, ?, ?, 'listed', 'your_turn', ?)",
             (pr_id, CORE, number, f"Pull request {number}", f"https://github.com/{CORE}/pull/{number}", stamp("01-01 00:00")),
@@ -372,6 +372,9 @@ def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_the_
         ("A", "01-02 12:00", "not_started", "their_turn", "first of A"),
         ("C", "01-02 12:01", "not_started", "your_turn", "only one of C"),
         ("B", "01-02 12:05", "not_started", "their_turn", "first of B"),
+        ("D", "01-02 12:06", "not_started", "their_turn", "first of D"),
+        ("D", "01-02 12:07", "their_turn", "your_turn", "second of D"),
+        ("D", "01-02 12:08", "your_turn", "their_turn", "last of D"),
         ("A", "01-02 12:10", "their_turn", "your_turn", "second of A"),
         ("B", "01-02 12:15", "their_turn", "your_turn", "last of B"),
         ("A", "01-02 12:20", "your_turn", "their_turn", "third of A"),
@@ -391,7 +394,7 @@ def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_the_
     def item(pr_id):
         return part.split(f'data-id="{pr_id}"')[1].split('<li class="history-pr"')[0]
 
-    a, b, c = item("A"), item("B"), item("C")
+    a, b, c, d = item("A"), item("B"), item("C"), item("D")
     # The title comes first, on a line of its own, and the repository and number under it.
     assert a.index(">Pull request 1</a>") < a.index(f'<span class="ref">{CORE}#1</span>')
     # The first move and the last are out, and the two between are folded away under one line.
@@ -400,6 +403,8 @@ def test_each_pull_request_shows_its_title_and_its_first_and_last_move_with_the_
     assert "second of A" in folded and "third of A" in folded
     assert "first of A" not in folded and "last of A" not in folded
     assert a.index("first of A") < a.index("<details") < a.index("second of A") < a.index("third of A") < a.index("last of A")
+    # With only one between, it is shown as it is: a line to open it would save no room.
+    assert "<details" not in d and d.index("first of D") < d.index("second of D") < d.index("last of D")
     # With two moves, or one, there is nothing between to fold.
     assert "<details" not in b and b.index("first of B") < b.index("last of B")
     assert "<details" not in c and c.count("only one of C") == 1

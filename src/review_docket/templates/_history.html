@@ -5,8 +5,8 @@
    A pull request on your list is shown there. One that has left it, merged or closed or no longer tracked, opens on
    GitHub: in your usual browser, from the desktop window.
 
-   Each pull request shows its first and last move of the day. Any in between are folded away under "2 more", to
-   open where they happened. #}
+   Each pull request shows its first and last move of the day. Two or more in between are folded away under "2 more",
+   to open where they happened. Just one is shown as it is: its fold would take a line to save a line. #}
 {% from "_parts.html" import court, icon %}
 
 {# One thing that happened to a pull request: the time, then what, and who did it. #}
@@ -56,7 +56,9 @@
         {% set between = pr.moves[1:-1] %}
         <ol class="plain history-moves">
           {{ move_item(pr.moves[0]) }}
-          {% if between %}
+          {% if between|length == 1 %}
+          {{ move_item(between[0]) }}
+          {% elif between %}
           <li class="history-between">
             <details data-moves="{{ day.key }}/{{ pr.id }}">
               <summary>{{ between|length }} more</summary>

@@ -285,10 +285,11 @@ too).
 It goes by day, newest first, for the last 30 days, with **Show 30 more days** at the foot
 while there is more. Within a day, each pull request that moved has one entry, the latest to
 move first: its title, with its repository and number under it, then what happened to it that
-day, in order and with the time of each. An entry shows the day's first and last move, with
-any in between folded away under a line such as **▸ 3 more**: click it to open them out where
-they happened. They stay open while History is up, and are folded again the next time you
-open it. History writes down:
+day, in order and with the time of each. An entry with four moves or more shows the day's
+first and last, with the ones in between folded away under a line such as **▸ 3 more**: click
+it to open them out where they happened. They stay open while History is up, and are folded
+again the next time you open it. An entry with three moves or fewer shows them all, since a
+line to open one move would save no room. History writes down:
 
 - **A move from one lane to another**, with who did what to cause it: "Their turn → Your
   turn · @alice pushed 3 commits and commented". A move Claude made by reading the
