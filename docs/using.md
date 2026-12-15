@@ -190,8 +190,9 @@ pointer rests on it.
 **To move a row to another lane**, click its lane marker, the two little cells left of its
 title (or press `m` on the selected row). A list of the other lanes opens from it, each
 with its marker; the lane it is in is marked "where it is". Choose one and the row moves
-there. Snoozed is not in the list: the snooze button is that. A lane you choose holds until someone next acts on the pull request, and while it
-does, the list also offers **Back to where the rules put it**. `Esc` closes the list.
+there. A lane you choose holds until someone next acts on the pull request, or until it has
+been quiet for `stalled_after_days` since you chose it, and while it does, the list also
+offers **Back to where the rules put it**. `Esc` closes the list.
 
 **To take off a pull request you chose to watch** (with Watch, from the list of mentions),
 choose **Stop watching** at the foot of the same list. The row goes at once, and the notice
@@ -287,8 +288,8 @@ day before and after that anything moved: days when nothing did are skipped.
 
 At the head of the day, a row of counts says how it went:
 
-- **Each lane but Snoozed**, with how many pull requests stood in it as the day began and as
-  it ended: "Your turn 12 → 9". Today's say how many stand there now. A lane whose count did
+- **Each lane**, with how many pull requests stood in it as the day began and as it ended:
+  "Your turn 12 → 9". Today's say how many stand there now. A lane whose count did
   not change shows the count alone, dimmed. On the day History began, which it saw only
   part of, the lanes show only how the day ended.
 - **Merged**, **Closed** and **Dropped**: how many pull requests the day took off your list
@@ -318,13 +319,15 @@ line to open one move would save no room. History writes down:
 - **One leaving it**: merged or closed, and by whom, or no longer one you track.
 - **One reopened**, back on your list.
 - **A row going stalled**, when nobody has done anything on it for `stalled_after_days`:
-  "Their turn → Stalled · quiet for 14 days". It is dated when the time ran out, whenever
+  "Their turn → Stalled · quiet for 28 days". It is dated when the time ran out, whenever
   the app noticed.
 
 Snoozing a row, waking it, and a snooze running out are not written down: a snoozed row
-counts as being where it would be without the snooze, so History's counts can differ from
-the list's while anything is snoozed. Nor is a Claude review going stale. When someone acts
-on such a row later, where that moves it is written down.
+stays in its lane anyway. Nor is a Claude review going stale. When someone acts on such a
+row later, where that moves it is written down. When the rules for lanes change, as when
+Stalled came to mean four weeks in any lane, History's next look catches up quietly: a row
+that went stalled is written down when it did, and one that stands elsewhere only because
+the rules changed says so.
 
 History looks after every sync, after Claude reads conversations, and when you move a row or
 start, connect, stop or remove a Claude session. It sees only what the app sees, so while
@@ -352,9 +355,8 @@ did what and when:
 | Ready to merge | Approved, checks passing, nothing else outstanding. |
 | Their turn | You are waiting on the author, or (on yours) on reviewers. On one you only watch: the author or a reviewer has the next move. |
 | Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
-| Stalled | It was under review, but nobody has acted for `stalled_after_days`. |
+| Stalled | Nobody has acted on it for `stalled_after_days` (four weeks), whatever lane it was in. |
 | Not started | Review has not begun: a request you have not picked up, your own draft, or one you only watch that is a draft or has no reviewer asked. |
-| Snoozed | You set it aside. It sits at the foot of the page until someone next acts on it, or a week passes. |
 
 The marker beside each row has two cells: the left is you, the right is them, and a
 filled cell has the next move.
@@ -384,15 +386,22 @@ rest.
 Every lane opens and closes from its heading, and each row in Blocked starts with the
 names of who or what it waits on, set apart so that you can run an eye down the lane.
 Beside **Group by** are two chevron buttons. Expand all (chevrons pointing apart) opens every
-lane and group, but leaves long-quiet rows folded away. Collapse all (chevrons pointing
-together) closes every lane, group and fold.
+lane and group, but leaves snoozed rows folded away. Collapse all (chevrons pointing
+together) closes every lane, group and fold. Which lanes and folds you left open is
+remembered in the browser.
 
-A row nobody has touched for four weeks (`fold_after_days`) is folded away at the foot
-of its lane, behind a line that gives the count and opens with a click. Nothing in Your
-turn is ever folded: what waits on you stays in view however long it has waited. Rows you
-pinned, and rows with a Claude session you touched in that time, stay in view too. A search
-looks through folded rows as well. Which lanes and folds you left open is remembered in the
-browser.
+A pull request nobody has acted on for four weeks (`stalled_after_days`) moves to Stalled,
+whatever lane it was in, Not started too. A few things keep it out:
+
+- **A pin.** A pinned row stays at the top of its lane however quiet it is.
+- **A Claude session you touched in that time**, which keeps it in Your turn (see below).
+- **Claude's reading**, when it is sure the pull request is waiting on you: it comes back
+  to Your turn, or to Not started if it is a review you never began. See
+  [Claude's readings](claude.md#claudes-readings).
+
+A lane you chose by hand holds until someone acts, or until four weeks after you chose it
+with nobody acting, when the row stalls like any other. You can also move a row to Stalled
+yourself.
 
 The rules cannot read meaning. When an author pushes commits without replying, the rules
 cannot tell "done" from "still working", so that status is marked **unsure**. Activity by
@@ -402,12 +411,13 @@ Reading meaning is what the next section adds.
 You can pin a pull request to the top of its lane, and move one to a different lane by
 hand. A lane you choose holds until someone next acts on the pull request.
 
-**Snooze**, the "Zz" on every row, is the quick form of that: it sends the row to Snoozed,
-whatever lane it was in. It comes back to the lane it belongs in when someone next acts on
-the pull request or after a week (`snooze_days`), whichever is first, and sooner if you
-choose the "Zz" again to wake it. A row whose snooze
-ran out is marked "snooze ended" until something else happens to it. Snoozed rows are never
-folded away.
+**Snooze**, the "Zz" on every row, sets a row aside without moving it: it stays in its lane,
+folded away at the foot of it behind a line such as **▸ 2 snoozed**, and the lane's count
+still includes it. A lane you chose for it by hand stays as it was. It wakes when someone
+next acts on the pull request or after a week (`snooze_days`), whichever is first, and
+sooner if you choose the "Zz" again. A row whose snooze ran out is marked "snooze ended"
+until something else happens to it. While a search is typed in, snoozed rows are shown with
+the rest.
 
 A pull request with a Claude session in hand counts as begun: it moves from Not started
 (or Stalled) to Your turn, and stays there for as long as the session has been touched

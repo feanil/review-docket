@@ -112,6 +112,6 @@
   {% endfor %}
   {% if history.empty %}<p class="history-empty">{{ history.empty }}</p>{% endif %}
 </section>
-<p class="history-note fine">What happened to the pull requests on your list, as this machine saw it, counted from {{ history.began }}. Snoozes are looked past: a snoozed pull request counts where it would be without the snooze.</p>
+<p class="history-note fine">What happened to the pull requests on your list, as this machine saw it, counted from {{ history.began }}. Snoozing is left out: a snoozed pull request stays in its lane.</p>
 {% endif %}
 </div>

@@ -2,7 +2,7 @@
 {% set checks_disabled_words = "GitHub does not run status checks in a security advisory's private fork. Run the tests yourself." %}
 {% set lane_titles = {
   "your_turn": "Your turn", "ready": "Ready to merge", "their_turn": "Their turn",
-  "blocked": "Blocked", "stalled": "Stalled", "not_started": "Not started", "snoozed": "Snoozed"
+  "blocked": "Blocked", "stalled": "Stalled", "not_started": "Not started"
 } %}
 
 {% macro court(lane) -%}
@@ -10,7 +10,7 @@
 {%- endmacro %}
 
 {# A row's lane marker, as the button that moves it to another lane: it opens the list of lanes, hung from
-   its left. The lane it is in is marked and not offered. Snoozed is left to the snooze button. A lane you
+   its left. The lane it is in is marked and not offered. A snooze is left to the snooze button. A lane you
    chose can be handed back to the rules. A pull request you chose to watch, from the list of mentions, can be
    taken off it here: it goes at once, with a way to undo that, unless something else keeps it on your list. Where
    your review was asked of you by name, not of a team you are in, you can watch it instead: that takes you off its
@@ -21,7 +21,7 @@
 <details class="move-menu">
   <summary class="move-marker" aria-label="{{ here }}. Move to another lane" title="{{ here }}. Move to another lane (m)">{{ court(row.lane) }}</summary>
   <div class="move-choices" role="group" aria-label="Move to">
-    {% for lane, title in lane_titles.items() if lane != "snoozed" %}
+    {% for lane, title in lane_titles.items() %}
     {% if lane == row.lane %}
     <p class="choice is-current" aria-current="true">{{ court(lane) }}<span class="choice-name">{{ title }}</span><span class="choice-how">where it is</span></p>
     {% else %}
@@ -267,23 +267,20 @@
 </dialog>
 {%- endmacro %}
 
-{# Set a row aside, whatever lane it is in, or bring a snoozed one back. Both use the same lane-moving form. #}
-{% macro snooze_button(pr_id, lane) -%}
-{% if lane == "snoozed" %}
-<form method="post" action="/pr/{{ pr_id }}/lane" data-async>
-  <input type="hidden" name="lane" value="">
-  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="true" title="Wake: put this back in the lane it belongs in">{{ icon("snooze") }}</button>
+{# Set a row aside at the foot of its lane, or wake a snoozed one. Either way it stays in its lane. #}
+{% macro snooze_button(pr_id, snoozed) -%}
+<form method="post" action="/pr/{{ pr_id }}/snooze" data-async>
+  <input type="hidden" name="snoozed" value="{{ '0' if snoozed else '1' }}">
+  {% if snoozed %}
+  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="true" title="Wake: put this back with the rest of its lane">{{ icon("snooze") }}</button>
+  {% else %}
+  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="false" title="Snooze: set this aside at the foot of its lane, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">{{ icon("snooze") }}</button>
+  {% endif %}
 </form>
-{% else %}
-<form method="post" action="/pr/{{ pr_id }}/lane" data-async>
-  <input type="hidden" name="lane" value="snoozed">
-  <button type="submit" class="snooze" aria-label="Snooze" aria-pressed="false" title="Snooze: set this aside in Snoozed, at the foot of the page, {% if snooze_span %}for {{ snooze_span }} or {% endif %}until someone next acts on it">{{ icon("snooze") }}</button>
-</form>
-{% endif %}
 {%- endmacro %}
 
 {% macro pr_row(row, link, launch) %}
-<article class="row{% if row.pinned %} is-pinned{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if row.tab_session %} data-tab-session="{{ row.tab_session }}"{% endif %}>
+<article class="row{% if row.pinned %} is-pinned{% endif %}{% if row.snoozed %} is-snoozed{% endif %}" data-id="{{ row.id }}"{% if row.url %} data-url="{{ row.url }}"{% endif %}{% if row.tab_session %} data-tab-session="{{ row.tab_session }}"{% endif %}>
   {{ move_menu(row) }}
   <div class="what">
     <p class="headline">
@@ -311,7 +308,7 @@
   </div>
   <div class="claude-cell">{{ session_control(row, launch) }}</div>
   <div class="acts">
-    {{ snooze_button(row.id, row.lane) }}
+    {{ snooze_button(row.id, row.snoozed) }}
     {{ pin_button(row.id, row.pinned) }}
     {# In the desktop window GitHub is one of the row's tabs, and this link is put away. A browser has no tabs to offer. #}
     {% if row.url %}<a class="out" href="{{ row.url }}" target="_blank" rel="noopener" data-beside>GitHub</a>{% endif %}

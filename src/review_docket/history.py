@@ -35,7 +35,7 @@ from . import ai, db
 from .config import Config
 from .sessions import Session, SessionView, describe
 from .state import PrState, StateStore
-from .status import LANE_TITLES, LANES, SNOOZED, Event, Status, load_facts
+from .status import LANE_TITLES, LANES, Event, Status, load_facts
 from .views import HIDDEN_REF, HIDDEN_TITLE, place, reviewing_session, safe_url
 
 SCHEMA_VERSION = 1
@@ -96,6 +96,12 @@ PLAIN_ACTS = {
     "reopened": "reopened it",
 }
 ENDED = {"MERGED": "merged", "CLOSED": "closed"}
+# Which rules History's lanes go by. When they change, a row can stand somewhere else though nobody did anything, and
+# History's first look under the new rules catches up with that instead of writing it all down as news.
+#   1  rows go stalled, which they did not before
+#   2  every lane stalls, Not started too, after stalled_after_days (4 weeks by default); Snoozed is not a lane
+LANE_RULES = "2"
+RULES_WORDS = "the rules for lanes changed"
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -248,9 +254,8 @@ def _compare(
     last_by = {pr_id: by for pr_id, by in history.execute("SELECT pr_id, by FROM moves ORDER BY at, id")}
     began = _get_meta(history, "began_at")
     first = began is None
-    # History began to count rows going stalled after it began to look. Until its first look since then, any row it
-    # sees stalled went quiet before it counted that.
-    stalls_counted = first or _get_meta(history, "stalls_counted_at") is not None
+    rules = _get_meta(history, "lane_rules") or ("1" if _get_meta(history, "stalls_counted_at") else "0")
+    catching_up = not first and rules != LANE_RULES
     stall_days = config.status.stalled_after_days
     written = 0
 
@@ -278,13 +283,10 @@ def _compare(
             write(pr_id, _joined(item, viewer, floor(pr_id), now_text))
         elif before["state"] in ENDED.values():
             write(pr_id, _reopened(item, viewer, floor(pr_id), now_text))
-        elif before["lane"] != item.lane and item.lane == "stalled" and not stalls_counted:
-            # It went quiet when History did not count that. Written down when it did, if History was looking by then.
-            # If not, it had stood there all along, as far as History knows.
-            went = _stalled_at(item, stall_days)
-            if went and went >= began and went <= now_text:
-                words = _quiet_words(stall_days)
-                write(pr_id, Move("moved", went, before["lane"], "stalled", None, words, words))
+        elif before["lane"] != item.lane and catching_up:
+            caught_up = _caught_up(item, before["lane"], began, latest.get(pr_id), now_text, stall_days)
+            if caught_up:
+                write(pr_id, caught_up)
         elif before["lane"] != item.lane:
             write(pr_id, _moved(
                 item, before["lane"], viewer, floor(pr_id), now_text, last_by.get(pr_id), latest.get(pr_id), stall_days,
@@ -308,9 +310,27 @@ def _compare(
 
     if first:
         _set_meta(history, "began_at", now_text)
-    if first or not stalls_counted:
-        _set_meta(history, "stalls_counted_at", now_text)
+    if first or catching_up:
+        _set_meta(history, "lane_rules", LANE_RULES)
     return written
+
+
+def _caught_up(item: Listed, from_lane: str, began: str, last_at: str | None, now: str, stall_days: int) -> Move | None:
+    """A pull request that stands somewhere else under new rules for lanes, though nobody did anything.
+
+    One that has gone stalled is written down when it did, if History had begun by then and has written nothing down
+    about it since. Otherwise, one History has written nothing down about at all stood there all along, as far as it
+    knows, and nothing is written. One it has is written down now, as the rules' doing, so that the days it was
+    somewhere else still count it there.
+    """
+    if item.lane == "stalled":
+        went = _stalled_at(item)
+        if went and went >= max(began, last_at or "") and went <= now:
+            words = _quiet_words(stall_days)
+            return Move("moved", went, from_lane, "stalled", None, words, words)
+    if last_at is None:
+        return None
+    return Move("moved", now, from_lane, item.lane, None, RULES_WORDS, RULES_WORDS)
 
 
 def _see(history: sqlite3.Connection, row: Mapping, state: str, lane: str | None, reasons: Iterable[str], known_at: str) -> None:
@@ -377,7 +397,7 @@ def _moved(
         return Move("moved", _when(acts[-1].at, last_at, now), from_lane, item.lane, "claude", words, masked, reading)
     if item.lane == "stalled":
         # Nobody did anything on it for long enough. That is nobody's act, and it happened when the time ran out.
-        return move(None, _stalled_at(item, stall_days), _quiet_words(stall_days))
+        return move(None, _stalled_at(item), _quiet_words(stall_days))
 
     status = item.status
     # You took yourself off its reviewers, with Watch instead of reviewing, and the rules see one you watch now.
@@ -404,12 +424,9 @@ def _moved(
     return move("github", at, words, masked)
 
 
-def _stalled_at(item: Listed, stall_days: int) -> str | None:
-    """When a stalled pull request went stalled: once it had been quiet for `stall_days`."""
-    quiet_since = _plain(item.status.last_activity_at)
-    if not quiet_since:
-        return None
-    return (_parse(quiet_since) + timedelta(days=stall_days)).strftime(TIME_FORMAT)
+def _stalled_at(item: Listed) -> str | None:
+    """When a stalled pull request went stalled: once it had been quiet for long enough, as the rules say."""
+    return _plain(item.status.stalled_at)
 
 
 def _quiet_words(stall_days: int) -> str:
@@ -591,8 +608,8 @@ def _set_meta(history: sqlite3.Connection, key: str, value: str) -> None:
 
 # ------------------------------------------------------------------- showing
 
-# The lanes History counts: every lane but Snoozed, since a snooze is looked past.
-COUNTED_LANES = tuple(lane for lane in LANES if lane != SNOOZED)
+# The lanes History counts: all of them. A snooze is looked past, and leaves a row in its lane anyway.
+COUNTED_LANES = LANES
 # The ways a pull request can end a day off your list, as History shows them, and the moves that take it there.
 ENDINGS = {"merged": "merged", "closed": "closed", "dropped": "left"}
 ENDING_TITLES = {"merged": "Merged", "closed": "Closed", "dropped": "Dropped"}

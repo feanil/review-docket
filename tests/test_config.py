@@ -213,11 +213,14 @@ def test_rejects_ai_settings_it_cannot_honor(tmp_path, raw, message):
     assert message in str(error.value)
 
 
-def test_the_fold_can_be_set_or_turned_off(tmp_path):
-    assert parse_config({}, base_dir=tmp_path).status.fold_after_days == 28
-    assert parse_config({"status": {"fold_after_days": 0}}, base_dir=tmp_path).status.fold_after_days == 0
-    with pytest.raises(ConfigError, match="fold_after_days must be 0"):
-        parse_config({"status": {"fold_after_days": -1}}, base_dir=tmp_path)
+def test_rows_stall_after_four_weeks_unless_told_otherwise(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).status.stalled_after_days == 28
+    assert parse_config({"status": {"stalled_after_days": 10}}, base_dir=tmp_path).status.stalled_after_days == 10
+    with pytest.raises(ConfigError, match="stalled_after_days must be at least 1"):
+        parse_config({"status": {"stalled_after_days": 0}}, base_dir=tmp_path)
+    # Quiet rows were once folded away in their lane, after fold_after_days. They stall now, and a configuration
+    # that still sets it loads as it did.
+    assert parse_config({"status": {"fold_after_days": 21}}, base_dir=tmp_path).status == parse_config({}, base_dir=tmp_path).status
 
 
 def test_a_snooze_lasts_a_week_unless_told_otherwise(tmp_path):

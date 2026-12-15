@@ -27,14 +27,16 @@ def site(tmp_path):
     """A web app over two pull requests waiting for my review, one of them sensitive."""
     world = World(tmp_path)
     github = FakeGitHub()
+    # Asked for the day before the fake world's own time, so that neither has been quiet long enough to stall.
+    recent = {"createdAt": "2029-12-31T09:00:00Z", "updatedAt": "2029-12-31T09:00:00Z"}
     github.add_pr(
         pr_node("PR2", CORE, 2, title="Add a cache", author={"__typename": "User", "login": "bob"},
-                reviewRequests={"nodes": [{"requestedReviewer": ME}]}),
+                reviewRequests={"nodes": [{"requestedReviewer": ME}]}, **recent),
         "review-requested:@me",
     )
     github.add_pr(
         pr_node("PR4", ADVISORY, 1, title="Secret fix for the parser", private=True,
-                reviewRequests={"nodes": [{"requestedReviewer": ME}]}),
+                reviewRequests={"nodes": [{"requestedReviewer": ME}]}, **recent),
         "review-requested:@me",
     )
     conn = db.connect(world.config.cache_db_path)

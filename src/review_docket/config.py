@@ -64,8 +64,7 @@ class SensitiveConfig:
 
 @dataclass(frozen=True)
 class StatusConfig:
-    stalled_after_days: int = 14
-    fold_after_days: int = 28      # quiet this long, and a row is folded away at the foot of its lane
+    stalled_after_days: int = 28   # quiet this long, in any lane, and a row moves to Stalled
     snooze_days: int = 7           # a snooze ends by itself after this long; 0 means only when someone acts
     blocked_labels: tuple[str, ...] = ("*blocked*",)
     bots: tuple[str, ...] = ()
@@ -392,13 +391,14 @@ def parse_config(raw: dict, base_dir: Path, *, environ: Mapping[str, str] | None
     status = _section(
         raw,
         "status",
+        # fold_after_days is from when quiet rows were folded away in their lane. They stall now, so it does nothing,
+        # but a configuration that still has it is not wrong.
         {"stalled_after_days": int, "fold_after_days": int, "snooze_days": int, "blocked_labels": list, "bots": list},
     )
+    status.pop("fold_after_days", None)
     server = _section(raw, "server", {"port": int, "sync_minutes": int})
     if status.get("stalled_after_days", 1) < 1:
         raise ConfigError("[status] stalled_after_days must be at least 1")
-    if status.get("fold_after_days", 0) < 0:
-        raise ConfigError("[status] fold_after_days must be 0 (never fold) or more")
     if status.get("snooze_days", 0) < 0:
         raise ConfigError("[status] snooze_days must be 0 (no time limit) or more")
     if not 1 <= server.get("port", 8642) <= 65535:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from urllib.parse import quote
 
 from . import ai, db, grouping
@@ -16,25 +16,22 @@ from .status import (
     LANE_HINTS,
     LANE_TITLES,
     LANES,
-    SNOOZED,
     PrFacts,
     Status,
     apply_override,
     apply_session,
+    apply_snooze,
     apply_verdict,
     compute_status,
     load_facts,
     stepped_back,
+    went_quiet,
 )
 
 HIDDEN_REF = "(sensitive)"
 HIDDEN_TITLE = "Sensitive pull request, masked"
 GROUPINGS = ("none", "epic", "stack", "advisory", "label", "repo")
 NO_CHOICE = PrState()          # a pull request you have pinned, moved, snoozed and tracked by hand nothing of
-# Lanes whose rows are never folded away for being quiet. What waits on you stays in view
-# however long it has waited: a count is easy to pass over, and someone is waiting. What you
-# snoozed is already out of the way, and should be where you left it when you look for it.
-NEVER_FOLDED = ("your_turn", "snoozed")
 ROLES = ("reviewer", "author", "watching")
 CI_WORDS = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running", "EXPECTED": "running"}
 EVENT_WORDS = {
@@ -175,6 +172,10 @@ class PrView:
     def lane(self) -> str:
         return self.status.lane
 
+    @property
+    def snoozed(self) -> bool:
+        return self.status.snoozed
+
 
 @dataclass
 class Group:
@@ -190,16 +191,17 @@ class Lane:
     title: str
     hint: str
     groups: list[Group]
-    folded: list[Group] = field(default_factory=list)   # rows nobody has touched in a long while
-    fold_span: str = ""                                  # how long that is, in words: "4 weeks"
+    snoozed: list[Group] = field(default_factory=list)  # rows you set aside, at the foot of the lane
+    open_snoozed: bool = False                          # those are shown, not folded away: a search is typed in
 
     @property
     def count(self) -> int:
-        return len({row.id for group in (*self.groups, *self.folded) for row in group.rows})
+        """Every row in the lane, snoozed ones too."""
+        return len({row.id for group in (*self.groups, *self.snoozed) for row in group.rows})
 
     @property
-    def folded_count(self) -> int:
-        return len({row.id for group in self.folded for row in group.rows})
+    def snoozed_count(self) -> int:
+        return len({row.id for group in self.snoozed for row in group.rows})
 
 
 @dataclass(frozen=True)
@@ -279,21 +281,17 @@ def build_board(
     everything = list(views.values())
     shown = [view for view in everything if _matches(view, filters)]
 
-    # Rows quiet for a long while are folded away at the foot of their lane. A search looks
-    # through everything, so nothing is folded while one is typed in.
-    fold_days = 0 if filters.query else config.status.fold_after_days
-    fold_before = (now - timedelta(days=fold_days)).strftime("%Y-%m-%dT%H:%M:%SZ") if fold_days else None
-
     def grouped(rows: list[PrView]) -> list[Group]:
         return _group(rows, filters.group_by, groups, conn, views, show_sensitive)
 
+    # Rows you snoozed are folded away at the foot of their lane. A search looks through everything, so while one is
+    # typed in, they are shown.
     lanes = []
     for key in LANES:
         rows = sorted((view for view in shown if view.lane == key), key=lambda view: _order(key, view))
-        before = None if key in NEVER_FOLDED else fold_before
-        quiet = [view for view in rows if _is_quiet(view, before)]
-        lively = [view for view in rows if not _is_quiet(view, before)]
-        lanes.append(Lane(key, LANE_TITLES[key], LANE_HINTS[key], grouped(lively), grouped(quiet), _span_words(fold_days)))
+        awake = [view for view in rows if not view.snoozed]
+        snoozed = [view for view in rows if view.snoozed]
+        lanes.append(Lane(key, LANE_TITLES[key], LANE_HINTS[key], grouped(awake), grouped(snoozed), bool(filters.query)))
 
     return Board(
         lanes=lanes,
@@ -310,19 +308,6 @@ def build_board(
         with_session=sum(1 for view in everything if view.session),
         session_summary=_session_summary([view.session for view in everything if view.session]),
     )
-
-
-def _is_quiet(view: PrView, before: str | None) -> bool:
-    """Say whether a row has gone long enough without activity to be folded away.
-
-    A row you pinned, or have a Claude session on that you touched recently, is in
-    hand whatever GitHub shows, and stays in view.
-    """
-    if before is None or view.pinned or not view.updated_at:
-        return False
-    if view.session and view.session.touched_at >= before:
-        return False
-    return view.updated_at < before
 
 
 def snooze_span(days: int) -> str:
@@ -463,11 +448,14 @@ def place(
     """Where a pull request goes, and what put it in that lane last: "rules", "claude" (its reading of the
     conversation), "session" (a Claude review in hand) or "you" (a lane you chose by hand).
 
+    A pin keeps a pull request out of Stalled however quiet it is. A lane you chose holds until someone next acts,
+    or until it has been quiet for as long as it takes to stall since you chose it.
+
     `for_history` places it as History counts lanes. A row goes stalled as it does on the list, but a Claude
-    review in hand never goes stale, and a snooze is looked past: a snoozed row is where it would be without the
-    snooze, since snoozing is mostly tidying.
+    review in hand never goes stale, and a snooze is not marked, since snoozing is mostly tidying.
     """
-    status = compute_status(facts, viewer, config.status, now, stepped_back_at=choice.stepped_back_at)
+    stall = not choice.pinned
+    status = compute_status(facts, viewer, config.status, now, stall=stall, stepped_back_at=choice.stepped_back_at)
     by = "rules"
     read = apply_verdict(status, verdict, hide_words=hidden)
     if read.lane != status.lane:
@@ -482,11 +470,16 @@ def place(
         if held.lane != status.lane:
             by = "session"
         status = held
-    if for_history and choice.lane == SNOOZED:
-        return status, by
-    chosen = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
+    chosen = apply_override(status, choice.lane, choice.lane_set_at, now)
     if chosen.overridden:
         by = "you"
+        if stall:
+            quiet_since = max(filter(None, (status.last_activity_at, choice.lane_set_at)))
+            quiet = went_quiet(chosen, quiet_since, now, config.status)
+            if quiet.lane != chosen.lane:
+                chosen, by = quiet, "rules"
+    if not for_history:
+        chosen = apply_snooze(chosen, choice.snoozed_at, now, config.status.snooze_days)
     return chosen, by
 
 

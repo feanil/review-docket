@@ -253,9 +253,9 @@ def test_going_quiet_is_written_down_when_the_time_ran_out(tmp_path):
     # History writes that down too: nobody's act, dated when it had been quiet for long enough.
     assert world.look("03-01 09:00") == 1
     assert [(m["from_lane"], m["to_lane"], m["by"], m["words"], m["at"]) for m in world.moves()] == [
-        ("their_turn", "stalled", None, "quiet for 14 days", stamp("01-15 10:00")),
+        ("their_turn", "stalled", None, "quiet for 28 days", stamp("01-29 10:00")),
     ]
-    page = world.page(day=day_of("01-15 00:00"))
+    page = world.page(day=day_of("01-29 00:00"))
     assert counts(page)["their_turn"] == (1, 0) and counts(page)["stalled"] == (0, 1)
     assert prs(page)[0].marker == "stalled"
     # When someone acts on it again, it comes back, by what they did.
@@ -264,28 +264,36 @@ def test_going_quiet_is_written_down_when_the_time_ran_out(tmp_path):
     assert [(m["from_lane"], m["to_lane"], m["words"]) for m in world.moves()][-1] == ("stalled", "your_turn", "@alice commented")
 
 
-def test_rows_that_went_quiet_before_history_counted_that_are_caught_up_with(tmp_path):
+def test_when_the_rules_for_lanes_change_history_catches_up_without_making_news_of_it(tmp_path):
     world = World(tmp_path)
-    world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
-    world.add(asked_of_me("PR2", 2, author="dave", asker="dave", when="01-05 09:00"), "review-requested:@me")
-    i_reviewed(world, "PR1", "01-01 10:00")
-    i_reviewed(world, "PR2", "01-05 10:00")
-    world.sync("01-16 11:00")
-    # History began on the 16th, before it counted rows going quiet. So it saw the first, quiet since the 15th, in
-    # the lane it would be in otherwise, and has never written down that it went quiet.
+    for pr_id, number, asked, reviewed in (("PR1", 1, "01-01 09:00", "01-01 10:00"), ("PR2", 2, "01-05 09:00", "01-05 10:00"),
+                                           ("PR3", 3, "01-06 09:00", "01-06 10:00")):
+        world.add(asked_of_me(pr_id, number, author="dave", asker="dave", when=asked), "review-requested:@me")
+        i_reviewed(world, pr_id, reviewed)
+    world.sync("01-20 11:00")
+    # History began on the 20th, under older rules, by which the second and third had gone stalled after two weeks.
+    # It wrote that down for the second.
     conn = history.connect(world.config.history_db_path)
-    conn.execute("UPDATE seen SET lane = 'their_turn' WHERE pr_id = 'PR1'")
-    conn.execute("DELETE FROM meta WHERE key = 'stalls_counted_at'")
+    conn.execute("DELETE FROM meta WHERE key = 'lane_rules'")
+    conn.execute("INSERT INTO meta (key, value) VALUES ('stalls_counted_at', ?)", (stamp("01-20 11:00"),))
+    conn.execute("UPDATE seen SET lane = 'stalled' WHERE pr_id IN ('PR2', 'PR3')")
+    conn.execute(
+        "INSERT INTO moves (pr_id, at, noticed_at, kind, from_lane, to_lane, words) VALUES ('PR2', ?, ?, 'moved', ?, 'stalled', '')",
+        (stamp("01-20 12:00"), stamp("01-20 12:00"), "your_turn"),
+    )
     conn.commit()
     conn.close()
-    # The second went quiet on the 19th, after History began: that is written down, when it happened. The first went
-    # quiet before History began, so as far as History knows it had always stood there.
-    assert world.look("01-20 09:00") == 1
-    assert [(m["pr_id"], m["from_lane"], m["to_lane"], m["words"], m["at"]) for m in world.moves()] == [
-        ("PR2", "your_turn", "stalled", "quiet for 14 days", stamp("01-19 10:00")),
+
+    # Under the new rules it takes four weeks. The first went stalled on the 29th, after History began, and that is
+    # written down when it happened. The second is not stalled yet, and History has written down that it was, so that
+    # is put right now, as the rules' doing. The third History has written nothing down about: as far as it knows, it
+    # stood where it stands all along.
+    assert world.look("01-30 09:00") == 2
+    assert [(m["pr_id"], m["from_lane"], m["to_lane"], m["words"], m["at"]) for m in world.moves()][1:] == [
+        ("PR1", "their_turn", "stalled", "quiet for 28 days", stamp("01-29 10:00")),
+        ("PR2", "stalled", "your_turn", "the rules for lanes changed", stamp("01-30 09:00")),
     ]
-    assert counts(world.page())["stalled"] == (2, 2)
-    assert world.look("01-20 10:00") == 0
+    assert world.look("01-30 10:00") == 0
 
 
 def test_a_move_claude_made_keeps_its_reading_and_a_masked_row_shows_neither_names_nor_reading(tmp_path):

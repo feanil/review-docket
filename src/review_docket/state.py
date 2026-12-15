@@ -1,5 +1,5 @@
-"""The user's own choices about pull requests: pins, lane changes, pull requests tracked by hand, and reviews you
-stepped back from to watch instead.
+"""The user's own choices about pull requests: pins, lane changes, snoozes, pull requests tracked by hand, and
+reviews you stepped back from to watch instead.
 
 There are two stores, and which one a choice goes to depends only on whether
 the pull request is sensitive:
@@ -28,6 +28,8 @@ from pathlib import Path
 
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 MENTIONS_FILE = "mentions.json"
+# Snoozed was once a lane of its own, so a snooze was written as one: "lane": "snoozed". It is read as a snooze.
+OLD_SNOOZED_LANE = "snoozed"
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class PrState:
     followed: bool = False           # tracked by hand, from the list of mentions, whatever the searches find
     # When you took yourself off its reviewers from here, to watch it instead: see status.stepped_back.
     stepped_back_at: str | None = None
+    snoozed_at: str | None = None    # when you set it aside, in its lane, until someone next acts on it
 
     @property
     def is_empty(self) -> bool:
@@ -78,6 +81,11 @@ class StateStore:
     def set_lane(self, repo: str, number: int, *, sensitive: bool, lane: str | None, at: str) -> PrState:
         current = self.get(repo, number, sensitive=sensitive)
         return self._write(repo, number, sensitive, replace(current, lane=lane, lane_set_at=at if lane else None))
+
+    def set_snoozed(self, repo: str, number: int, *, sensitive: bool, at: str | None) -> PrState:
+        """Snooze a pull request at `at`, or wake it (None). Any lane you chose for it stays as it was."""
+        current = self.get(repo, number, sensitive=sensitive)
+        return self._write(repo, number, sensitive, replace(current, snoozed_at=at))
 
     def set_followed(self, repo: str, number: int, *, sensitive: bool, followed: bool) -> PrState:
         current = self.get(repo, number, sensitive=sensitive)
@@ -125,6 +133,8 @@ class StateStore:
             del written["followed"]          # a file says so only of a pull request you track by hand
         if state.stepped_back_at is None:
             del written["stepped_back_at"]   # and only of one you stepped back from reviewing
+        if state.snoozed_at is None:
+            del written["snoozed_at"]        # and only of one you snoozed
         temporary.write_text(json.dumps(written, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, path)
         return state
@@ -147,7 +157,10 @@ def _read(path: Path) -> PrState:
     lane = raw.get("lane") if isinstance(raw.get("lane"), str) else None
     at = raw.get("lane_set_at") if isinstance(raw.get("lane_set_at"), str) else None
     stepped_back_at = raw.get("stepped_back_at") if isinstance(raw.get("stepped_back_at"), str) else None
+    snoozed_at = raw.get("snoozed_at") if isinstance(raw.get("snoozed_at"), str) else None
+    if lane == OLD_SNOOZED_LANE:
+        lane, at, snoozed_at = None, None, snoozed_at or at
     return PrState(
         pinned=raw.get("pinned") is True, lane=lane, lane_set_at=at, followed=raw.get("followed") is True,
-        stepped_back_at=stepped_back_at,
+        stepped_back_at=stepped_back_at, snoozed_at=snoozed_at,
     )

@@ -9,6 +9,7 @@ from review_docket.status import (
     Thread,
     apply_override,
     apply_session,
+    apply_snooze,
     apply_verdict,
     blockers_in,
     compute_status,
@@ -60,7 +61,9 @@ def asked_me(at: str, actor: str = "alice") -> Event:
     return ev("review_requested", actor, at, extra={"reviewer": ME, "reviewer_kind": "user"})
 
 
-def status_of(*events: Event, settings: StatusConfig = SETTINGS, stepped_back_at: str | None = None, **parts):
+def status_of(
+    *events: Event, settings: StatusConfig = SETTINGS, stepped_back_at: str | None = None, stall: bool = True, **parts,
+):
     facts = PrFacts(
         row=parts.pop("row", None) or row(),
         events=tuple(sorted(events, key=lambda event: event.at)),
@@ -70,7 +73,7 @@ def status_of(*events: Event, settings: StatusConfig = SETTINGS, stepped_back_at
         labels=tuple(parts.pop("labels", ())),
     )
     assert not parts
-    return compute_status(facts, ME, settings, NOW, stepped_back_at=stepped_back_at)
+    return compute_status(facts, ME, settings, NOW, stall=stall, stepped_back_at=stepped_back_at)
 
 
 def reviewed(state: str, at: str, **extra) -> dict:
@@ -383,9 +386,23 @@ def test_quiet_for_too_long_is_stalled_and_remembers_whose_turn_it_was():
     assert status.reason.startswith("Quiet for 5 weeks. Before that: waiting on @alice")
 
 
-def test_not_started_never_becomes_stalled():
+def test_not_started_goes_stalled_like_any_other_lane():
     status = status_of(asked_me("2026-10-01T12:00:00Z"), row=row(viewer_request="direct"))
-    assert status.lane == "not_started"
+    assert (status.lane, status.was, status.stalled_at) == ("stalled", "not_started", "2026-10-29T12:00:00Z")
+    assert status.reason.startswith("Quiet for 10 weeks. Before that: @alice asked for your review")
+    # Asked for in the last four weeks, it waits in Not started.
+    assert status_of(asked_me(day(1)), row=row(viewer_request="direct")).lane == "not_started"
+
+
+def test_a_pin_keeps_a_pull_request_out_of_stalled():
+    pinned = status_of(asked_me("2026-10-01T12:00:00Z"), row=row(viewer_request="direct"), stall=False)
+    assert (pinned.lane, pinned.stalled_at) == ("not_started", None)
+
+
+def test_how_long_it_takes_to_stall_is_a_setting():
+    asked = asked_me(day(1))
+    assert status_of(asked, row=row(viewer_request="direct"), settings=StatusConfig(stalled_after_days=7)).lane == "stalled"
+    assert status_of(asked, row=row(viewer_request="direct"), settings=StatusConfig(stalled_after_days=14)).lane == "not_started"
 
 
 def test_blocked_label_wins():
@@ -524,7 +541,7 @@ def test_a_failed_or_forgotten_session_does_not_count():
     for kind in ("failed", "stopped", None):
         assert apply_session(not_started, kind, "It did not finish.", day(11, 11), SETTINGS, NOW) is not_started
     # Untouched for as long as it takes a pull request to stall: no longer "in hand".
-    old = "2026-11-20T12:00:00Z"
+    old = "2026-11-01T12:00:00Z"
     assert apply_session(not_started, "open", "You opened it.", old, SETTINGS, NOW) is not_started
 
 
@@ -674,6 +691,13 @@ def test_a_stalled_pull_request_that_waits_on_you_comes_back():
     assert back.since == stalled.since                                              # and sorts by how long you have been awaited
 
 
+def test_a_stalled_review_you_never_began_comes_back_to_not_started():
+    stalled = status_of(asked_me("2026-10-01T12:00:00Z"), row=row(viewer_request="direct"))
+    back = apply_verdict(stalled, Reading("you", "high", "Alice still wants your review."))
+    # Waiting on you, it is back in view, but Claude never starts a review for you.
+    assert (back.lane, back.was, back.stalled_at) == ("not_started", "stalled", None)
+
+
 def test_a_stalled_pull_request_needs_a_reading_as_sure_as_the_rules_to_come_back():
     stalled = a_stalled_review()
     noted = apply_verdict(stalled, Reading("you", "medium", "Alice may be waiting on you."))
@@ -788,34 +812,37 @@ def test_people_are_picked_out_of_what_claude_says_it_waits_on():
 # ----------------------------------------------------------------- snooze
 
 
-def test_snoozing_holds_until_someone_next_acts():
+def test_snoozing_keeps_a_row_in_its_lane_until_someone_next_acts():
     yours = author_replied()
-    snoozed = apply_override(yours, "snoozed", day(10), NOW)
-    assert (snoozed.lane, snoozed.was, snoozed.overridden) == ("snoozed", "your_turn", True)
+    snoozed = apply_snooze(yours, day(10), NOW)
+    assert (snoozed.lane, snoozed.snoozed, snoozed.overridden) == ("your_turn", True, False)
     assert snoozed.reason.startswith(
-        "Snoozed 1 day ago. It comes back in 6 days, or sooner if someone acts on it. Before that: @alice replied once"
+        "Snoozed 1 day ago. It wakes in 6 days, or sooner if someone acts on it. Before that: @alice replied once"
     )
-    # Snoozed before the latest activity: the snooze is spent, and the row is back where the rules put it.
-    assert apply_override(yours, "snoozed", day(8, 13), NOW) is yours
+    # Snoozed before the latest activity: the snooze is spent.
+    assert apply_snooze(yours, day(8, 13), NOW) is yours
+    # A lane you chose by hand stays as it was.
+    blocked = apply_snooze(apply_override(yours, "blocked", day(10), NOW), day(11), NOW)
+    assert (blocked.lane, blocked.overridden, blocked.snoozed) == ("blocked", True, True)
 
 
 def test_a_snooze_runs_out_after_a_week():
     yours = author_replied()
-    just_set = apply_override(yours, "snoozed", day(11), NOW + timedelta(minutes=1))
-    assert "It comes back in 7 days" in just_set.reason              # time left is rounded up, not down
-    assert "comes back in 3 hours" in apply_override(yours, "snoozed", day(11), NOW + timedelta(days=6, hours=21, minutes=30)).reason
-    last_hour = apply_override(yours, "snoozed", day(11), NOW + timedelta(days=6, hours=23, minutes=30))
-    assert last_hour.lane == "snoozed" and "comes back in under an hour" in last_hour.reason
+    just_set = apply_snooze(yours, day(11), NOW + timedelta(minutes=1))
+    assert "It wakes in 7 days" in just_set.reason              # time left is rounded up, not down
+    assert "wakes in 3 hours" in apply_snooze(yours, day(11), NOW + timedelta(days=6, hours=21, minutes=30)).reason
+    last_hour = apply_snooze(yours, day(11), NOW + timedelta(days=6, hours=23, minutes=30))
+    assert last_hour.snoozed and "wakes in under an hour" in last_hour.reason
 
-    ended = apply_override(yours, "snoozed", day(11), NOW + timedelta(days=7))
-    assert (ended.lane, ended.overridden, ended.reason) == ("your_turn", False, yours.reason)
-    assert ended.notes[-1] == "snooze ended"                         # so the row says why it is back
+    ended = apply_snooze(yours, day(11), NOW + timedelta(days=7))
+    assert (ended.lane, ended.snoozed, ended.reason) == ("your_turn", False, yours.reason)
+    assert ended.notes[-1] == "snooze ended"                    # so the row says why it is back
 
 
-def test_a_snooze_can_be_left_without_a_time_limit_and_other_lanes_never_run_out():
+def test_a_snooze_can_be_left_without_a_time_limit_and_a_lane_you_chose_never_runs_out_by_itself():
     yours = author_replied()
     much_later = NOW + timedelta(days=400)
-    forever = apply_override(yours, "snoozed", day(11), much_later, snooze_days=0)
-    assert forever.lane == "snoozed" and "until someone next acts on it" in forever.reason
-    assert apply_override(yours, "snoozed", day(11), NOW + timedelta(days=3), snooze_days=2).lane == "your_turn"
+    forever = apply_snooze(yours, day(11), much_later, snooze_days=0)
+    assert forever.snoozed and "until someone next acts on it" in forever.reason
+    assert not apply_snooze(yours, day(11), NOW + timedelta(days=3), snooze_days=2).snoozed
     assert apply_override(yours, "blocked", day(11), much_later).lane == "blocked"

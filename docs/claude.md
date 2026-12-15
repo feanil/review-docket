@@ -30,8 +30,9 @@ more than showing something that does not:
   it is blocked; if the author says it is not ready, the row says so.
 - A stalled pull request comes back to Your turn only when the reading says it is waiting
   on you, and is at least as sure of that as the rules were of where it stood. (It still
-  says how long it has been quiet.) One waiting on anyone else stays stalled, and the
-  reading only says what it has been waiting on.
+  says how long it has been quiet.) A review you never began comes back to Not started
+  instead. One waiting on anyone else stays stalled, and the reading only says what it has
+  been waiting on.
 - A reading is of the pull request as it stood. Once the pull request changes, the old
   reading is dropped until Claude has read it again.
 

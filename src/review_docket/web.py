@@ -456,6 +456,9 @@ def create_app(
     async def move(request: Request, pr_id: str):
         form = await _form(request)
         lane = form.get("lane") or None
+        if lane == "snoozed":
+            # From a page drawn when Snoozed was a lane of its own: it means a snooze.
+            return await snooze(request, pr_id)
         if lane is not None and lane not in LANES:
             return PlainTextResponse("There is no such lane.", status_code=400)
         row = pr_identity(pr_id)
@@ -464,6 +467,18 @@ def create_app(
         at = clock().strftime("%Y-%m-%dT%H:%M:%SZ") if clock else db.utc_now()
         store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=at)
         await run_in_threadpool(recorder.record_quietly)
+        return _done(request)
+
+    @app.post("/pr/{pr_id}/snooze")
+    async def snooze(request: Request, pr_id: str):
+        """Snooze a pull request, or wake it with `snoozed=0`. It stays in its lane, at the foot of it while snoozed."""
+        form = await _form(request)
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked.", status_code=404)
+        at = clock().strftime("%Y-%m-%dT%H:%M:%SZ") if clock else db.utc_now()
+        waking = form.get("snoozed") == "0"
+        store.set_snoozed(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), at=None if waking else at)
         return _done(request)
 
     def tracked_pull(pr_id: str) -> PullRequest | None:

@@ -85,8 +85,8 @@
   }
 
   // Lanes, groups and folds are all <details>. Each remembers how it was left, in this
-  // browser, whenever that differs from how the page draws it (the fold of long-quiet rows
-  // starts closed; everything else starts open).
+  // browser, whenever that differs from how the page draws it (the fold of snoozed rows
+  // at the foot of a lane starts closed; everything else starts open).
   const startsOpen = (details) => !details.classList.contains("fold");
 
   function restoreGroups() {
@@ -105,7 +105,7 @@
   }, true);
 
   // Expand all and collapse all, over the lanes. Expanding opens every lane and group, and leaves the folds of
-  // long-quiet rows as they are: they are folded away to keep out of sight. Collapsing closes the lot. Each one
+  // snoozed rows as they are: you set those aside to keep them out of sight. Collapsing closes the lot. Each one
   // changed is remembered, as one changed by hand is.
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("[data-fold-all]");

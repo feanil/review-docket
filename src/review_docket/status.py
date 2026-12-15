@@ -6,9 +6,10 @@ Every tracked pull request lands in one lane:
     ready        approved and passing; it only needs merging
     their_turn   you are waiting on the author or on reviewers
     blocked      waiting on someone outside the author-reviewer exchange
-    stalled      was under review, but nobody has touched it in a while
+    stalled      nobody has touched it in a while, whatever it was waiting on
     not_started  review has not begun
-    snoozed      you set it aside until someone next acts on it
+
+A pull request you snoozed stays in its lane, set aside until someone next acts on it or the snooze runs out.
 
 The rules read GitHub's record of who did what, and when. They cannot read
 meaning: a comment that says "still working on this" looks the same as one that
@@ -28,8 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from .config import StatusConfig
 
-LANES = ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started", "snoozed")
-SNOOZED = "snoozed"       # the one lane no rule assigns: a row is here because you set it aside
+LANES = ("your_turn", "ready", "their_turn", "blocked", "stalled", "not_started")
 LANE_TITLES = {
     "your_turn": "Your turn",
     "ready": "Ready to merge",
@@ -37,18 +37,15 @@ LANE_TITLES = {
     "blocked": "Blocked",
     "stalled": "Stalled",
     "not_started": "Not started",
-    "snoozed": "Snoozed",
 }
 LANE_HINTS = {
     "your_turn": "Someone is waiting on you.",
     "ready": "Approved and passing. It only needs merging.",
     "their_turn": "You are waiting on the author or on reviewers.",
     "blocked": "Waiting on someone outside the review exchange.",
-    "stalled": "Under review once, but quiet for a while.",
+    "stalled": "Nothing has happened on it in a while.",
     "not_started": "Review has not begun.",
-    "snoozed": "Set aside by you until someone next acts, or the snooze runs out.",
 }
-ACTIVE_LANES = ("your_turn", "ready", "their_turn", "blocked")
 BEFORE_THAT = " Before that: "     # joins "Quiet for 3 weeks." to what a stalled pull request was waiting on
 FAILING = {"FAILURE", "ERROR"}
 TALK = ("comment", "review")
@@ -117,6 +114,8 @@ class Status:
     notes: tuple[str, ...] = ()
     was: str | None = None            # for a stalled or overridden status, the lane the rules chose
     overridden: bool = False
+    stalled_at: str | None = None     # for one stalled by time: when it had been quiet long enough
+    snoozed: bool = False             # you set it aside: it stays in its lane, at the foot of it
     firm: bool = False                # rests on a plain fact, which no reading of the conversation can change
     read: str | None = None           # how Claude's reading changed it: 'moved', 'settled' or 'noted'
     rules_reason: str | None = None   # what the rules alone said, when Claude's reading replaced it
@@ -226,10 +225,11 @@ def compute_all(
 
 
 def compute_status(
-    facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stepped_back_at: str | None = None,
+    facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stall: bool = True,
+    stepped_back_at: str | None = None,
 ) -> Status:
-    """Where the rules put a pull request. `stepped_back_at` is when you took yourself off its reviewers here, to
-    watch it instead (see stepped_back)."""
+    """Where the rules put a pull request. `stall=False` keeps it out of Stalled however quiet it is, as a pin does.
+    `stepped_back_at` is when you took yourself off its reviewers here, to watch it instead (see stepped_back)."""
     context = _Context(facts, viewer, settings, now, stepped_back_at=stepped_back_at)
     status = _author_status(context) if context.role == "author" else _reviewer_status(context)
     status = replace(status, role=context.role, last_activity_at=context.last_activity)
@@ -256,47 +256,37 @@ def compute_status(
             blockers=(f"the “{label}” label",),
         )
 
-    quiet_since = context.last_activity
-    if status.lane in ACTIVE_LANES and quiet_since:
-        limit = now - timedelta(days=settings.stalled_after_days)
-        if _parse(quiet_since) < limit:
-            status = replace(
-                status,
-                lane="stalled",
-                was=status.was or status.lane,
-                reason=f"Quiet for {_span(quiet_since, now)}.{BEFORE_THAT}{_lower_first(status.reason)}",
-            )
-    return status
+    return went_quiet(status, context.last_activity, now, settings) if stall else status
 
 
-def apply_override(
-    status: Status, lane: str | None, set_at: str | None, now: datetime, snooze_days: int = 7
-) -> Status:
-    """Apply a lane the user chose by hand. It holds until the pull request sees new activity.
+def went_quiet(status: Status, quiet_since: str | None, now: datetime, settings: StatusConfig) -> Status:
+    """`status`, moved to Stalled if nothing has happened since `quiet_since` for `stalled_after_days`. Any lane
+    stalls, Not started too: whatever a pull request was waiting on, nobody has done anything about it."""
+    if status.lane == "stalled" or not quiet_since:
+        return status
+    stalled_at = _parse(quiet_since) + timedelta(days=settings.stalled_after_days)
+    if stalled_at >= now:
+        return status
+    return replace(
+        status,
+        lane="stalled",
+        was=status.was or status.lane,
+        overridden=False,
+        reason=f"Quiet for {_span(quiet_since, now)}.{BEFORE_THAT}{_lower_first(status.reason)}",
+        stalled_at=stalled_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
 
-    A snooze also runs out after `snooze_days` (0 for never). What you snooze is often
-    something only you can move, so nobody else acting on it cannot be the only way back.
-    """
+
+def apply_override(status: Status, lane: str | None, set_at: str | None, now: datetime) -> Status:
+    """Apply a lane the user chose by hand. It holds until the pull request sees new activity."""
     if not lane or lane not in LANES or not set_at:
         return status
     if status.last_activity_at and status.last_activity_at > set_at:
         return status
-    if lane == SNOOZED and snooze_days:
-        left = (_parse(set_at) + timedelta(days=snooze_days) - now).total_seconds()
-        if left <= 0:
-            # It ran its course with nobody acting. Back it comes, and the row says why.
-            return replace(status, notes=(*status.notes, "snooze ended"))
-        words = (
-            f"Snoozed {_span(set_at, now)} ago. It comes back in {_time_left(left)}, or sooner if someone acts on it."
-            f"{BEFORE_THAT}{_lower_first(status.reason)}"
-        )
-    elif lane == SNOOZED:
-        words = f"Snoozed {_span(set_at, now)} ago, until someone next acts on it.{BEFORE_THAT}{_lower_first(status.reason)}"
-    else:
-        words = (
-            f"You moved this here {_span(set_at, now)} ago. "
-            f"{'Claude reads it as' if status.read else 'The rules say'}: {_lower_first(status.reason)}"
-        )
+    words = (
+        f"You moved this here {_span(set_at, now)} ago. "
+        f"{'Claude reads it as' if status.read else 'The rules say'}: {_lower_first(status.reason)}"
+    )
     return replace(
         status,
         lane=lane,
@@ -304,6 +294,25 @@ def apply_override(
         overridden=True,
         reason=words,
     )
+
+
+def apply_snooze(status: Status, snoozed_at: str | None, now: datetime, snooze_days: int = 7) -> Status:
+    """Mark a pull request you snoozed. It stays in its lane, set aside at the foot of it, until someone next acts on
+    it, or until `snooze_days` have passed (0 for no limit). What you snooze is often something only you can move, so
+    nobody else acting on it cannot be the only way back."""
+    if not snoozed_at:
+        return status
+    if status.last_activity_at and status.last_activity_at > snoozed_at:
+        return status
+    if snooze_days:
+        left = (_parse(snoozed_at) + timedelta(days=snooze_days) - now).total_seconds()
+        if left <= 0:
+            # It ran its course with nobody acting. Back it comes, and the row says why.
+            return replace(status, notes=(*status.notes, "snooze ended"))
+        words = f"Snoozed {_span(snoozed_at, now)} ago. It wakes in {_time_left(left)}, or sooner if someone acts on it."
+    else:
+        words = f"Snoozed {_span(snoozed_at, now)} ago, until someone next acts on it."
+    return replace(status, snoozed=True, reason=f"{words}{BEFORE_THAT}{_lower_first(status.reason)}")
 
 
 HANDLE = re.compile(r"(?<![\w/@])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9._-]+)?")
@@ -402,9 +411,11 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
             return moved()
         quiet = status.reason.split(BEFORE_THAT)[0]      # "Quiet for 5 weeks."
         if target == "your_turn" and sure >= CONFIDENCE_RANK[status.confidence]:
+            # Waiting on a review you never began, it goes back to Not started: Claude never starts one for you.
             return replace(
-                status, lane="your_turn", was="stalled", reason=f"{quiet} {words}", waiting_on=("you",),
-                confidence=verdict.confidence, read="moved", rules_reason=status.reason,
+                status, lane="not_started" if status.was == "not_started" else "your_turn", was="stalled",
+                reason=f"{quiet} {words}", waiting_on=("you",), confidence=verdict.confidence, read="moved",
+                rules_reason=status.reason, stalled_at=None,
             )
         # Still quiet, so still stalled. But Claude can say what it has been waiting on all this time.
         return replace(status, reason=f"{quiet} {words}", was=target, read="noted", rules_reason=status.reason)
@@ -450,6 +461,7 @@ def apply_session(
         since=wait_despite_review(status, began_at or touched_at),
         waiting_on=("you",),
         confidence="high",
+        stalled_at=None,
     )
 
 

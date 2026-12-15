@@ -1,5 +1,7 @@
-"""How the board is laid out: collapsible lanes, the fold of long-quiet rows, search, and who is blocking."""
+"""How the board is laid out: collapsible lanes, Stalled, snoozed rows at the foot of their lane, search, and who is
+blocking."""
 
+import json
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -74,9 +76,9 @@ def lane(html, name, following=None):
     return rest.split(f'id="lane-{following}"')[0] if following else rest
 
 
-def fold_of(lane_html):
-    assert '<details class="fold"' in lane_html
-    before, _, after = lane_html.partition('<details class="fold"')
+def snoozed_of(lane_html):
+    """A lane's rows that are awake, and those snoozed at the foot of it."""
+    before, _, after = lane_html.partition('<details class="fold fold-snoozed"')
     return before, after
 
 
@@ -90,7 +92,7 @@ def test_every_lane_with_rows_can_be_collapsed_and_remembers_itself_by_name(tmp_
         assert f'<details class="lane lane-{name}" open data-key="lane:{name}">' in html
     # Its heading is the handle, and still carries the count, so a closed lane says how much is in it.
     assert '<summary class="lane-head">' in html
-    assert 'Not started <span class="count">6</span>' in html
+    assert 'Not started <span class="count">3</span>' in html and 'Stalled <span class="count">3</span>' in html
     # A lane with nothing in it has nothing to collapse.
     assert '<section class="lane lane-your_turn lane-empty"' in html
     assert '<details class="lane lane-your_turn"' not in html
@@ -113,33 +115,31 @@ def test_expand_all_and_collapse_all_are_pictures_beside_group_by(tmp_path):
     assert "data-fold-all" not in client.get("/", params={"q": "no such pull request"}).text
 
 
-# ------------------------------------------------------------------- fold
+# ---------------------------------------------------------------- stalled
 
 
-def test_rows_quiet_for_four_weeks_are_folded_away_with_a_count(tmp_path):
+def test_rows_quiet_for_four_weeks_move_to_stalled_whatever_lane_they_were_in(tmp_path):
     client, _, _ = a_board(tmp_path)
     html = client.get("/").text
-    shown, folded = fold_of(lane(html, "not_started"))
-    assert "Fresh parser fix" in shown and "Fresh cache layer" in shown       # three weeks quiet is not four
-    assert "Old import rewrite" not in shown
-    assert "Old import rewrite" in folded and "Old docs cleanup" in folded and "Old pinned experiment" in folded
-    assert '<details class="fold" data-key="fold:not_started">' in html       # closed until asked for; no "open"
-    assert '<span class="count">3</span> more with no activity in the last 4 weeks' in html
-    # The lane's own count is everything in it, folded or not.
-    assert 'Not started <span class="count">6</span>' in html
+    unstarted = lane(html, "not_started")
+    assert "Fresh parser fix" in unstarted and "Fresh cache layer" in unstarted       # three weeks quiet is not four
+    stalled = lane(html, "stalled", "not_started")
+    assert all(title in stalled for title in ("Old import rewrite", "Old docs cleanup", "Old pinned experiment"))
+    assert "Quiet for 10 weeks. Before that: your review was requested" in stalled
+    # No lane folds its quiet rows away any more: they are in Stalled.
+    assert "with no activity in the last" not in html and "fold-snoozed" not in html
     assert "7 pull requests" in html
 
 
-def test_a_pinned_row_is_never_folded(tmp_path):
+def test_a_pinned_row_never_stalls(tmp_path):
     client, _, _ = a_board(tmp_path)
     client.post("/pr/PR6/pin", content="pinned=1", headers=FETCH)
     html = client.get("/").text
-    shown, folded = fold_of(lane(html, "not_started"))
-    assert "Old pinned experiment" in shown and "Old pinned experiment" not in folded
-    assert '<span class="count">2</span> more with no activity' in html
+    assert "Old pinned experiment" in lane(html, "not_started") and "Old pinned experiment" not in lane(html, "stalled", "not_started")
+    assert 'Stalled <span class="count">2</span>' in html
 
 
-def test_a_row_with_a_claude_session_you_touched_lately_is_never_folded(tmp_path):
+def test_a_row_with_a_claude_session_you_touched_lately_stays_out_of_stalled(tmp_path):
     client, config, conn = a_board(tmp_path)
     sessions = SessionStore(config.sessions_db_path)
     sessions.add(id="11111111-1111-1111-1111-111111111111", pr_id="PR3", repo=CORE, number=3, is_sensitive=0, name="Review", profile="review",
@@ -149,17 +149,15 @@ def test_a_row_with_a_claude_session_you_touched_lately_is_never_folded(tmp_path
     board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
     in_hand = next(found for found in board.lanes if found.key == "your_turn")   # a review in hand is your turn
     assert [row.title for group in in_hand.groups for row in group.rows] == ["Old import rewrite"]
-    assert in_hand.folded_count == 0
 
-    # A session nobody has touched for as long is no reason to keep the row in view.
+    # A session nobody has touched for as long is no reason to keep the row out of Stalled.
     sessions.update("11111111-1111-1111-1111-111111111111", created_at="2026-10-02T00:00:00Z", started_at="2026-10-02T00:00:00Z", finished_at="2026-10-02T00:10:00Z")
     board = build_board(conn, config, store, Filters(), now=NOW, sessions=sessions.by_pr())
-    unstarted = next(found for found in board.lanes if found.key == "not_started")
-    assert "Old import rewrite" in [row.title for group in unstarted.folded for row in group.rows]
+    stalled = next(found for found in board.lanes if found.key == "stalled")
+    assert "Old import rewrite" in [row.title for group in stalled.groups for row in group.rows]
 
 
-def test_nothing_in_your_turn_is_folded_however_long_it_has_waited(tmp_path):
-    """A stalled pull request that Claude reads as waiting on you comes back to Your turn, and must stay in view."""
+def test_a_stalled_row_claude_reads_as_waiting_on_you_comes_back_to_your_turn(tmp_path):
     config = parse_config({"ai": {"enabled": True}}, base_dir=tmp_path)
     github = FakeGitHub()
     github.add_pr(
@@ -186,67 +184,26 @@ def test_nothing_in_your_turn_is_folded_however_long_it_has_waited(tmp_path):
         board = build_board(conn, config, store, Filters(), now=NOW)
         return {found.key: found for found in board.lanes}
 
-    # By the rules alone it has stalled, and a stalled row this quiet is folded.
-    assert lanes()["stalled"].folded_count == 1 and lanes()["your_turn"].count == 0
+    # By the rules alone both have stalled.
+    assert lanes()["stalled"].count == 2 and lanes()["your_turn"].count == 0
 
     ReadingPass(config, conn, FakeAnalyst(next_move="you", confidence="high", reason="Alice says it is ready.")).run(only="PR1")
     mine = lanes()["your_turn"]
     assert [row.title for group in mine.groups for row in group.rows] == ["Waiting on me since October"]
-    assert mine.folded_count == 0
     assert mine.groups[0].rows[0].status.reason == "Quiet for 10 weeks. Alice says it is ready."
-    # The same age still folds a row in any other lane.
-    assert lanes()["not_started"].folded_count == 1
+    assert lanes()["stalled"].count == 1
 
 
-def test_a_search_looks_through_folded_rows_too(tmp_path):
-    client, _, _ = a_board(tmp_path)
-    html = client.get("/?q=old").text
-    assert "3 of 7 pull requests" in html
-    assert '<details class="fold"' not in html                 # found rows are simply shown
-    assert "Old import rewrite" in html and "Fresh parser fix" not in html
-    # Other filters narrow the list but still fold what is quiet.
-    assert '<details class="fold"' in client.get("/?role=reviewer").text
-
-
-def test_a_lane_of_only_quiet_rows_shows_just_the_count(tmp_path):
-    client, _, _ = a_board(tmp_path)
-    html = client.get("/?q=&author=alice").text
-    assert "more with no activity" in html
-    only_old = client.get("/?label=none-such").text
-    assert "No pull requests match" in only_old
-    config = parse_config({"status": {"fold_after_days": 1}}, base_dir=tmp_path / "strict")
-    conn = db.connect(config.cache_db_path)
-    github = FakeGitHub()
-    github.add_pr(pr_node("PR1", CORE, 1, title="Only one", updatedAt="2026-12-01T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
-    Syncer(config, conn, github).run()
-    board = build_board(conn, config, StateStore(config.state_dir, config.local_state_dir), Filters(), now=NOW)
-    unstarted = next(found for found in board.lanes if found.key == "not_started")
-    assert (unstarted.count, unstarted.folded_count, unstarted.groups, unstarted.fold_span) == (1, 1, [], "day")
-
-
-def test_grouping_applies_inside_the_fold_as_well(tmp_path):
-    client, _, _ = a_board(tmp_path)
-    html = client.get("/?group=repo").text
-    _, folded = fold_of(lane(html, "not_started"))
-    assert 'data-key="fold:not_started:repo:openedx/openedx-core"' in folded   # its own key, so it folds on its own
-    assert 'data-key="not_started:repo:openedx/openedx-core"' in html
-
-
-@pytest.mark.parametrize("days, words", [(0, None), (7, "week"), (28, "4 weeks"), (30, "30 days")])
-def test_the_fold_follows_the_setting(tmp_path, days, words):
-    client, _, _ = a_board(tmp_path, status={"fold_after_days": days})
+@pytest.mark.parametrize("days, stalled", [(7, ["Fresh cache layer"]), (28, []), (84, None)])
+def test_how_long_it_takes_to_stall_follows_the_setting(tmp_path, days, stalled):
+    client, _, _ = a_board(tmp_path, status={"stalled_after_days": days})
     html = client.get("/").text
-    if words is None:
-        assert '<details class="fold"' not in html and "Old import rewrite" in html
+    if stalled is None:
+        # The oldest here went quiet ten weeks ago, not twelve.
+        assert 'class="lane lane-stalled lane-empty"' in html
     else:
-        assert f"with no activity in the last {words}" in html
-
-
-def test_a_longer_fold_keeps_more_in_view(tmp_path):
-    client, _, _ = a_board(tmp_path, status={"fold_after_days": 84})
-    html = client.get("/").text
-    assert '<details class="fold"' not in html           # the oldest here went quiet ten weeks ago, not twelve
-    assert "Old import rewrite" in lane(html, "not_started")
+        assert all(title in lane(html, "stalled", "not_started") for title in (*stalled, "Old import rewrite"))
+        assert "Fresh parser fix" in lane(html, "not_started")                  # two days quiet stalls under none
 
 
 # --------------------------------------------------------------- blockers
@@ -377,11 +334,11 @@ def test_a_row_moved_from_its_marker_goes_to_that_lane_and_can_go_back_to_the_ru
     assert client.post("/pr/PR1/lane", content="lane=", headers=FETCH).status_code == 204
     html = client.get("/").text
     assert "/pr/PR1" in lane(html, "your_turn", "ready") and "Back to where the rules put it" not in move_menu(html, "PR1")
-    # A snoozed row can be moved straight to a lane as well, or handed back to the rules: woken.
-    client.post("/pr/PR2/lane", content="lane=snoozed", headers=FETCH)
+    # A snoozed row stays in its lane, and its marker offers the others as any row's does.
+    client.post("/pr/PR2/snooze", content="snoozed=1", headers=FETCH)
     menu = move_menu(client.get("/").text, "PR2")
-    assert "is-current" not in menu and len(re.findall(r'name="lane" value="[a-z_]+"', menu)) == 6
-    assert "Back to where the rules put it" in menu
+    assert "is-current" in menu and len(re.findall(r'name="lane" value="[a-z_]+"', menu)) == 5
+    assert "Back to where the rules put it" not in menu
 
 
 # ----------------------------------------------------------------- snooze
@@ -401,47 +358,64 @@ def row_of(html, pr_id):
     return html.split(f'data-id="{pr_id}"')[1].split("</article>")[0]
 
 
-def test_snooze_sends_a_row_from_your_turn_to_the_foot_of_the_page(tmp_path):
+def test_snooze_sets_a_row_aside_at_the_foot_of_its_own_lane(tmp_path):
     client, config, _, _ = a_turn_of_mine(tmp_path)
     html = client.get("/").text
     assert "/pr/PR1" in lane(html, "your_turn", "ready")
     assert SNOOZE in row_of(html, "PR1") and '<svg class="icon icon-snooze"' in row_of(html, "PR1")
-    assert "for a week or until someone next acts on it" in row_of(html, "PR1")     # the button says how long
+    assert "at the foot of its lane, for a week or until someone next acts on it" in row_of(html, "PR1")
     assert SNOOZE in row_of(html, "PR2")                            # and so does a row in any other lane
-    assert html.index('id="lane-not_started"') < html.index('id="lane-snoozed"')      # Snoozed comes last
+    assert 'id="lane-snoozed"' not in html                         # Snoozed is not a lane of its own
 
-    assert client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH).status_code == 204
+    assert client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH).status_code == 204
     html = client.get("/").text
-    assert "/pr/PR1" not in lane(html, "your_turn", "ready")
-    snoozed = lane(html, "snoozed")
-    assert "/pr/PR1" in snoozed
-    assert "Snoozed a moment ago. It comes back in 7 days, or sooner if someone acts on it. Before that: @alice pushed 2 commits" in snoozed
+    awake, snoozed = snoozed_of(lane(html, "your_turn", "ready"))
+    assert "/pr/PR1" not in awake and "/pr/PR1" in snoozed
+    assert '<details class="fold fold-snoozed" data-key="snoozed:your_turn">' in html       # folded until asked for
+    assert '<span class="count">1</span> snoozed' in snoozed
+    assert 'Your turn <span class="count">1</span>' in html        # the lane still counts it
+    assert "Snoozed a moment ago. It wakes in 7 days, or sooner if someone acts on it. Before that: @alice pushed 2 commits" in snoozed
     assert WAKE in row_of(html, "PR1") and SNOOZE not in row_of(html, "PR1")     # the same picture, now switched on
-    assert 'Snoozed <span class="count">1</span>' in html
     # It is remembered with your other choices, in the store that is shared between machines.
-    kept = (config.state_dir / "prs/openedx/openedx-core/1.json").read_text()
-    assert '"lane": "snoozed"' in kept
+    kept = json.loads((config.state_dir / "prs/openedx/openedx-core/1.json").read_text())
+    assert (kept["snoozed_at"], kept["lane"]) == ("2026-12-11T12:00:00Z", None)
 
     # The details say so. Waking it is the row's to do: the details have no buttons for it.
     detail = client.get("/pr/PR1").text
     assert "snoozed by you" in detail and WAKE not in detail
 
 
-def test_a_row_in_any_lane_can_be_snoozed_and_wakes_into_the_lane_it_came_from(tmp_path):
+def test_a_row_in_any_lane_can_be_snoozed_and_keeps_a_lane_you_chose(tmp_path):
     client, _, _, _ = a_turn_of_mine(tmp_path)
-    assert "/pr/PR2" in lane(client.get("/").text, "not_started", "snoozed")
-    assert client.post("/pr/PR2/lane", content="lane=snoozed", headers=FETCH).status_code == 204
+    assert client.post("/pr/PR2/snooze", content="snoozed=1", headers=FETCH).status_code == 204
     html = client.get("/").text
-    assert "/pr/PR2" not in lane(html, "not_started", "snoozed")
-    snoozed = lane(html, "snoozed")
+    _, snoozed = snoozed_of(lane(html, "not_started"))
     # The row still says what it was waiting for, after how long it is set aside.
-    assert "/pr/PR2" in snoozed and "Snoozed a moment ago. It comes back in 7 days" in row_of(html, "PR2")
+    assert "/pr/PR2" in snoozed and "Snoozed a moment ago. It wakes in 7 days" in row_of(html, "PR2")
     assert "Before that: your review was requested" in row_of(html, "PR2")
     assert WAKE in row_of(html, "PR2")
-
-    client.post("/pr/PR2/lane", content="lane=", headers=FETCH)
+    client.post("/pr/PR2/snooze", content="snoozed=0", headers=FETCH)
     html = client.get("/").text
-    assert "/pr/PR2" in lane(html, "not_started", "snoozed") and SNOOZE in row_of(html, "PR2")
+    assert "/pr/PR2" in lane(html, "not_started") and "fold-snoozed" not in html and SNOOZE in row_of(html, "PR2")
+
+    # A lane you chose by hand holds through a snooze, and through waking from it.
+    client.post("/pr/PR1/lane", content="lane=blocked", headers=FETCH)
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
+    _, snoozed = snoozed_of(lane(client.get("/").text, "blocked", "stalled"))
+    assert "/pr/PR1" in snoozed
+    client.post("/pr/PR1/snooze", content="snoozed=0", headers=FETCH)
+    assert "/pr/PR1" in lane(client.get("/").text, "blocked", "stalled")
+
+
+def test_a_snooze_from_before_snoozed_was_part_of_a_lane_still_counts(tmp_path):
+    client, config, _, _ = a_turn_of_mine(tmp_path)
+    # A page drawn when Snoozed was a lane snoozes a row as it did, and a file written then reads as a snooze.
+    assert client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH).status_code == 204
+    assert "/pr/PR1" in snoozed_of(lane(client.get("/").text, "your_turn", "ready"))[1]
+    path = config.state_dir / "prs/openedx/openedx-core/2.json"
+    path.write_text(json.dumps({"pinned": False, "lane": "snoozed", "lane_set_at": "2026-12-11T11:00:00Z"}))
+    html = client.get("/").text
+    assert "/pr/PR2" in snoozed_of(lane(html, "not_started"))[1] and "Snoozed 1 hour ago" in row_of(html, "PR2")
 
 
 def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
@@ -457,40 +431,38 @@ def test_every_row_has_the_one_snooze_button_whatever_its_lane(tmp_path):
 
 def test_wake_puts_a_snoozed_row_back(tmp_path):
     client, config, _, _ = a_turn_of_mine(tmp_path)
-    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
-    client.post("/pr/PR1/lane", content="lane=", headers=FETCH)
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
+    client.post("/pr/PR1/snooze", content="snoozed=0", headers=FETCH)
     html = client.get("/").text
-    assert "/pr/PR1" in lane(html, "your_turn", "ready")
-    assert 'Snoozed <span class="count">0</span>' in html
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "fold-snoozed" not in html
     assert not list(config.state_dir.rglob("*.json"))
 
 
-def test_a_snoozed_row_comes_back_by_itself_when_someone_acts(tmp_path):
+def test_a_snoozed_row_wakes_by_itself_when_someone_acts(tmp_path):
     client, config, conn, github = a_turn_of_mine(tmp_path)
-    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
-    assert "/pr/PR1" in lane(client.get("/").text, "snoozed")
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
+    assert "/pr/PR1" in snoozed_of(lane(client.get("/").text, "your_turn", "ready"))[1]
 
     github.prs["PR1"]["timelineItems"]["nodes"].append(comment("E9", "alice", "2026-12-11T13:00:00Z", "Any chance of a look today?"))
     github.prs["PR1"]["updatedAt"] = "2026-12-11T13:00:00Z"
     Syncer(config, conn, github).run()
     html = client.get("/").text
-    assert "/pr/PR1" in lane(html, "your_turn", "ready")
-    assert "/pr/PR1" not in lane(html, "snoozed")
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "fold-snoozed" not in html
 
 
 def test_a_snooze_ends_by_itself_and_the_row_says_so(tmp_path):
     time = {"now": NOW}
     client, _, _, _ = a_turn_of_mine(tmp_path, clock=lambda: time["now"], snooze_days=2)
     assert "for 2 days or until someone next acts on it" in client.get("/").text
-    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
 
     time["now"] = NOW + timedelta(days=1, hours=1)
-    snoozed = lane(client.get("/").text, "snoozed")
-    assert "/pr/PR1" in snoozed and "Snoozed 1 day ago. It comes back in 23 hours" in snoozed
+    _, snoozed = snoozed_of(lane(client.get("/").text, "your_turn", "ready"))
+    assert "/pr/PR1" in snoozed and "Snoozed 1 day ago. It wakes in 23 hours" in snoozed
 
     time["now"] = NOW + timedelta(days=2, minutes=1)
     html = client.get("/").text
-    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "/pr/PR1" not in lane(html, "snoozed")
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "fold-snoozed" not in html
     assert '<span class="tag">snooze ended</span>' in row_of(html, "PR1")
     assert SNOOZE in row_of(html, "PR1")                             # and it can be snoozed again
 
@@ -499,23 +471,43 @@ def test_a_snooze_with_no_time_limit_says_so(tmp_path):
     time = {"now": NOW}
     client, _, _, _ = a_turn_of_mine(tmp_path, clock=lambda: time["now"], snooze_days=0)
     html = client.get("/").text
-    assert "at the foot of the page, until someone next acts on it" in row_of(html, "PR1")
-    client.post("/pr/PR1/lane", content="lane=snoozed", headers=FETCH)
-    time["now"] = NOW + timedelta(days=2)       # still short of the fortnight after which the rules call it stalled
-    assert "Snoozed 2 days ago, until someone next acts on it." in lane(client.get("/").text, "snoozed")
+    assert "at the foot of its lane, until someone next acts on it" in row_of(html, "PR1")
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
+    time["now"] = NOW + timedelta(days=2)
+    assert "Snoozed 2 days ago, until someone next acts on it." in lane(client.get("/").text, "your_turn", "ready")
 
 
-def test_a_snoozed_row_is_never_folded_and_a_sensitive_one_stays_local(tmp_path):
+def test_a_snoozed_row_stays_in_its_lane_whatever_it_is_and_a_sensitive_one_stays_local(tmp_path):
     client, config, _ = a_board(tmp_path)
-    client.post("/pr/PR3/lane", content="lane=snoozed", headers=FETCH)      # quiet since October
-    client.post("/pr/PR7/lane", content="lane=snoozed", headers=FETCH)      # sensitive
-    snoozed = lane(client.get("/").text, "snoozed")
-    assert "Old import rewrite" in snoozed and '<details class="fold"' not in snoozed
+    client.post("/pr/PR3/snooze", content="snoozed=1", headers=FETCH)      # stalled: quiet since October
+    client.post("/pr/PR7/snooze", content="snoozed=1", headers=FETCH)      # sensitive
+    html = client.get("/").text
+    assert "Old import rewrite" in snoozed_of(lane(html, "stalled", "not_started"))[1]
+    _, snoozed = snoozed_of(lane(html, "not_started"))
     assert "/pr/PR7" in snoozed and "ghsa" not in snoozed
     shared = sorted(str(path.relative_to(config.state_dir)) for path in config.state_dir.rglob("*.json"))
     local = sorted(str(path.relative_to(config.local_state_dir)) for path in config.local_state_dir.rglob("*.json"))
     assert shared == ["prs/openedx/openedx-core/3.json"]
     assert local == ["prs/openedx/openedx-core-ghsa-1234-abcd/1.json"]
+
+
+def test_a_search_shows_snoozed_rows_too(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    client.post("/pr/PR3/snooze", content="snoozed=1", headers=FETCH)
+    html = client.get("/?q=old").text
+    assert "3 of 7 pull requests" in html
+    assert '<details class="fold fold-snoozed" open>' in html and "Old import rewrite" in html
+    # Other filters narrow the list but still fold what is snoozed.
+    assert '<details class="fold fold-snoozed" data-key="snoozed:stalled">' in client.get("/?role=reviewer").text
+
+
+def test_grouping_applies_among_snoozed_rows_as_well(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    client.post("/pr/PR1/snooze", content="snoozed=1", headers=FETCH)
+    html = client.get("/?group=repo").text
+    _, snoozed = snoozed_of(lane(html, "not_started"))
+    assert 'data-key="snoozed:not_started:repo:openedx/openedx-core"' in snoozed   # its own key, so it folds on its own
+    assert 'data-key="not_started:repo:openedx/openedx-core"' in html
 
 
 # ------------------------------------------------------ GitHub beside the list
@@ -756,11 +748,12 @@ def test_an_advisory_keeps_its_number_whatever_else_is_filtered_out(tmp_path):
     html = client.get("/?group=advisory&author=bob").text
     assert "1 of 5 pull requests" in html
     assert [(heading, rows) for _, heading, _, rows in groups_in(html)] == [("Security advisory 2", ["PR12"])]
-    # And in whatever lane its pull requests are: one of the first advisory's is snoozed.
-    client.post("/pr/PR11/lane", content="lane=snoozed", headers=FETCH)
+    # And among snoozed rows too: one of the first advisory's is snoozed.
+    client.post("/pr/PR11/snooze", content="snoozed=1", headers=FETCH)
     html = client.get("/?group=advisory").text
-    assert [(heading, rows) for _, heading, _, rows in groups_in(lane(html, "snoozed"))] == [("Security advisory 1", ["PR11"])]
-    first, second, _ = groups_in(lane(html, "not_started", "snoozed"))
+    awake, snoozed = snoozed_of(lane(html, "not_started"))
+    assert [(heading, rows) for _, heading, _, rows in groups_in(snoozed)] == [("Security advisory 1", ["PR11"])]
+    first, second, _ = groups_in(awake)
     assert (first[1], first[3]) == ("Security advisory 1", ["PR10"]) and second[1] == "Security advisory 2"
 
 

@@ -226,7 +226,7 @@ details.lane[open] > summary.lane-head h2::before { transform: rotate(90deg); }
 details.lane:not([open]) > summary.lane-head { border-bottom-style: dashed; }
 details.lane:not([open]) > summary.lane-head .hint { display: none; }
 
-/* Rows nobody has touched in a long while, folded away at the foot of their lane. */
+/* Rows you snoozed, folded away at the foot of their lane. */
 .fold > summary {
   cursor: pointer; padding: 0.5rem 0 0.55rem 2.15rem;
   color: var(--ink-2); border-bottom: 1px solid var(--rule);
@@ -484,11 +484,6 @@ button[disabled] { opacity: 0.55; cursor: progress; }
   background: repeating-linear-gradient(135deg, var(--ink-3) 0 1.5px, transparent 1.5px 4px);
 }
 .court-stalled::before, .court-stalled::after { border-style: dotted; }
-/* Snoozed: your cell is dashed (you set it aside), theirs is faint (nobody has moved since). */
-.court-snoozed::before { border-style: dashed; }
-.court-snoozed::after { border-color: var(--rule); }
-.lane-snoozed .row { opacity: 0.86; }
-.lane-snoozed .row:hover, .lane-snoozed .row.is-cursor { opacity: 1; }
 .court-untracked::before, .court-untracked::after { border-color: var(--rule); }
 
 /* -------------------------------------------------------------- drawer */
