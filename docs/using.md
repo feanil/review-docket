@@ -298,7 +298,9 @@ as the day began and as it ended: "Your turn 12 → 9". Today's say how many sta
 A lane whose count did not change shows the count alone, dimmed. On the day History began,
 which it saw only part of, the lanes show only how the day ended.
 
-Each count is also a link that shows only what it counts, one at a time. A lane shows the
+Apart from Everything, a count shows only its marker and its number until you choose it,
+when its name shows too; resting the pointer on one says what it counts. Each count is also
+a link that shows only what it counts, one at a time. A lane shows the
 pull requests that ended the day in it, and under them the ones that started the day there
 and left it, so that together they explain the change. Merged, Closed and Dropped show the
 pull requests the day ended that way. Choose the count again, or **Everything**, to see the

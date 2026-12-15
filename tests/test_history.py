@@ -440,6 +440,11 @@ def test_a_day_counts_each_lane_as_it_began_and_ended_and_each_count_shows_what_
     chip = html.split('data-history-go="your_turn"')[1].split("</a>")[0]
     assert 'aria-current="true"' in chip and "<b>4 → 3</b>" in chip and 'href="/history?day=2030-01-10"' in html
     assert "<b>0</b>" in html.split('data-history-go="ready"')[1].split("</a>")[0]
+    # Only the chosen count, and Everything, show their names. The others keep theirs for a screen reader.
+    def name(key):
+        return html.split(f'data-history-go="{key}"')[1].split('<span class="history-chip-name')[1].split("</span>")[0]
+    assert name("your_turn") == '">Your turn' and name("everything") == '">Everything'
+    assert name("ready") == ' visually-hidden">Ready to merge' and name("merged") == ' visually-hidden">Merged'
     assert "Ended the day in Your turn" in html and "so far" not in html
     assert 'data-history-go="later"' in html and 'data-history-go="earlier"' not in html
     # Everything and how the day took pull requests off your list come first; each lane's count on a row of its own,
