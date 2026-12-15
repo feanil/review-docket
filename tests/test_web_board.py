@@ -317,6 +317,20 @@ def test_a_masked_row_still_opens_its_page_on_github_without_naming_it(tmp_path)
     assert f'href="https://github.com/{ADVISORY}/pull/1"' in client.get("/").text
 
 
+def test_a_rows_repository_shows_only_the_pull_requests_in_it(tmp_path):
+    client, _, _ = a_board(tmp_path)
+    html = client.get("/").text
+    link = '<a class="ref-repo" href="/?repo=openedx%2Fopenedx-core" title="Show only pull requests in openedx/openedx-core">'
+    assert f'<span class="ref">{link}openedx/openedx-core</a>#1</span>' in row_of(html, "PR1")
+    # Another filter stays as it was.
+    assert 'href="/?role=reviewer&amp;repo=openedx%2Fopenedx-core"' in row_of(client.get("/?role=reviewer").text, "PR1")
+    # A masked row's repository is a secret, so its reference stays words.
+    assert '<span class="ref">(sensitive)</span>' in row_of(html, "PR7") and "ref-repo" not in row_of(html, "PR7")
+
+    shown = client.get("/?repo=openedx%2Fopenedx-core").text
+    assert 'data-id="PR1"' in shown and 'data-id="PR7"' not in shown
+
+
 def test_the_way_to_github_only_ever_leads_to_github(tmp_path):
     client, _, conn = a_board(tmp_path)
     conn.execute("UPDATE pull_requests SET url = 'https://evil.example/phish' WHERE id = 'PR7'")
