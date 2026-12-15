@@ -16,6 +16,8 @@ from .status import (
     LANE_HINTS,
     LANE_TITLES,
     LANES,
+    SNOOZED,
+    PrFacts,
     Status,
     apply_override,
     apply_session,
@@ -27,6 +29,7 @@ from .status import (
 HIDDEN_REF = "(sensitive)"
 HIDDEN_TITLE = "Sensitive pull request, masked"
 GROUPINGS = ("none", "epic", "stack", "advisory", "label", "repo")
+NO_CHOICE = PrState()          # a pull request you have pinned, moved, snoozed and tracked by hand nothing of
 # Lanes whose rows are never folded away for being quiet. What waits on you stays in view
 # however long it has waited: a count is easy to pass over, and someone is waiting. What you
 # snoozed is already out of the way, and should be where you left it when you look for it.
@@ -384,19 +387,10 @@ def _load_views(
         front = foremost(session_views)
         tab = for_tab(session_views, (used or {}).get(pr_id))
         cost, cost_detail = total_cost(session_views)
-        status = compute_status(pr_facts, viewer, config.status, now)
-        status = apply_verdict(status, verdicts.get(pr_id), hide_words=hidden)
-        # A review in hand, whether it started here or GitHub names it: in a review of yours, or in the
-        # description of a pull request of yours. A session matched to it as work on it, not a review, is none.
-        reviewing = foremost([view for view in session_views if view.reviews])
-        if reviewing:
-            # A session that your own pull request's description names moves the row as any other does. But its
-            # sentence says only where GitHub named it, so the row keeps the rules' own words for where it stands.
-            sentence = None if reviewing.found_in == "description" else reviewing.sentence
-            status = apply_session(
-                status, reviewing.kind, sentence, reviewing.touched_at, config.status, now, reviewing.began_at
-            )
-        status = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
+        status, _ = place(
+            pr_facts, viewer, config, now, verdict=verdicts.get(pr_id), reviewing=reviewing_session(session_views),
+            choice=choice, hidden=hidden,
+        )
         chips = tuple(
             EpicChip(link.epic.id, link.epic.ref, link.epic.title, link.inferred)
             for link in epics.get(pr_id, ())
@@ -437,6 +431,54 @@ def _load_views(
             ),
         )
     return views, groups
+
+
+def reviewing_session(session_views: list[SessionView]) -> SessionView | None:
+    """A pull request's review in hand, whether it started here or GitHub names it: in a review of yours, or in the
+    description of a pull request of yours. A session matched to it as work on it, not a review, is none."""
+    return foremost([view for view in session_views if view.reviews])
+
+
+def place(
+    facts: PrFacts,
+    viewer: str,
+    config: Config,
+    now: datetime,
+    *,
+    verdict: ai.Verdict | None = None,
+    reviewing: SessionView | None = None,
+    choice: PrState = NO_CHOICE,
+    hidden: bool = False,
+    timeless: bool = False,
+) -> tuple[Status, str]:
+    """Where a pull request goes, and what put it in that lane last: "rules", "claude" (its reading of the
+    conversation), "session" (a Claude review in hand) or "you" (a lane you chose by hand).
+
+    `timeless` leaves out what time alone does to a row, for History, which records only what someone did. The
+    row never goes stalled, a Claude review in hand never goes stale, and a snooze is looked past: a snoozed row
+    is where it would be without the snooze.
+    """
+    status = compute_status(facts, viewer, config.status, now, stall=not timeless)
+    by = "rules"
+    read = apply_verdict(status, verdict, hide_words=hidden)
+    if read.lane != status.lane:
+        by = "claude"
+    status = read
+    if reviewing:
+        # A session that your own pull request's description names moves the row as any other does. But its
+        # sentence says only where GitHub named it, so the row keeps the rules' own words for where it stands.
+        sentence = None if reviewing.found_in == "description" else reviewing.sentence
+        touched_at = now.strftime(db.TIME_FORMAT) if timeless else reviewing.touched_at
+        held = apply_session(status, reviewing.kind, sentence, touched_at, config.status, now, reviewing.began_at)
+        if held.lane != status.lane:
+            by = "session"
+        status = held
+    if timeless and choice.lane == SNOOZED:
+        return status, by
+    chosen = apply_override(status, choice.lane, choice.lane_set_at, now, config.status.snooze_days)
+    if chosen.overridden:
+        by = "you"
+    return chosen, by
 
 
 def _matches(view: PrView, filters: Filters) -> bool:

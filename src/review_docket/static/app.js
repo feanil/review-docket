@@ -51,6 +51,7 @@
     tellReview();
     if (cursor) setCursor(rowOf(cursor), false);
     if (mentionsDialog?.open) await loadMentions(true);      // what the list of mentions says may have changed too
+    if (historyDialog?.open) await loadHistory(true);        // and History, which looks whenever the list changes
   }
 
   // The switch that masks sensitive pull requests is on the bar, which is drawn once. Each redraw of the
@@ -522,6 +523,11 @@
       mentionsError.hidden = !text;
       return;
     }
+    if (historyDialog?.open) {
+      historyError.textContent = text;
+      historyError.hidden = !text;
+      return;
+    }
     if (!notice) return;
     clearTimeout(noticeTimer);
     notice.classList.remove("is-done");
@@ -744,12 +750,13 @@
     mentionCursor(all[Math.min(Math.max(index + (event.key === "j" ? 1 : -1), 0), all.length - 1)]);
   }
 
-  // Close the list and show a pull request in it: selected, in view, and opened, as a click on its title opens it
-  // (beside the list in the desktop window, with the panel you were last in at the front; the drawer in a browser).
-  // A search or a filter that hides it is cleared (the grouping stays), and the lane, group or fold it is in is opened.
-  async function showInList(id) {
+  // Close a dialog over the list (mentions, or History) and show a pull request in the list: selected, in view, and
+  // opened, as a click on its title opens it (beside the list in the desktop window, with the panel you were last in
+  // at the front; the drawer in a browser). A search or a filter that hides it is cleared (the grouping stays), and
+  // the lane, group or fold it is in is opened.
+  async function showInList(id, dialog = mentionsDialog) {
     showingInList = true;
-    mentionsDialog.close();
+    dialog.close();
     let row = rowOf(id);
     if (!row) {
       const address = new URL(location.href);
@@ -829,6 +836,126 @@
     openMentions(opener);
   });
 
+  // ----------------------------------------------------------- history
+
+  // History: where your pull requests moved, day by day. A dialog over the list, from the clock on the top bar or the
+  // "h" key. It is fetched each time it opens, and again whenever the list is redrawn while it is up: what redrew the
+  // list has just been looked at. "Show 30 more days" reaches further back, for as long as the dialog is up.
+  const historyDialog = document.getElementById("history");
+  const historyList = document.getElementById("history-list");
+  const historyError = document.getElementById("history-error");
+  let historyAsked = 0;
+  let historyOpener = null;
+  let historyDays = null;      // how many days back it reaches, once you have asked for more; else the server's own
+
+  const historyItems = () => [...historyList.querySelectorAll(".history-pr")];
+
+  // Draw History afresh. `again` keeps your place: how far down it is scrolled, the pull request you were on (by
+  // its place, since one pull request can be under several days), and the keyboard there.
+  async function loadHistory(again = false) {
+    if (!historyDialog) return;
+    const mine = ++historyAsked;
+    const was = again ? historyItems().findIndex((item) => item.classList.contains("is-cursor")) : -1;
+    const focused = again && historyList.contains(document.activeElement);
+    const place = historyList.scrollTop;
+    let html;
+    try {
+      html = await partial(historyDays ? `/history?days=${historyDays}` : "/history");
+    } catch (error) {
+      if (mine === historyAsked) historyList.textContent = `Could not load History. ${error.message}`;
+      return;
+    }
+    if (mine !== historyAsked) return;
+    // The fragment is rendered by this app's own server, which escapes everything in it.
+    historyList.innerHTML = html;
+    if (again) {
+      historyList.scrollTop = place;
+      const items = historyItems();
+      historyCursor(items[Math.min(Math.max(was, 0), items.length - 1)], focused, false);
+    }
+  }
+
+  async function openHistory(opener = null) {
+    if (!historyDialog || historyDialog.open) return;
+    historyOpener = opener || document.activeElement;
+    historyError.hidden = true;
+    historyDays = null;
+    await loadHistory();
+    historyDialog.showModal();
+    historyList.scrollTop = 0;
+    historyCursor(historyItems()[0]);
+  }
+
+  // The pull request in History you are on: marked, in view, and with the keyboard on its title.
+  function historyCursor(item, focus = true, scroll = true) {
+    historyList.querySelector(".history-pr.is-cursor")?.classList.remove("is-cursor");
+    if (!item) return;
+    item.classList.add("is-cursor");
+    if (scroll) item.scrollIntoView({ block: "nearest" });
+    if (focus) item.querySelector(".history-title[href]")?.focus();
+  }
+
+  function historyKeys(event) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "j" && event.key !== "k") return;
+    event.preventDefault();
+    const all = historyItems();
+    const index = all.findIndex((item) => item.classList.contains("is-cursor"));
+    historyCursor(all[Math.min(Math.max(index + (event.key === "j" ? 1 : -1), 0), all.length - 1)]);
+  }
+
+  if (historyDialog) {
+    historyDialog.addEventListener("click", (event) => {
+      // A click on the dimmed page around it puts it away.
+      const box = historyDialog.getBoundingClientRect();
+      if (event.target === historyDialog && (event.clientY < box.top || event.clientY > box.bottom
+          || event.clientX < box.left || event.clientX > box.right)) {
+        historyDialog.close();
+        return;
+      }
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const more = event.target.closest?.("a[data-history-more]");
+      if (more) {
+        // The days it brings go on at the foot, and the keyboard goes to the first of what they add, where you are.
+        event.preventDefault();
+        const shown = historyItems().length;
+        historyDays = Number(new URL(more.href, location.href).searchParams.get("days")) || null;
+        loadHistory(true).then(() => {
+          const items = historyItems();
+          historyCursor(items[shown] || items[items.length - 1]);
+        });
+        return;
+      }
+      const link = event.target.closest?.("a[data-show-in-list], a[data-out]");
+      if (!link) return;
+      event.preventDefault();
+      const item = link.closest(".history-pr");
+      historyCursor(item, false, false);
+      // On your list: shown there. Merged, closed, or no longer tracked: on GitHub.
+      if ("showInList" in link.dataset) showInList(item.dataset.id, historyDialog);
+      else openOutside(link.href);
+    });
+    historyList.addEventListener("focusin", (event) => {
+      const item = event.target.closest?.(".history-pr");
+      if (item && !item.classList.contains("is-cursor")) historyCursor(item, false, false);
+    });
+    historyDialog.addEventListener("close", () => {
+      // Showing a row hands the keyboard to the list. Otherwise it goes back to whatever opened this.
+      if (showingInList) document.activeElement?.blur?.();
+      else historyOpener?.focus?.();
+      showingInList = false;
+      historyOpener = null;
+      say("");
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest?.("a[data-history]");
+    if (!opener || !historyDialog || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openHistory(opener);
+  });
+
   // ---------------------------------------------------------- keyboard
 
   // The rows that can be seen: not those inside a lane, group or fold that is closed.
@@ -868,6 +995,10 @@
       mentionKeys(event);
       return;
     }
+    if (historyDialog?.open) {
+      historyKeys(event);
+      return;
+    }
     if (event.key === "Escape") {
       const from = document.activeElement?.closest?.(".review-menu[open], .move-menu[open]");
       closeReviewMenus();
@@ -885,6 +1016,11 @@
     if (event.key === "@" && mentionsDialog) {
       event.preventDefault();
       openMentions();
+      return;
+    }
+    if (event.key === "h" && historyDialog) {
+      event.preventDefault();
+      openHistory();
       return;
     }
     const all = rows();

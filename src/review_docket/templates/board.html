@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "_parts.html" import icon, mask_switch, mentions_button %}
+{% from "_parts.html" import close_button, history_button, icon, mask_switch, mentions_button %}
 {% block title %}Review Docket: {{ board.shown }} pull requests{% endblock %}
 {% block body %}
 <header class="bar">
@@ -21,6 +21,7 @@
     {# A picture of two arrows chasing each other round, not words: what a sync is, the world over. It turns while one runs. #}
     <form method="post" action="/sync" data-sync><button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">{{ icon("sync") }}</button></form>
     {% if mentions_on %}<div class="mentions-place" id="mentions-place">{{ mentions_button(mentions_new) }}</div>{% endif %}
+    {{ history_button() }}
     {# Last, at the far end of the bar, the switch that masks sensitive pull requests: a setting for the whole
        window, not part of syncing. Its place is kept while there is nothing to mask, so that a redraw of the
        list can put one there when something comes to need it. #}
@@ -38,12 +39,22 @@
 <dialog id="mentions" class="mentions-dialog" aria-labelledby="mentions-title">
   <header class="mentions-head">
     <h2 id="mentions-title">Mentions</h2>
-    <form method="dialog"><button type="submit" class="quiet">Close</button></form>
+    {{ close_button() }}
   </header>
   <p class="dialog-error" id="mentions-error" role="alert" hidden></p>
   <div id="mentions-list" class="mentions-list"></div>
 </dialog>
 {% endif %}
+
+{# History: where your pull requests moved, day by day, over the list. Fetched each time it opens. #}
+<dialog id="history" class="history-dialog" aria-labelledby="history-title">
+  <header class="history-head">
+    <h2 id="history-title">History</h2>
+    {{ close_button() }}
+  </header>
+  <p class="dialog-error" id="history-error" role="alert" hidden></p>
+  <div id="history-list" class="history-list"></div>
+</dialog>
 
 <dialog id="keys" class="keys" aria-labelledby="keys-title">
   <form method="dialog"><button type="submit" class="keys-close">Close</button></form>
@@ -59,6 +70,7 @@
     <dt><kbd>m</kbd></dt><dd>Move it to another lane</dd>
     <dt><kbd>/</kbd></dt><dd>Go to the search box</dd>
     {% if mentions_on %}<dt><kbd>@</kbd></dt><dd>Show where you were mentioned. In that list, <kbd>j</kbd> and <kbd>k</kbd> move between them</dd>{% endif %}
+    <dt><kbd>h</kbd></dt><dd>Show History: where your pull requests moved, day by day. In it, <kbd>j</kbd> and <kbd>k</kbd> move between them</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close this list</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
   </dl>

@@ -31,6 +31,7 @@ from . import claude, db, queries
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, GitHubError, find_token
+from .history import DAYS_SHOWN, Recorder, build_history, listed_ids, seen_url
 from .mentions import build_mentions, count_new
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
@@ -102,6 +103,8 @@ class SyncManager:
         # Goes up whenever a job ends having changed what the pages show, or failed and may have, so pages
         # know to redraw. A sync that found nothing new leaves it, and the list as you have it.
         self.changes = 0
+        # Called when each job is done, before the pages hear of it: History looks at what the job changed.
+        self.after_job = None
 
     def start(self, *, full: bool = False, again: bool = False) -> bool:
         """Queue a sync unless one is already queued or running. Returns whether one was queued.
@@ -142,6 +145,8 @@ class SyncManager:
                     changed = self._do_sync(job[1])
                 else:
                     changed = self._do_read(job[1], job[2])
+                if self.after_job is not None:
+                    self.after_job()
             finally:
                 with self._lock:
                     self.generation += 1
@@ -283,6 +288,9 @@ def create_app(
     terminals = terminal_manager or TerminalManager(sessions)
     sessions.has_keyboard = terminals.has_keyboard      # a turn that ends in the terminal you are typing in is not news
     store = StateStore(config.state_dir, config.local_state_dir)
+    # History looks after every sync and every reading, and after each change made here that can move a row.
+    recorder = Recorder(config, store, sessions=sessions.store.by_pr, clock=clock)
+    manager.after_job = recorder.record_quietly
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
     templates.env.globals["snooze_span"] = snooze_span(config.status.snooze_days)
@@ -455,6 +463,7 @@ def create_app(
             return PlainTextResponse("That pull request is not tracked.", status_code=404)
         at = clock().strftime("%Y-%m-%dT%H:%M:%SZ") if clock else db.utc_now()
         store.set_lane(row["repo"], row["number"], sensitive=bool(row["is_sensitive"]), lane=lane, at=at)
+        await run_in_threadpool(recorder.record_quietly)
         return _done(request)
 
     def tracked_pull(pr_id: str) -> PullRequest | None:
@@ -488,6 +497,7 @@ def create_app(
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)
         sessions.use(pull.id, started.id)        # you asked for it: its Claude tab shows it, as you would expect
+        await run_in_threadpool(recorder.record_quietly)      # a review in hand counts as one begun
         # A page that goes on to show the review asks which one it was.
         return JSONResponse({"session": started.id}) if _wants_json(request) else _done(request)
 
@@ -505,6 +515,7 @@ def create_app(
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)
         sessions.use(pull.id, started.id)
+        await run_in_threadpool(recorder.record_quietly)
         return JSONResponse({"session": started.id}) if _wants_json(request) else _done(request)
 
     @app.get("/pr/{pr_id}/status")
@@ -697,6 +708,7 @@ def create_app(
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)
         sessions.use(pull.id, session_id)
+        await run_in_threadpool(recorder.record_quietly)
         return JSONResponse({"session": session_id}) if _wants_json(request) else _done(request)
 
     def session_action(request: Request, session_id: str, act) -> Response:
@@ -722,7 +734,9 @@ def create_app(
 
     @app.post("/session/{session_id}/stop")
     def stop_session(request: Request, session_id: str):
-        return session_action(request, session_id, sessions.stop)
+        response = session_action(request, session_id, sessions.stop)
+        recorder.record_quietly()          # a review stopped no longer counts as one begun
+        return response
 
     @app.post("/session/{session_id}/remove")
     async def remove_session(request: Request, session_id: str):
@@ -734,7 +748,9 @@ def create_app(
             if sessions.remove(session_id, pr_id):
                 terminals.close(session_id)
 
-        return await run_in_threadpool(session_action, request, session_id, remove)
+        response = await run_in_threadpool(session_action, request, session_id, remove)
+        await run_in_threadpool(recorder.record_quietly)
+        return response
 
     @app.post("/pr/{pr_id}/used")
     async def use_session(request: Request, pr_id: str):
@@ -1064,6 +1080,38 @@ def create_app(
         requested_here.discard(thread_id)
         manager.start(again=True)
         return _done(request)
+
+    # ------------------------------------------------------------- history
+
+    @app.get("/history", response_class=HTMLResponse)
+    def history_list(request: Request):
+        """Where your pull requests moved, day by day: a page of its own, or for the list's dialog. `days` says
+        how far back it reaches."""
+        try:
+            days = min(max(int(request.query_params.get("days") or DAYS_SHOWN), 1), 36500)
+        except ValueError:
+            days = DAYS_SHOWN
+        conn = open_db()
+        try:
+            listed = listed_ids(conn)
+        finally:
+            conn.close()
+        data = build_history(
+            config, listed, show_sensitive=wants_sensitive(request), now=clock() if clock else None, days=days,
+            error=recorder.error,
+        )
+        partial = request.query_params.get("partial") == "1"
+        return templates.TemplateResponse(
+            request, "_history.html" if partial else "history.html", {"history": data, "more": DAYS_SHOWN},
+        )
+
+    @app.get("/history/{pr_id}/github")
+    def history_to_github(pr_id: str):
+        """Send the browser on to a pull request in History, for a masked one, whose address must not show."""
+        url = safe_url(seen_url(config, pr_id))
+        if url is None:
+            return PlainTextResponse("That pull request is not in History.", status_code=404)
+        return RedirectResponse(url, status_code=302)
 
     @app.post("/sensitive")
     async def sensitive(request: Request):

@@ -77,6 +77,13 @@
 {#- An at sign, for the list of mentions of you. -#}
 {%- elif name == "mention" -%}
 <circle cx="8" cy="8" r="2.5"/><path d="M10.5 5.5V9a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.14 4.6"/>
+{#- A clock with an arrow going back round it, for History: where your pull requests moved, day by day. The arrow's
+    head is where the circle begins, pointing the way back. -#}
+{%- elif name == "history" -%}
+<path d="M2.75 8A5.25 5.25 0 1 1 4.29 11.71"/><path d="M1.25 6.5 2.75 8.25 4.25 6.5M8 5v3.25l2.25 1.5"/>
+{#- A cross, to close a dialog. -#}
+{%- elif name == "close" -%}
+<path d="M4 4l8 8M12 4l-8 8"/>
 {#- What an issue or pull request in that list is, and where it stands: a pull request open (or a draft), merged
     or closed, an issue open or closed. Each takes its state's colour from the stylesheet. -#}
 {%- elif name == "pr-open" or name == "pr-draft" -%}
@@ -110,6 +117,18 @@
    as a dialog over the list instead. Like the masking switch after it, a redraw of the list brings a fresh one. #}
 {% macro mentions_button(count) -%}
 <a class="mentions-open" href="/mentions" data-mentions aria-haspopup="dialog" aria-keyshortcuts="Shift+2" aria-label="Mentions{% if count %}, {{ count }} new{% endif %}" title="Mentions of you{% if count %}: {{ count }} new since you last looked{% endif %} (@)">{{ icon("mention") }}{% if count %}<span class="mentions-count" aria-hidden="true">{{ "9+" if count > 9 else count }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{# The way to History, on the list's top bar, between the @ and the masking switch: a clock going back round. A link
+   to a page of its own, which the page's script opens as a dialog over the list instead. It has no count: History
+   is for looking back, not a list of things to see to. #}
+{% macro history_button() -%}
+<a class="history-open" href="/history" data-history aria-haspopup="dialog" aria-keyshortcuts="h" aria-label="History" title="History: where your pull requests moved, day by day (h)">{{ icon("history") }}</a>
+{%- endmacro %}
+
+{# The button that closes one of the dialogs over the list: a cross. Esc closes it too. #}
+{% macro close_button() -%}
+<form method="dialog"><button type="submit" class="dialog-close" aria-label="Close" title="Close (Esc)">{{ icon("close") }}</button></form>
 {%- endmacro %}
 
 {% macro pin_button(pr_id, pinned) -%}

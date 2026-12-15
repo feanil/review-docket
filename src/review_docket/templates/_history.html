@@ -1,0 +1,62 @@
+{# History: where your pull requests moved, day by day, newest first. Within a day, each pull request that moved, the
+   latest to move first, with what happened to it that day in order. The page's script shows it in a dialog over the
+   list; without the script it is a page of its own.
+
+   A pull request on your list is shown there. One that has left it, merged or closed or no longer tracked, opens on
+   GitHub: in your usual browser, from the desktop window. #}
+{% from "_parts.html" import court, icon %}
+<div class="history-body">
+{% if history.error %}<p class="dialog-error">History could not look at your list the last time it tried: {{ history.error }}</p>{% endif %}
+{% if not history.days %}
+<p class="history-empty">
+  {%- if not history.began %}History begins with the next sync. From then on it notes where each pull request on your list moves, and when one is merged or closed.
+  {%- elif history.older %}Nothing moved in the last {{ history.span }} days.
+  {%- else %}Nothing has moved since History began, on {{ history.began }}.{% endif -%}
+</p>
+{% endif %}
+{% for day in history.days %}
+<section class="history-day" aria-labelledby="day-{{ day.key }}">
+  <h3 class="history-date" id="day-{{ day.key }}">{{ day.title }}</h3>
+  <ol class="plain">
+    {% for pr in day.prs %}
+    <li class="history-pr" data-id="{{ pr.id }}">
+      <span class="history-mark" title="{{ pr.marker_title }}">
+        {%- if pr.marker in ("merged", "closed") %}<span class="thread-state state-pr-{{ pr.marker }}" role="img" aria-label="{{ pr.marker_title }}">{{ icon("pr-" ~ pr.marker) }}</span>
+        {%- elif pr.marker == "left" %}<span class="court court-untracked" role="img" aria-label="{{ pr.marker_title }}"></span>
+        {%- else %}{{ court(pr.marker) }}{% endif -%}
+      </span>
+      <div class="history-what">
+        <p class="history-headline">
+          <span class="ref">{{ pr.ref }}</span>
+          {% if pr.in_list %}
+          <a class="history-title{% if pr.hidden %} is-masked{% endif %}" href="{{ pr.href }}" data-show-in-list title="Show it in your list, and open it">{{ pr.title }}</a>
+          {% elif pr.href %}
+          <a class="history-title{% if pr.hidden %} is-masked{% endif %}" href="{{ pr.href }}" target="_blank" rel="noopener" data-out title="Open it on GitHub">{{ pr.title }}</a>
+          {% else %}
+          <span class="history-title{% if pr.hidden %} is-masked{% endif %}">{{ pr.title }}</span>
+          {% endif %}
+        </p>
+        <ol class="plain history-moves">
+          {% for move in pr.moves %}
+          <li>
+            <time datetime="{{ move.at }}">{{ move.time }}</time>
+            <span>
+              {%- for text, strong in move.what %}{% if strong %}<strong>{{ text }}</strong>{% else %}{{ text }}{% endif %}{% endfor %}
+              {%- if move.then %}<span class="history-then"> · {{ move.then }}</span>{% endif %}
+              {%- if move.reading %}<span class="history-reading">Claude's reading: {{ move.reading }}</span>
+              {%- elif move.reading_masked %}<span class="history-reading">Claude's reading is hidden while names are masked.</span>{% endif -%}
+            </span>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endfor %}
+{% if history.older %}
+<p class="history-more"><a class="button" href="/history?days={{ history.span + more }}" data-history-more>Show {{ more }} more days</a></p>
+{% endif %}
+{% if history.days %}<p class="history-note fine">Lane moves, and pull requests joining and leaving your list, as this machine saw them. Snoozes, and rows going quiet, are left out.</p>{% endif %}
+</div>

@@ -349,8 +349,9 @@ def test_opening_the_list_of_mentions_marks_seen_only_what_it_shows():
 
 
 def test_showing_a_pull_request_in_the_list_clears_what_hides_it_and_opens_what_it_is_in():
-    show = MENTIONS.split("async function showInList(id) {")[1].split("\n  }\n")[0]
-    assert show.index("mentionsDialog.close();") < show.index("rowOf(id)")
+    # From whichever dialog over the list asked: the list of mentions, or History.
+    show = MENTIONS.split("async function showInList(id, dialog = mentionsDialog) {")[1].split("\n  }\n")[0]
+    assert show.index("dialog.close();") < show.index("rowOf(id)")
     assert 'address.search = group ? new URLSearchParams({ group }).toString() : "";' in show
     assert 'row.closest("details")' in show and "details.open = true;" in show and "setCursor(row, false);" in show
     assert 'row.scrollIntoView({ block: "center" });' in show

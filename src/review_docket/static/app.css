@@ -143,12 +143,13 @@ select {
 /* The way to the list of mentions: a picture, as Sync now is, with a count of what is new in the one saturated
    colour. Nothing new, and it has no count, and keeps out of the way like the buttons beside it. */
 .mentions-place { display: contents; }
-.mentions-open {
+/* The way to History, after it, is the same kind of picture, with no count. */
+.mentions-open, .history-open {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   padding: 4px; border: 1px solid transparent; border-radius: 6px; color: var(--ink-2);
 }
-.mentions-open:hover, .mentions-open:focus-visible { color: var(--ink); border-color: var(--rule); }
-.mentions-open .icon { width: 16px; height: 16px; }
+.mentions-open:hover, .mentions-open:focus-visible, .history-open:hover, .history-open:focus-visible { color: var(--ink); border-color: var(--rule); }
+.mentions-open .icon, .history-open .icon { width: 16px; height: 16px; }
 .mentions-count {
   position: absolute; top: -0.2rem; right: -0.35rem; min-width: 1.05rem; height: 1.05rem; padding: 0 0.25rem;
   border-radius: 999px; background: var(--iris); color: var(--surface);
@@ -573,8 +574,9 @@ kbd {
 
 /* -------------------------------------------------------------- mentions */
 
-/* The list of mentions of you: a sheet that drops from under the top bar, over the list of pull requests. */
-.mentions-dialog {
+/* The list of mentions of you: a sheet that drops from under the top bar, over the list of pull requests. History
+   is a sheet of the same kind. */
+.mentions-dialog, .history-dialog {
   width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - var(--bar) - 1.5rem);
   margin: calc(var(--bar) + 0.25rem) auto auto; padding: 0;
   display: none; flex-direction: column; overflow: hidden;      /* only the list scrolls, under its heading */
@@ -582,15 +584,22 @@ kbd {
   border: 1px solid var(--rule); border-top: 2px solid var(--ink); border-radius: 0 0 8px 8px;
   box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.3);
 }
-.mentions-dialog[open] { display: flex; }
-.mentions-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-.mentions-head {
+.mentions-dialog[open], .history-dialog[open] { display: flex; }
+.mentions-dialog::backdrop, .history-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.mentions-head, .history-head {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: 0.75rem 1.1rem 0.6rem; border-bottom: 1px solid var(--rule);
 }
-.mentions-head h2 { font-size: 1.2rem; font-weight: 720; letter-spacing: -0.015em; }
-.mentions-dialog .dialog-error { margin: 0.6rem 1.1rem 0; }
-.mentions-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1.1rem 0.9rem; }
+.mentions-head h2, .history-head h2 { font-size: 1.2rem; font-weight: 720; letter-spacing: -0.015em; }
+.mentions-dialog .dialog-error, .history-dialog > .dialog-error { margin: 0.6rem 1.1rem 0; }
+.mentions-list, .history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1.1rem 0.9rem; }
+/* A dialog's close button is a cross, out of the way like the pictures on the top bar until the pointer is on it. */
+.dialog-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 4px; color: var(--ink-2); border-color: transparent; background: none;
+}
+.dialog-close:hover, .dialog-close:focus-visible { color: var(--ink); border-color: var(--rule); }
+.dialog-close .icon { width: 16px; height: 16px; }
 .mentions-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
 .mentions-note { margin-top: 0.75rem; }
 .mentions-page { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
@@ -631,6 +640,40 @@ a.mention-title:hover { text-decoration: underline; }
 .mention-acts { display: flex; flex-direction: column; align-items: stretch; gap: 0.35rem; }
 .mention-acts form { display: contents; }
 .mention-acts .button, .mention-acts button { white-space: nowrap; text-align: center; font-size: 0.93rem; }
+
+/* --------------------------------------------------------------- history */
+
+/* Each day is headed by its date, which stays at the top of the sheet while its pull requests scroll under it. */
+.history-date {
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.85rem 0 0.35rem;
+  background: var(--surface); border-bottom: 1px solid var(--ink-3);
+  font-size: 0.98rem; font-weight: 680;
+}
+.history-pr {
+  display: grid; grid-template-columns: 1.15rem minmax(0, 1fr); column-gap: 0.7rem; align-items: start;
+  padding: 0.6rem 0; border-bottom: 1px solid var(--rule);
+}
+.history-pr.is-cursor { background: var(--iris-wash); box-shadow: -1.1rem 0 0 var(--iris-wash), 1.1rem 0 0 var(--iris-wash); }
+.history-mark { display: inline-flex; margin-top: 0.2rem; }
+.history-mark .thread-state { margin-top: 0; }
+.history-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.5rem; }
+.history-headline .ref { color: var(--ink-2); font-size: 0.93rem; }
+.history-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+a.history-title:hover { text-decoration: underline; }
+.history-title.is-masked { font-weight: 400; font-style: italic; color: var(--ink-2); }
+/* Each thing that happened to it that day: the time, then what, and who did it. */
+.history-moves li {
+  display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); column-gap: 0.4rem;
+  margin-top: 0.2rem; font-size: 0.93rem; color: var(--ink-2);
+}
+.history-moves time { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.history-moves strong { color: var(--ink); font-weight: 650; }
+.history-reading { display: block; color: var(--ink-3); }
+.history-empty { margin: 1.5rem 0 0.75rem; color: var(--ink-2); }
+.history-more { margin-top: 0.9rem; }
+.history-note { margin-top: 0.75rem; }
+.history-page { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
+.history-page .history-date { background: var(--paper); }
 
 /* A row the list of mentions has just shown you: lit up for a moment, so the eye finds it. */
 @media (prefers-reduced-motion: no-preference) {

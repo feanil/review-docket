@@ -161,8 +161,8 @@ In either, `j` and `k` move between pull requests, `Enter` opens the selected on
 shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
 Claude panel in the desktop window, the Review button's list in a browser),
 `d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
-the list of lanes to move it to, `@` opens the list of mentions, and `/` jumps
-to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
+the list of lanes to move it to, `@` opens the list of mentions, `h` opens History, and `/`
+jumps to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.
 
 Pin and snooze are small pictures on each row, not words: a pushpin, and a "Zz". Each is
@@ -241,6 +241,47 @@ only say that a thread changed lately, not when it mentioned you, so the app rea
 conversation of each one that changed since it last looked, and no other. Looking for
 mentions of your teams needs the `read:org` scope, which `gh` has by default. If the search
 fails, the sync says so and the rest of it goes on.
+
+## History
+
+**History** is a record of where your pull requests moved, day by day. It is for looking
+back: to remind yourself what you did, to report on it, and to get back to a pull request
+that merged or closed and so dropped off your list. The clock with an arrow going back round
+it, on the list's top bar between the @ and the eye, opens it over the list (press `h` for it
+too).
+
+It goes by day, newest first, for the last 30 days, with **Show 30 more days** at the foot
+while there is more. Within a day, each pull request that moved has one entry, the latest to
+move first, with what happened to it that day underneath, in order and with the time of each.
+History writes down:
+
+- **A move from one lane to another**, with who did what to cause it: "Their turn → Your
+  turn · @alice pushed 3 commits and commented". A move Claude made by reading the
+  conversation says so, with Claude's reason. One you made with the lane marker says "you
+  moved it".
+- **A pull request joining your list**, and why: "@carol asked for your review".
+- **One leaving it**: merged or closed, and by whom, or no longer one you track.
+- **One reopened**, back on your list.
+
+It leaves out what time alone does. Snoozing a row, waking it, and a snooze running out are
+not written down: a snoozed row counts as being where it would be without the snooze. Nor is
+a row going stalled, or a Claude review going stale, since nobody did anything. When someone
+acts on such a row later, where that moves it is written down.
+
+History looks after every sync, after Claude reads conversations, and when you move a row or
+start, connect, stop or remove a Claude session. It sees only what the app sees, so while
+the app is closed it sees nothing: a pull request that moved twice in that time shows one
+move, from where it was to where it is. Each move is dated by what caused it, as near as
+GitHub's record can say (the comment, the push, the review), not by when the app noticed.
+History begins with the first sync after you install it, and does not go back before that.
+
+A pull request on your list opens from its title as its row's title does, as from the list
+of mentions. One that has left your list opens on GitHub: in your usual browser from the
+desktop window, and in the window kept for GitHub from a browser.
+
+Each machine keeps a History of its own, in `data_dir`, and none of it is synced. Sensitive
+pull requests are masked in it as everywhere else: see
+[Sensitive pull requests](data-and-privacy.md#sensitive-pull-requests).
 
 ## Lanes
 

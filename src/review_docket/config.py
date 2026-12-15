@@ -220,6 +220,12 @@ class Config:
         return self.data_dir / "sessions.db"
 
     @property
+    def history_db_path(self) -> Path:
+        """History: where each pull request moved, day by day. Kept apart from the cache, which can be thrown away
+        and rebuilt from GitHub, where History cannot. Never synced: each machine keeps its own."""
+        return self.data_dir / "history.db"
+
+    @property
     def session_logs_dir(self) -> Path:
         return self.data_dir / "session-logs"
 

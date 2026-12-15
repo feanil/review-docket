@@ -26,6 +26,7 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 | `ai.py` | What Claude is shown, how it is asked, and the pass that keeps readings current |
 | `state.py` | Pins, lane changes and pull requests tracked by hand, split between the shared and local stores |
 | `mentions.py` | Find mentions of you in what people wrote, and build the list of them |
+| `history.py` | History: notice where each pull request moved and who moved it, write that down, and build the dialog's days |
 | `checkout.py` | Check a pull request out without touching your own clones |
 | `claude.py` | Run Claude Code, read its output and transcripts, estimate cost, hand over to the desktop app |
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |

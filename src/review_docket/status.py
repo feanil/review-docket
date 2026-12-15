@@ -209,7 +209,9 @@ def compute_all(
 # ------------------------------------------------------------------ rules
 
 
-def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime) -> Status:
+def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: datetime, *, stall: bool = True) -> Status:
+    """Where the rules put a pull request. `stall=False` leaves out going stalled, which time alone does: History
+    records only what someone did, and keeps a quiet pull request in the lane it would otherwise be in."""
     context = _Context(facts, viewer, settings, now)
     status = _author_status(context) if context.role == "author" else _reviewer_status(context)
     status = replace(status, role=context.role, last_activity_at=context.last_activity)
@@ -237,7 +239,7 @@ def compute_status(facts: PrFacts, viewer: str, settings: StatusConfig, now: dat
         )
 
     quiet_since = context.last_activity
-    if status.lane in ACTIVE_LANES and quiet_since:
+    if stall and status.lane in ACTIVE_LANES and quiet_since:
         limit = now - timedelta(days=settings.stalled_after_days)
         if _parse(quiet_since) < limit:
             status = replace(

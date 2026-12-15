@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Review Docket: history{% endblock %}
+{# History as a page of its own, for a browser without the page's script. With it, History opens in a dialog over the
+   list of pull requests instead. #}
+{% block body %}
+<header class="bar">
+  <h1 class="page-title">History</h1>
+  <a href="/">Back to the list</a>
+</header>
+<main class="history-page">
+{% include "_history.html" %}
+</main>
+{% endblock %}

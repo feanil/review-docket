@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 6
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"      # how every time in the cache is written, in UTC
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -230,7 +231,7 @@ CREATE TABLE IF NOT EXISTS lookups (
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime(TIME_FORMAT)
 
 
 def connect(path: Path) -> sqlite3.Connection:

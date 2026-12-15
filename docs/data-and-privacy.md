@@ -8,7 +8,7 @@ The configuration file is `~/.config/review-docket/config.toml`, or wherever `--
 
 | Folder | Holds | Leaves this machine? |
 |---|---|---|
-| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; when you last opened the list of mentions on this machine; and, for sensitive pull requests, your pins, lane changes, pull requests you track by hand, and review notes | Never |
+| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in; when you last opened the list of mentions on this machine; History, where your pull requests moved, day by day; and, for sensitive pull requests, your pins, lane changes, pull requests you track by hand, and review notes | Never |
 | `state_dir`, by default `~/.local/share/review-docket/shared/` | Your pins, lane changes and pull requests you track by hand, for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
 | `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
 
@@ -39,6 +39,11 @@ in the cache like the rest, but while names are masked its row says only "Sensit
 request, masked" (or issue): no repository, no title, no file, and none of what was said.
 Its links go by way of this app (`/mentions/<id>/github`), as a masked row's do. With
 `track = false` under `[sensitive]`, mentions there are not fetched at all.
+
+History keeps to the same rule. It records sensitive pull requests like the rest, in
+`data_dir`, but while names are masked their entries say only "Sensitive pull request,
+masked", name no label, and leave out Claude's reasons. Their links go by way of this app
+(`/history/<id>/github`), as a masked row's do.
 
 Claude reads the conversations of sensitive pull requests only when `sensitive = true` is
 set under `[ai]`. The readings stay in `data_dir`, and while names are masked the page shows
