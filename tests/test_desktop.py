@@ -216,7 +216,10 @@ needs_qt = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def qt(tmp_path_factory):
-    """One Qt application for these tests, drawing to nothing and keeping its files out of the home directory."""
+    """One Qt application for these tests, drawing to nothing and keeping its files out of the home directory.
+
+    The window is as it is on Linux, whatever these run on. A test of a Mac's window says so: see on_a_mac.
+    """
     scratch = tmp_path_factory.mktemp("qt")
     os.environ.update(
         QT_QPA_PLATFORM="offscreen",
@@ -228,7 +231,20 @@ def qt(tmp_path_factory):
     )
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication(["test"])
+    from review_docket import desktop
+
+    was, desktop.MAC = desktop.MAC, False
+    yield QApplication.instance() or QApplication(["test"])
+    desktop.MAC = was
+
+
+@pytest.fixture
+def on_a_mac(qt, monkeypatch):
+    """The window as it is on a Mac: its keys, its menu bar. Qt here still names keys as this computer does."""
+    from review_docket import desktop
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    return qt
 
 
 BASE = "http://127.0.0.1:9"       # nothing listens here; the window's wiring does not depend on a page loading
@@ -434,7 +450,7 @@ def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_once_n
         qt.processEvents()
         assert window.beside.isHidden() and window.splitter.sizes()[1] == 0 and window.splitter.sizes()[0] > 900
         # F9 cannot put the list away with nothing beside it: the window would be empty.
-        window.list_key.activated.emit()
+        window.list_key.trigger()
         qt.processEvents()
         assert not window.list.isHidden() and window.list_toggle.isChecked()
 
@@ -1980,11 +1996,11 @@ def test_the_lists_button_is_a_sidebar_toggle_that_says_what_it_will_do_and_f9_w
         assert button.text() == "" and not button.icon().pixmap(18, 18).isNull()        # a picture, not a word
         assert button.isCheckable() and button.isChecked() and button.accessibleName() == "List"
         assert button.toolTip() == "Hide the list (F9)"
-        assert window.list_key.key().toString() == "F9"
-        window.list_key.activated.emit()                                               # the key, pressed
+        assert [key.toString() for key in window.list_key.shortcuts()] == ["F9"]
+        window.list_key.trigger()                                                      # the key, pressed
         qt.processEvents()
         assert window.list.isHidden() and not button.isChecked() and button.toolTip() == "Show the list (F9)"
-        window.list_key.activated.emit()
+        window.list_key.trigger()
         qt.processEvents()
         assert not window.list.isHidden() and button.isChecked() and button.toolTip() == "Hide the list (F9)"
     finally:
@@ -2020,6 +2036,156 @@ def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_pa
         window.list.setFocus()
         qt.processEvents()
         assert shortcuts() == [["Alt+Left"], ["Alt+Right"], ["F5", "Ctrl+R"], ["Alt+Home"], ["Ctrl+W"]]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_mac_has_its_own_keys_for_what_its_option_arrows_and_f_keys_cannot_do(qt, monkeypatch):
+    """A Mac's Option arrows move a word at a time and its F keys need fn: those commands go by Safari's and Finder's
+    keys there. The rest are the same keys by name, as Qt's Ctrl is a Mac's Command key."""
+    from review_docket import desktop
+
+    def keys():
+        return {command: [key.toString() for key in desktop.keys_for(command)] for command in desktop.LINUX_KEYS}
+
+    linux = keys()
+    assert linux == {
+        "back": ["Alt+Left"], "forward": ["Alt+Right"], "reload": ["F5", "Ctrl+R"], "home": ["Alt+Home"],
+        "close": ["Ctrl+W"], "find": ["Ctrl+F"], "address": ["Ctrl+L"], "list": ["F9"],
+        "zoom in": ["Ctrl++", "Ctrl+="], "zoom out": ["Ctrl+-"], "actual size": ["Ctrl+0"],
+    }
+    monkeypatch.setattr(desktop, "MAC", True)
+    assert {command: names for command, names in keys().items() if names != linux[command]} == {
+        "back": ["Ctrl+["], "forward": ["Ctrl+]"], "reload": ["Ctrl+R"], "home": ["Ctrl+Shift+H"], "list": ["Meta+Ctrl+S"],
+    }
+
+
+@needs_qt
+def test_on_a_mac_the_strip_names_its_keys_as_a_mac_draws_them(on_a_mac, tmp_path):
+    from PySide6.QtGui import QKeySequence
+
+    def drawn(keys: str) -> str:
+        return QKeySequence(keys).toString(QKeySequence.SequenceFormat.NativeText)       # ⌘[ on a Mac
+
+    window = a_window(tmp_path)
+    try:
+        assert window.back.toolTip() == f"Back ({drawn('Ctrl+[')})"
+        assert window.reload.toolTip() == f"Reload ({drawn('Ctrl+R')})"
+        assert window.home.toolTip() == f"Back to this pull request's own page ({drawn('Ctrl+Shift+H')})"
+        assert window.list_toggle.toolTip() == f"Hide the list ({drawn('Ctrl+Meta+S')})"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_on_a_mac_a_terminal_is_as_the_details_are_and_command_w_still_closes(on_a_mac, tmp_path):
+    """A terminal has no use for the Command key, whose keys the window's are on a Mac: its Control keys are Claude Code's."""
+    qt = on_a_mac
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.learn("PR1", SESSION)
+        window.show_row("PR1")
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "claude")
+        qt.processEvents()
+        assert has_keyboard(window, window.panes[CLAUDE])
+        keys = (window.back, window.forward, window.reload, window.home, window.close_action)
+
+        def shortcuts():
+            return [[key.toString() for key in action.shortcuts()] for action in keys]
+
+        assert shortcuts() == [[], [], [], [], ["Ctrl+W"]]
+        window.list.setFocus()
+        qt.processEvents()
+        assert shortcuts() == [["Ctrl+["], ["Ctrl+]"], ["Ctrl+R"], ["Ctrl+Shift+H"], ["Ctrl+W"]]
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_only_a_mac_has_a_menu_bar_and_its_items_are_the_windows_own_commands(qt, tmp_path, monkeypatch):
+    from PySide6.QtGui import QAction
+
+    from review_docket import desktop
+
+    linux = a_window(tmp_path / "linux")
+    try:
+        assert linux.menuWidget() is None                  # the list and its panels, edge to edge
+    finally:
+        linux.close()
+        linux.release()
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    window = a_window(tmp_path / "mac")
+    try:
+        menus = {action.text(): action.menu() for action in window.menuBar().actions()}
+        assert list(menus) == ["File", "Edit", "View", "Go", "Window", "Help"]
+
+        def items(menu: str) -> list[str]:
+            return [action.text() for action in menus[menu].actions() if not action.isSeparator()]
+
+        assert items("File") == ["Open Location…", "Open in Browser", "Close Pull Request"]
+        assert items("Edit") == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find…"]
+        assert items("View") == ["Hide List", "Reload Page", "Actual Size", "Zoom In", "Zoom Out"]
+        assert items("Go") == ["Back", "Forward", "Home"]
+        assert items("Window") == ["Minimize", "Zoom"]
+        assert items("Help") == ["Review Docket Help", "About Review Docket"]
+        # An item is the command its key and its button are, and so greyed with them: there is no GitHub page yet.
+        assert menus["Go"].actions()[0] is window.back and not window.back.isEnabled()
+        assert [key.toString() for key in window.edits["copy"].shortcuts()] == ["Ctrl+C"]
+        assert menus["Help"].actions()[-1].menuRole() == QAction.MenuRole.AboutRole      # Qt moves it to the app's menu
+        window.list_key.setText("anything")
+        window._refresh_list_toggle()
+        assert window.list_key.text() == "Hide List"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_macs_edit_menu_works_in_a_box_of_the_windows_own_and_in_a_page(on_a_mac, tmp_path):
+    """While you type in a page or a box, it keeps the keys it edits with; from the rest of a page, or from the
+    menu, the command is done wherever the keyboard is."""
+    qt = on_a_mac
+    window = a_window(tmp_path)
+    clipboard = qt.clipboard()
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")                     # the GitHub panel, and its address, are only there beside a pull request
+        pane = window.panes["github:PR1"]
+        finished = []
+        pane.loadFinished.connect(finished.append)
+        assert wait_for(lambda: finished)
+        address = window.address
+        address.setFocus()
+        qt.processEvents()
+        assert has_keyboard(window, address) and address.text()
+        address.deselect()
+        window.edits["select all"].trigger()
+        assert address.selectedText() == address.text()
+        clipboard.clear()
+        window.edits["copy"].trigger()
+        assert clipboard.text() == address.text()
+
+        loaded = []
+        window.list.loadFinished.connect(loaded.append)
+        window.list.setHtml("<p>words to pick out</p>")
+        assert wait_for(lambda: loaded and window.list.focusProxy() is not None)
+        window.list.setFocus()
+        qt.processEvents()
+        assert has_keyboard(window, window.list)
+        window.edits["select all"].trigger()
+        assert wait_for(lambda: window.list.selectedText() == "words to pick out")
+        clipboard.clear()
+        window.edits["copy"].trigger()
+        assert wait_for(lambda: clipboard.text() == "words to pick out")
     finally:
         window.close()
         window.release()

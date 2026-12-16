@@ -59,7 +59,8 @@ A pull request whose panels you arranged before the Notes panel was added gets i
 last of the tabs in GitHub's place. The rest stay as you left them.
 
 The button at the far left of the strip, a window with its side pane, hides the list to give
-the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps.
+the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps
+(⌃⌘S on a Mac: see [On a Mac](#on-a-mac)).
 That one is for the whole window. The list is always on show when the window opens, and comes
 back if you close the last pull request beside it, since there would be nothing else to show.
 
@@ -183,6 +184,24 @@ for small sizes. Run it again if you move the checkout or the configuration file
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub panel is a browser view of its own, with
 GitHub as its whole page, so that rule does not apply.
+
+### On a Mac
+
+On a Mac the window has a Mac's keys, and a menu bar. (Review Docket is made and tested on
+Linux; see [Setup](../README.md#setup).)
+
+- **Its Ctrl keys are ⌘ keys**: ⌘W, ⌘F, ⌘L, ⌘R, ⌘+, ⌘− and ⌘0, and ⌘S in your notes.
+- **Back and forward are ⌘[ and ⌘]**, as in Safari, since the Option arrows move a word at
+  a time in what you type. Home is ⇧⌘H, and ⌃⌘S shows and hides the list, as Finder does its
+  sidebar, since a Mac's F keys need fn.
+- **It has a menu bar**, at the top of the screen: File, Edit, View, Go, Window and Help,
+  with the window's commands and their keys. An item is greyed while its command cannot be
+  used, as its button is. Find and Open Location show their keys only while the keyboard is
+  in the GitHub panel, where those keys work.
+- **In a terminal**, ⌘C copies and ⌘V pastes, and keys with Control are Claude Code's,
+  Control+C included. ⌘W still closes the pull request there, since a terminal has no use
+  for ⌘.
+- **The launcher is for Linux desktops.** Start the window with `review-docket app`.
 
 ### Your notes
 

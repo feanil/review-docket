@@ -13,6 +13,7 @@ import asyncio
 import functools
 import json
 import re
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -55,6 +56,9 @@ from .views import (
 )
 
 HERE = Path(__file__).parent
+# Whether the list of keys names a Mac's keys for the desktop window. The window always runs this server itself,
+# so the computer this runs on is the window's.
+ON_A_MAC = sys.platform == "darwin"
 SENSITIVE_COOKIE = "show_sensitive"
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # How many of your Claude Code sessions a Claude panel lists, with or without a search, and how many a search
@@ -344,6 +348,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
     templates.env.globals["snooze_span"] = snooze_span(config.status.snooze_days)
+    templates.env.globals["on_a_mac"] = lambda: ON_A_MAC
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

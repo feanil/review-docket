@@ -84,6 +84,23 @@
   </dl>
   <div data-desktop hidden>
     <h3>In the desktop window</h3>
+    {% if on_a_mac() %}
+    <dl>
+      <dt><kbd>⌘</kbd> <kbd>+</kbd> and <kbd>⌘</kbd> <kbd>−</kbd></dt><dd>Zoom the side you last clicked in</dd>
+      <dt><kbd>⌘</kbd> <kbd>0</kbd></dt><dd>Put that side back to its normal size</dd>
+      <dt><kbd>⌘</kbd> <kbd>[</kbd> and <kbd>⌘</kbd> <kbd>]</kbd></dt><dd>Go back and forward on the GitHub tab</dd>
+      <dt><kbd>⌘</kbd> <kbd>R</kbd></dt><dd>Reload the GitHub tab</dd>
+      <dt><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd></dt><dd>Take the GitHub tab back to the pull request's own page</dd>
+      <dt><kbd>⌘</kbd> <kbd>W</kbd></dt><dd>Close the tabs of the pull request on show</dd>
+    </dl>
+    <h3>In a Claude terminal</h3>
+    <dl>
+      <dt><kbd>Shift</kbd> <kbd>Enter</kbd></dt><dd>Start a new line in what you are writing</dd>
+      <dt><kbd>⌘</kbd> <kbd>C</kbd></dt><dd>Copy what is selected</dd>
+      <dt><kbd>⌘</kbd> <kbd>V</kbd></dt><dd>Paste</dd>
+    </dl>
+    <p class="fine">While a terminal has the focus, keys with <kbd>Control</kbd>, such as <kbd>Control</kbd> <kbd>C</kbd>, are typed into Claude Code, and <kbd>⌘</kbd> <kbd>W</kbd> still closes the tabs. Click the list to use its keys again.</p>
+    {% else %}
     <dl>
       <dt><kbd>Ctrl</kbd> <kbd>+</kbd> and <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Zoom the side you last clicked in</dd>
       <dt><kbd>Ctrl</kbd> <kbd>0</kbd></dt><dd>Put that side back to its normal size</dd>
@@ -99,6 +116,7 @@
       <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd></dt><dd>Paste</dd>
     </dl>
     <p class="fine">While a terminal has the focus, every other key is typed into Claude Code, <kbd>Ctrl</kbd> <kbd>W</kbd> and <kbd>F5</kbd> included. Click the list to use its keys again.</p>
+    {% endif %}
   </div>
   <p class="fine">The single-letter keys work while the list has the focus and you are not typing in a box.</p>
 </dialog>

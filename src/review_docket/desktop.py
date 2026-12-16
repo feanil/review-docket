@@ -56,7 +56,9 @@ import itertools
 import json
 import math
 import re
+import sys
 import time
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
@@ -87,7 +89,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QShortcut,
 )
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWebEngineCore import (
@@ -125,6 +126,50 @@ APP_NAME = "Review Docket"
 LIST_SHARE = 0.42          # how much of the window the list takes until the divider is moved
 KEEP_OPEN = 20             # how many pull requests keep their panes, unless the configuration says otherwise
 KEPT_LAYOUTS = 400         # how many pull requests' layouts, and GitHub pages, are remembered from one run to the next
+
+# The keys of the window's own commands. On Linux they are a browser's, with GNOME's F9 for a sidebar. A Mac's are
+# Safari's and Finder's, since there the Option arrows move a word at a time and the F keys need fn. In Qt's names Ctrl
+# is the Command key on a Mac and Meta its Control key, so Ctrl+W is ⌘W there and Ctrl+Meta+S is ⌃⌘S.
+MAC = sys.platform == "darwin"
+LINUX_KEYS = {
+    "back": ("Alt+Left",),
+    "forward": ("Alt+Right",),
+    "reload": ("F5", "Ctrl+R"),            # either of the keys a browser reloads with
+    "home": ("Alt+Home",),
+    "close": ("Ctrl+W",),
+    "find": ("Ctrl+F",),
+    "address": ("Ctrl+L",),
+    "list": ("F9",),
+    "zoom in": ("Ctrl++", "Ctrl+="),
+    "zoom out": ("Ctrl+-",),
+    "actual size": ("Ctrl+0",),
+}
+MAC_KEYS = {
+    **LINUX_KEYS,
+    "back": ("Ctrl+[",),
+    "forward": ("Ctrl+]",),
+    "reload": ("Ctrl+R",),
+    "home": ("Ctrl+Shift+H",),
+    "list": ("Ctrl+Meta+S",),
+    # Only a Mac has these, in its menu bar: see DocketWindow._mac_menus.
+    "undo": ("Ctrl+Z",),
+    "redo": ("Ctrl+Shift+Z",),
+    "cut": ("Ctrl+X",),
+    "copy": ("Ctrl+C",),
+    "paste": ("Ctrl+V",),
+    "select all": ("Ctrl+A",),
+    "minimize": ("Ctrl+M",),
+}
+# The Edit menu's commands on a Mac: each one's name there, a box's method for it, and a page's action.
+EDITS = {
+    "undo": ("Undo", "undo", QWebEnginePage.WebAction.Undo),
+    "redo": ("Redo", "redo", QWebEnginePage.WebAction.Redo),
+    "cut": ("Cut", "cut", QWebEnginePage.WebAction.Cut),
+    "copy": ("Copy", "copy", QWebEnginePage.WebAction.Copy),
+    "paste": ("Paste", "paste", QWebEnginePage.WebAction.Paste),
+    "select all": ("Select All", "selectAll", QWebEnginePage.WebAction.SelectAll),
+}
+HELP = "https://github.com/ormsbee/review-docket/blob/main/docs/using.md"
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
 ROW_PATH = "/shell/row"            # show a pull request beside the list, with one of its panels in front
@@ -245,6 +290,17 @@ new MutationObserver((changes, watching) => {
   watching.disconnect();
 }).observe(document, { childList: true });
 """
+
+def keys_for(command: str) -> list[QKeySequence]:
+    """The keys for one of the window's commands on this computer: see LINUX_KEYS and MAC_KEYS."""
+    return [QKeySequence(each) for each in (MAC_KEYS if MAC else LINUX_KEYS)[command]]
+
+
+def key_names(keys: list[QKeySequence]) -> str:
+    """Keys as a tooltip says them: as a Mac draws them (⌘[) on a Mac, and elsewhere as they are written (Alt+Left)."""
+    form = QKeySequence.SequenceFormat.NativeText if MAC else QKeySequence.SequenceFormat.PortableText
+    return " or ".join(key.toString(form) for key in keys)
+
 
 def same_site(url: str, base: str) -> bool:
     """Say whether `url` is a page of the app served at `base`."""
@@ -923,8 +979,11 @@ class DocketWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.setCentralWidget(self.splitter)
 
-        for keys, steps in (("Ctrl++", 1), ("Ctrl+=", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
-            QShortcut(QKeySequence(keys), self, lambda steps=steps: self.step_zoom(steps))
+        self.zoom_in = self._command("Zoom In", lambda: self.step_zoom(1), "zoom in")
+        self.zoom_out = self._command("Zoom Out", lambda: self.step_zoom(-1), "zoom out")
+        self.actual_size = self._command("Actual Size", lambda: self.step_zoom(0), "actual size")
+        if MAC:
+            self._mac_menus()
         # Follow the desktop if it goes from light to dark, or back, while the window is open.
         QApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self._tint_all())
         # The strip's keys belong to wherever you are typing; see _scope_keys.
@@ -1540,10 +1599,12 @@ class DocketWindow(QMainWindow):
 
     def _refresh_list_toggle(self) -> None:
         """Have the list's button show whether the list is on show, and say what it will do: hide it, or show it."""
-        self.list_toggle.setChecked(not self.list.isHidden())
-        tip = "Hide the list (F9)" if not self.list.isHidden() else "Show the list (F9)"
+        shown = not self.list.isHidden()
+        self.list_toggle.setChecked(shown)
+        tip = f"{'Hide' if shown else 'Show'} the list ({key_names(self.list_key.shortcuts())})"
         self.list_toggle.setToolTip(tip)
         self.list_toggle.setStatusTip(tip)
+        self.list_key.setText("Hide List" if shown else "Show List")        # as a Mac's View menu says it
 
     def learn(self, row: str, session: str) -> None:
         """Take a page's word for which review a pull request has, or that it has none.
@@ -2186,8 +2247,8 @@ class DocketWindow(QMainWindow):
         row.setSpacing(0)
 
         # The list's own button: a picture of a window with its side pane, the way a sidebar is shown and
-        # hidden elsewhere on the desktop, with F9, GNOME's key for it. It is for the whole window, not one
-        # pull request, and so it stands apart from the rest. The keyboard stays where it was when it is used.
+        # hidden elsewhere on the desktop, with F9, GNOME's key for it (⌃⌘S on a Mac, Finder's). It is for the whole
+        # window, not one pull request, and so it stands apart from the rest. The keyboard stays where it was when it is used.
         self.list_toggle = QToolButton()
         self.list_toggle.setCheckable(True)
         self.list_toggle.setChecked(True)
@@ -2197,7 +2258,7 @@ class DocketWindow(QMainWindow):
         self.list_toggle.setAccessibleName("List")
         self.list_toggle.toggled.connect(self.toggle_list)
         row.addWidget(self.list_toggle)
-        self.list_key = QShortcut(QKeySequence(Qt.Key.Key_F9), self, self.list_toggle.click)
+        self.list_key = self._command("Hide List", self.list_toggle.click, "list")
 
         rule = QFrame()
         rule.setFrameShape(QFrame.Shape.VLine)
@@ -2337,26 +2398,21 @@ class DocketWindow(QMainWindow):
         bar.setIconSize(QSize(20, 20))            # Chrome's size; the buttons' pictures are drawn in _style_browsing
         self._keys: list[tuple[QAction, list[QKeySequence]]] = []
 
-        def action(text: str, tip: str, run, keys=(), *, button: bool = True) -> QAction:
-            made = QAction(text, self)
-            made.setToolTip(tip)
-            made.triggered.connect(run)
-            if keys:
-                sequences = [QKeySequence(each) for each in keys]
-                made.setShortcuts(sequences)
-                made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
-                self.addAction(made)
-                self._keys.append((made, sequences))
+        def action(text: str, tip: str, run, command: str | None = None, *, button: bool = True) -> QAction:
+            made = self._command(text, run, command)
+            if command:
+                made.setToolTip(f"{tip} ({key_names(made.shortcuts())})")
+                self._keys.append((made, made.shortcuts()))
+            else:
+                made.setToolTip(tip)
             if button:
                 bar.addAction(made)
             return made
 
-        self.back = action("Back", "Back (Alt+Left)", lambda: self._browse("back"), (Qt.Modifier.ALT | Qt.Key.Key_Left,))
-        self.forward = action("Forward", "Forward (Alt+Right)", lambda: self._browse("forward"), (Qt.Modifier.ALT | Qt.Key.Key_Right,))
-        # Either of the keys a browser reloads with.
-        self.reload = action("Reload", "Reload (F5 or Ctrl+R)", lambda: self._browse("reload"),
-                             (Qt.Key.Key_F5, Qt.Modifier.CTRL | Qt.Key.Key_R))
-        self.home = action("Home", "Back to this pull request's own page (Alt+Home)", self.go_home, (Qt.Modifier.ALT | Qt.Key.Key_Home,))
+        self.back = action("Back", "Back", lambda: self._browse("back"), "back")
+        self.forward = action("Forward", "Forward", lambda: self._browse("forward"), "forward")
+        self.reload = action("Reload", "Reload", lambda: self._browse("reload"), "reload")
+        self.home = action("Home", "Back to this pull request's own page", self.go_home, "home")
 
         # Where the pane is, to read and to copy, and a place to type another address to go to; see AddressBox.
         # It cannot be typed in while the panel has no page to send anywhere.
@@ -2370,17 +2426,11 @@ class DocketWindow(QMainWindow):
         self.outside = action("Open in browser", "Open this page in your usual browser", self._open_outside)
         # Closing the pull request on show has a key and no button. What you had open on GitHub is forgotten;
         # a review in a terminal carries on.
-        self.close_action = action(
-            "Close", "Close this pull request's panels (Ctrl+W)", self.close_row, (Qt.Modifier.CTRL | Qt.Key.Key_W,), button=False
-        )
+        self.close_action = action("Close", "Close this pull request's panels", self.close_row, "close", button=False)
         # Chrome's keys for finding in the page and for typing an address, with no buttons. They are the
         # panel's only while the keyboard is in it, as the page is all they are for.
-        self.find_action = action(
-            "Find", "Find in this page (Ctrl+F)", self.open_find, (Qt.Modifier.CTRL | Qt.Key.Key_F,), button=False
-        )
-        self.address_action = action(
-            "Address", "Type an address to go to (Ctrl+L)", self.edit_address, (Qt.Modifier.CTRL | Qt.Key.Key_L,), button=False
-        )
+        self.find_action = action("Find", "Find in this page", self.open_find, "find", button=False)
+        self.address_action = action("Address", "Type an address to go to", self.edit_address, "address", button=False)
         self._panel_keys = (self.find_action, self.address_action)
 
         # A line under the strip that fills as the GitHub pane loads. It keeps its place when idle,
@@ -2469,6 +2519,10 @@ class DocketWindow(QMainWindow):
         reload; there Ctrl+W still closes the pull request. Ctrl+F and Ctrl+L are the GitHub panel's only while
         the keyboard is in it: its page, its address, or its find box. The strip's buttons work
         whatever has the keyboard.
+
+        On a Mac the window's keys are the Command key's, which a terminal has no use for: its Control
+        keys are Claude Code's whatever the window does. So there a terminal is as the details are, and
+        ⌘W closes the pull request from it.
         """
         focused = QApplication.focusWidget()
         side = None
@@ -2480,8 +2534,10 @@ class DocketWindow(QMainWindow):
         for action, keys in self._keys:
             if action in self._panel_keys:
                 off = side != "github"
+            elif in_terminal and not MAC:
+                off = True
             else:
-                off = in_terminal or (in_details and action is not self.close_action)
+                off = (in_details or in_terminal) and action is not self.close_action
             wanted = [] if off else keys
             if action.shortcuts() != wanted:
                 action.setShortcuts(wanted)
@@ -2534,6 +2590,98 @@ class DocketWindow(QMainWindow):
         """Close the find box once the pane it finds in is no longer the one in the GitHub panel."""
         if self.finder.view is not None and self.finder.view is not self.github_view():
             self.finder.close_find()
+
+    # ------------------------------------- the window's commands, and a Mac's menu bar
+
+    def _command(self, text: str, run, command: str | None = None) -> QAction:
+        """One of the window's commands, with its keys on this computer if it has any (see keys_for).
+
+        Its keys work wherever the keyboard is in the window, unless _scope_keys takes them away. A page,
+        or a box, keeps the keys it types or edits with while you are typing in it.
+        """
+        made = QAction(text, self)
+        made.triggered.connect(run)
+        if command:
+            made.setShortcuts(keys_for(command))
+            made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            self.addAction(made)
+        return made
+
+    def _mac_menus(self) -> None:
+        """The menu bar a Mac app has at the top of the screen, with the window's commands and their keys.
+
+        Only on a Mac: elsewhere the window has no menu bar, and is the list and its panels edge to edge.
+        The commands are the ones the window has anyway, so a key and its menu item are one thing, and
+        an item whose command cannot be used just then is greyed, as its button is. Qt moves About to
+        the menu named after the app, beside the Hide and Quit it puts there itself.
+        """
+        bar = self.menuBar()
+        self.address_action.setText("Open Location…")
+        self.outside.setText("Open in Browser")
+        self.close_action.setText("Close Pull Request")
+        self.find_action.setText("Find…")
+        self.reload.setText("Reload Page")
+
+        file = bar.addMenu("File")
+        file.addActions([self.address_action, self.outside])
+        file.addSeparator()
+        file.addAction(self.close_action)
+
+        edit = bar.addMenu("Edit")
+        self.edits = {}
+        for how, (text, *_ways) in EDITS.items():
+            if how == "cut":
+                edit.addSeparator()
+            self.edits[how] = self._command(text, lambda _checked=False, how=how: self.edit(how), how)
+            edit.addAction(self.edits[how])
+        edit.addSeparator()
+        edit.addAction(self.find_action)
+
+        view = bar.addMenu("View")
+        view.addAction(self.list_key)
+        view.addSeparator()
+        view.addAction(self.reload)
+        view.addSeparator()
+        view.addActions([self.actual_size, self.zoom_in, self.zoom_out])
+
+        go = bar.addMenu("Go")                     # as Finder has it; Safari's is History
+        go.addActions([self.back, self.forward, self.home])
+
+        window = bar.addMenu("Window")
+        window.addAction(self._command("Minimize", self.showMinimized, "minimize"))
+        window.addAction(self._command("Zoom", lambda: self.showNormal() if self.isMaximized() else self.showMaximized()))
+
+        help_menu = bar.addMenu("Help")
+        help_menu.addAction(self._command(f"{APP_NAME} Help", lambda: QDesktopServices.openUrl(QUrl(HELP))))
+        about = self._command(f"About {APP_NAME}", self._about)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        help_menu.addAction(about)
+
+    def edit(self, how: str) -> None:
+        """Undo, redo, cut, copy, paste or select all (see EDITS) in whatever has the keyboard: a box of the window's own, or a page.
+
+        While you type in a page, or in a box, it keeps these keys for itself, so the Edit menu's keys only come
+        here from the rest of a page: to copy what you picked out of its words, say, or to pick out all of them.
+        Chosen from the menu, the command is done wherever the keyboard is.
+        """
+        _text, method, page_action = EDITS[how]
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            getattr(focused, method)()
+            return
+        while focused is not None and not isinstance(focused, QWebEngineView):
+            focused = focused.parentWidget()
+        if focused is not None:
+            focused.page().triggerAction(page_action)
+
+    def _about(self) -> None:
+        try:
+            which = f" {version('review-docket')}"
+        except PackageNotFoundError:
+            which = ""
+        QMessageBox.about(
+            self, f"About {APP_NAME}", f"{APP_NAME}{which}\n\nTrack the pull requests you review, write, or watch."
+        )
 
     # ------------------------------- remembering the layout and the zoom
 

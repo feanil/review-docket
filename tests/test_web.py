@@ -6,7 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from review_docket import db
+from review_docket import db, web
 from review_docket.ai import PassStats
 from review_docket.config import parse_config
 from review_docket.github import GitHubError
@@ -440,7 +440,8 @@ def test_the_filters_on_the_left_come_in_their_order(site):
     assert re.findall(r"<h2>([^<]+)</h2>", rail) == ["Your part", "Epics", "Repositories", "People", "Labels", "Types"]
 
 
-def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
+def test_the_page_carries_the_list_of_keyboard_shortcuts(site, monkeypatch):
+    monkeypatch.setattr(web, "ON_A_MAC", False)          # the desktop window's keys as they are on Linux, wherever this runs
     client, _, _ = site
     html = client.get("/").text
     keys = html.split('<dialog id="keys"')[1].split("</dialog>")[0]
@@ -454,6 +455,20 @@ def test_the_page_carries_the_list_of_keyboard_shortcuts(site):
     # And there is a way to it for someone who does not know the key.
     assert 'data-keys title="Or press ?">Keyboard shortcuts</button>' in html
     assert '<dialog id="keys"' not in client.get("/?partial=1").text           # once per page, not per redraw
+
+
+def test_on_a_mac_the_list_of_keys_names_a_macs_keys_for_the_desktop_window(site, monkeypatch):
+    """The window runs this server itself, so the computer this runs on is the window's."""
+    monkeypatch.setattr(web, "ON_A_MAC", True)
+    client, _, _ = site
+    keys = client.get("/").text.split('<dialog id="keys"')[1].split("</dialog>")[0]
+    desktop = keys.split("<div data-desktop hidden>")[1]
+    for key in ("<kbd>⌘</kbd> <kbd>[</kbd>", "<kbd>⌘</kbd> <kbd>R</kbd>", "<kbd>⌘</kbd> <kbd>W</kbd>",
+                "<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd>", "<kbd>⌘</kbd> <kbd>C</kbd>", "<kbd>⌘</kbd> <kbd>V</kbd>"):
+        assert key in desktop, key
+    # None of Linux's: a Mac's Option arrows move by a word, F5 needs fn, and Ctrl+Shift+V does not paste.
+    assert "<kbd>Ctrl</kbd>" not in desktop and "<kbd>Alt</kbd>" not in desktop and "<kbd>F5</kbd>" not in desktop
+    assert "<kbd>j</kbd>" in keys                                               # the list's own keys are the same
 
 
 def test_the_app_has_an_icon(site):
