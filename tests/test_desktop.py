@@ -1831,7 +1831,8 @@ def test_the_pull_request_beside_the_list_when_the_window_closed_is_there_again_
         assert again.row == "PR1" and again.tab() == "details" and again.current == "details:PR1"
         assert list(again.panes) == ["details:PR1"]           # PR2's panes went with the last run, as they always have
         assert not again.beside.isHidden() and not again.list.isHidden()
-        assert (again.width(), again.height()) == (700, 500) and again.splitter.sizes() == kept_sizes
+        # The divider, once the window has laid itself out: the panels come beside the list a moment before Qt places it.
+        assert (again.width(), again.height()) == (700, 500) and wait_for(lambda: again.splitter.sizes() == kept_sizes)
         assert again._told_panels == ["details"]              # the list was told, so its row is marked and selected
         assert has_keyboard(again, again.list)                # the keyboard starts in the list, as it always has
         assert wait_for(lambda: again.reason.text() == "Waiting on the author.")      # and the strip says where it stands
@@ -1856,7 +1857,7 @@ def test_the_pull_request_beside_the_list_when_the_window_closed_is_there_again_
         assert wait_for(lambda: answered)
         assert third.review["PR1"] == SESSION and third.current == CLAUDE and "claude-start:PR1" not in third.panes
         assert third.view().url().toString() == f"{base}/session/{SESSION}/terminal?pr=PR1"
-        assert not third.list.isHidden() and third.list_toggle.isChecked() and third.splitter.sizes() == kept_sizes
+        assert not third.list.isHidden() and third.list_toggle.isChecked() and wait_for(lambda: third.splitter.sizes() == kept_sizes)
         assert has_keyboard(third, third.list)                # not taken by the terminal: you did not ask for it now
     finally:
         third.close()
