@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -196,40 +197,87 @@ def test_a_repository_with_a_folder_of_its_own_is_checked_out_there(tmp_path):
     assert world.prepared_in[-1] is None
 
 
-def test_a_profile_gives_its_sessions_more_folders_to_work_on(tmp_path):
+def _folders(command):
+    return json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"]
+
+
+def _tools(command):
+    return command[command.index("--allowedTools") + 1:] if "--allowedTools" in command else []
+
+
+ENVIRONMENTS = {
+    "box": {
+        "label": "Dev box",
+        "allowed_tools": ["Bash(docker exec *)", "Bash(git *)"],
+        "prompt": "The code is at /mnt/pr-{number} in the box. Change nothing in {repo_name} but that.",
+    },
+    "clones": {"label": "my clones"},
+}
+
+
+def test_an_environment_gives_a_review_more_to_work_with_on_top_of_its_profile(tmp_path):
     mine = tmp_path / "Projects"
     mine.mkdir()
-    world = World(tmp_path, profiles={"tutor": {"label": "With Tutor", "add_dirs": [str(mine)]}, "plain": {}})
-    session = world.manager.start(PR, profile="tutor")
+    world = World(
+        tmp_path,
+        profiles={"review": {"label": "Full review", "allowed_tools": ["Bash(git *)"]}, "plain": {}},
+        environments={"box": {**ENVIRONMENTS["box"], "add_dirs": [str(mine)]}, "clones": {"add_dirs": [str(mine)]}},
+    )
+    session = world.manager.start(PR, environments=["box", "clones", "box"])
     command = world.launched[0]["command"]
     checkout = str(world.config.checkouts_dir / "acme/widgets/pr-7")
-    # Given as files, as the checkout is: never with --add-dir, which would load what is in them.
+    # Its folders are given as files, as the checkout is, never with --add-dir, which would load what is in them.
+    # A folder two environments name is given once, and so is a tool both the profile and an environment allow.
     assert "--add-dir" not in command
-    assert json.loads(command[command.index("--settings") + 1]) == {
-        "permissions": {"additionalDirectories": [checkout, str(mine)]}
-    }
+    assert _folders(command) == [checkout, str(mine)]
+    assert _tools(command) == ["Bash(git *)", "Bash(docker exec *)"]
+    # What it says comes after the profile's prompt, its placeholders filled.
+    prompt = world.launched[0]["prompt"]
+    assert prompt.endswith("\n\nThe code is at /mnt/pr-7 in the box. Change nothing in widgets but that.\n")
+    assert prompt.startswith("Review pull request https://github.com/acme/widgets/pull/7.")
+    # The session remembers it was given them, and says so.
+    assert world.get(session.id).environments == (("box", "Dev box"), ("clones", "Clones"))
+    assert world.view(session.id).how == "Full review using Dev box and Clones, with fable at high effort"
 
-    # The terminal that carries it on keeps them, while they are there.
+    # The terminal that carries it on has them too, as they are set up now and while their folders are there.
     world.finish(session.id)
     world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
     Path(checkout).mkdir(parents=True)
     command, _ = world.manager.terminal_command(session.id)
-    assert json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"] == [checkout, str(mine)]
+    assert _folders(command) == [checkout, str(mine)]
+    assert _tools(command) == ["Bash(git *)", "Bash(docker exec *)"]
     mine.rmdir()
     command, _ = world.manager.terminal_command(session.id)
-    assert json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"] == [checkout]
+    assert _folders(command) == [checkout]
 
-    # A review with another profile gets only its checkout.
-    world.manager.start(SECRET, profile="plain")
+    # A review given none has only its profile's.
+    other = world.manager.start(SECRET, profile="plain")
     command = world.launched[1]["command"]
-    assert len(json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"]) == 1
+    assert len(_folders(command)) == 1 and _tools(command) == []
+    assert "/mnt/" not in world.launched[1]["prompt"]
+    assert world.get(other.id).environments == () and world.view(other.id).how == "Plain, with fable at high effort"
 
 
-def test_a_profile_whose_added_folder_is_missing_starts_nothing(tmp_path):
-    world = World(tmp_path, profiles={"tutor": {"label": "With Tutor", "add_dirs": ["no-such-folder"]}})
-    with pytest.raises(SessionError, match=r"With Tutor profile's add_dirs names .*no-such-folder, which is not a folder"):
-        world.manager.start(PR)
-    assert world.manager.store.in_states("preparing", "running") == [] and world.prepared_in == []
+def test_a_terminal_leaves_out_an_environment_taken_out_of_the_config(tmp_path):
+    world = World(tmp_path, environments={"box": ENVIRONMENTS["box"]})
+    session = world.manager.start(PR, environments=["box"])
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    world.manager.config = replace(world.config, sessions=replace(world.config.sessions, environments=()))
+    command, _ = world.manager.terminal_command(session.id)
+    assert _tools(command) == []
+    assert "Dev box" in world.view(session.id).how                  # what it was given is still said
+
+
+def test_an_environment_that_is_not_there_starts_nothing(tmp_path):
+    world = World(tmp_path, environments={"box": {"label": "Dev box", "add_dirs": ["no-such-folder"]}})
+    with pytest.raises(SessionError, match="There is no environment called 'tutor'"):
+        world.manager.start(PR, environments=["tutor"])
+    with pytest.raises(SessionError, match=r"Dev box environment's add_dirs names .*no-such-folder, which is not a folder"):
+        world.manager.start(PR, environments=["box"])
+    assert world.manager.store.all() == [] and world.prepared_in == []
+    world.manager.start(PR)                    # chosen only when asked for: a review without it starts
+    assert len(world.launched) == 1
 
 
 def test_model_and_effort_can_be_chosen_for_one_review(world):
@@ -841,7 +889,7 @@ def test_a_session_file_from_before_these_columns_gains_them(tmp_path):
 
     store = SessionStore(path)
     kept = store.get("s1")
-    assert (kept.state, kept.posted_at, kept.post_note) == ("finished", None, None)
+    assert (kept.state, kept.posted_at, kept.post_note, kept.environments) == ("finished", None, None, ())
     store.update("s1", post_note="Posted.")
     assert SessionStore(path).get("s1").post_note == "Posted."       # and a second opening changes nothing
 

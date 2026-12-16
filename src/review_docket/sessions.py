@@ -40,6 +40,7 @@ import sqlite3
 import subprocess
 import threading
 import uuid
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -47,10 +48,10 @@ from pathlib import Path
 
 from . import checkout as checkouts
 from . import claude, db, pending
-from .config import EFFORTS, MODEL_NAME, Config, Profile
+from .config import EFFORTS, MODEL_NAME, Config, Environment, Profile
 from .github import GitHubClient, GitHubError, find_token
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id                TEXT PRIMARY KEY,      -- the Claude Code session ID, chosen here
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     resolved_model    TEXT,                  -- as Claude Code reported it, e.g. 'claude-opus-5-5'
     effort            TEXT NOT NULL,
     permission_mode   TEXT NOT NULL,
+    environments      TEXT NOT NULL DEFAULT '[]',  -- what it was given on top of its profile, as JSON: [[name, label], ...]
     state             TEXT NOT NULL,         -- preparing, running, finished, failed, stopped
     error             TEXT,
     note              TEXT,                  -- something the user should know that is not an error
@@ -120,7 +122,10 @@ CREATE TABLE IF NOT EXISTS used_sessions (
 );
 """
 # Columns added since the first version, for a file made before them.
-ADDED_COLUMNS = (("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"))
+ADDED_COLUMNS = (
+    ("seen_at", "TEXT"), ("posted_at", "TEXT"), ("post_note", "TEXT"), ("found_in", "TEXT"),
+    ("environments", "TEXT NOT NULL DEFAULT '[]'"),
+)
 # The schema version that began keeping track of what you have looked at. A file from before it has nothing
 # to say about that, so each of its sessions counts as looked at, as of the upgrade, except a first pass that
 # nobody has opened, which was news then and still is. Values left from when the app last kept track are replaced.
@@ -197,6 +202,7 @@ class Session:
     post_note: str | None = None
     found_in: str | None = None       # 'description' or 'review' for a session found on GitHub, not started here
     seen_at: str | None = None        # when you last looked at it
+    environments: tuple[tuple[str, str], ...] = ()     # what it was given on top of its profile, as (name, label)
 
     @property
     def is_active(self) -> bool:
@@ -456,6 +462,10 @@ def _session(row: sqlite3.Row) -> Session:
         values["activity"] = tuple((at, text) for at, text in json.loads(values["activity"] or "[]"))
     except (ValueError, TypeError):
         values["activity"] = ()
+    try:
+        values["environments"] = tuple((name, label) for name, label in json.loads(values.get("environments") or "[]"))
+    except (ValueError, TypeError):
+        values["environments"] = ()
     return Session(**values)
 
 
@@ -566,11 +576,15 @@ class SessionManager:
     def enabled(self) -> bool:
         return self.config.sessions.notes_dir is not None
 
-    def start(self, pr: PullRequest, *, profile: str | None = None, model: str | None = None, effort: str | None = None) -> Session:
+    def start(
+        self, pr: PullRequest, *, profile: str | None = None, model: str | None = None, effort: str | None = None,
+        environments: Sequence[str] = (),
+    ) -> Session:
         """Record a new review session and begin preparing it. Returns at once.
 
         With no `profile`, it is the default profile's review; a model and effort chosen for it come together,
-        both or neither, as the Claude panel's Other asks for them.
+        both or neither, as the Claude panel's Other asks for them. `environments` names what to give it on top of
+        its profile, any of them.
         """
         settings = self.config.sessions
         if not self.enabled:
@@ -588,9 +602,15 @@ class SessionManager:
             raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
         if not pr.base_ref:
             raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
-        missing = next((folder for folder in chosen.add_dirs if not folder.is_dir()), None)
-        if missing is not None:
-            raise SessionError(f"The {chosen.label} profile's add_dirs names {missing}, which is not a folder.")
+        given = []
+        for name in dict.fromkeys(environments):
+            environment = settings.environment(name)
+            if environment is None:
+                raise SessionError(f"There is no environment called {name!r}.")
+            missing = next((folder for folder in environment.add_dirs if not folder.is_dir()), None)
+            if missing is not None:
+                raise SessionError(f"The {environment.label} environment's add_dirs names {missing}, which is not a folder.")
+            given.append(environment)
 
         with self._lock:
             active = self.store.in_states(*ACTIVE_STATES)
@@ -613,11 +633,12 @@ class SessionManager:
                 model=model,
                 effort=effort,
                 permission_mode=chosen.permission_mode,
+                environments=json.dumps([[environment.name, environment.label] for environment in given]),
                 state="preparing",
                 created_at=self._now(),
             )
             self._preparing.add(session.id)
-        self._spawn(self._prepare_and_launch, session, pr, chosen)
+        self._spawn(self._prepare_and_launch, session, pr, chosen, tuple(given))
         return session
 
     def start_blank(
@@ -669,8 +690,10 @@ class SessionManager:
         self._spawn(self._prepare_blank, session, pr)
         return session
 
-    def _prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
-        self._setting_up(session, self._do_prepare_and_launch, session, pr, profile)
+    def _prepare_and_launch(
+        self, session: Session, pr: PullRequest, profile: Profile, environments: tuple[Environment, ...] = ()
+    ) -> None:
+        self._setting_up(session, self._do_prepare_and_launch, session, pr, profile, environments)
 
     def _prepare_blank(self, session: Session, pr: PullRequest) -> None:
         self._setting_up(session, self._do_prepare_blank, session, pr)
@@ -721,14 +744,18 @@ class SessionManager:
             return None
         return notes_dir, tree
 
-    def _do_prepare_and_launch(self, session: Session, pr: PullRequest, profile: Profile) -> None:
+    def _do_prepare_and_launch(
+        self, session: Session, pr: PullRequest, profile: Profile, environments: tuple[Environment, ...] = ()
+    ) -> None:
         config = self.config
         ready = self._check_out(session, pr)
         if ready is None:
             return
         notes_dir, tree = ready
 
-        prompt = render_prompt(profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha)
+        prompt = render_prompt(
+            profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha, environments=environments
+        )
         if tree.note:
             prompt += f"\n\nNote: {tree.note}\n"
         logs = config.session_logs_dir
@@ -743,8 +770,8 @@ class SessionManager:
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            work_dirs=(tree.path, *profile.add_dirs),
-            allowed_tools=profile.allowed_tools,
+            work_dirs=(tree.path, *_folders(environments)),
+            allowed_tools=_tools(profile, environments),
             max_budget_usd=profile.max_budget_usd,
         )
         try:
@@ -860,8 +887,8 @@ class SessionManager:
 
         It runs where the first pass ran, with the same model, effort and permissions,
         and with the checkout's files to work on if the checkout is still there, and those
-        of the folders its profile adds. A blank session that Claude Code has no record of
-        yet is begun, not resumed.
+        of the folders its environments add, as they are set up now. A blank session that
+        Claude Code has no record of yet is begun, not resumed.
         """
         session = self._openable(session_id)
         known = self._find_transcript(session.id) is not None
@@ -870,10 +897,12 @@ class SessionManager:
         cwd = Path(session.cwd)
         if not cwd.is_dir():
             raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
-        profile = None if session.found_in or session.profile == BLANK else self.config.sessions.profile(session.profile)
+        settings = self.config.sessions
+        profile = None if session.found_in or session.profile == BLANK else settings.profile(session.profile)
+        environments = tuple(filter(None, (settings.environment(name) for name, _ in session.environments)))
         checkout = Path(session.checkout) if session.checkout else None
         work_dirs = tuple(
-            folder for folder in (checkout, *(profile.add_dirs if profile else ())) if folder is not None and folder.is_dir()
+            folder for folder in (checkout, *_folders(environments)) if folder is not None and folder.is_dir()
         )
         if not known:
             command = claude.new_command(
@@ -888,7 +917,7 @@ class SessionManager:
             effort=session.effort,
             permission_mode=session.permission_mode,
             work_dirs=work_dirs,
-            allowed_tools=profile.allowed_tools if profile else (),
+            allowed_tools=_tools(profile, environments),
         )
         return command, cwd
 
@@ -1252,10 +1281,13 @@ def _in_background(work, *args) -> None:
     threading.Thread(target=work, args=args, daemon=True, name="review-docket-session-start").start()
 
 
-def render_prompt(profile: Profile, pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str) -> str:
-    """Fill in a profile's prompt for one pull request."""
+def render_prompt(
+    profile: Profile, pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str,
+    environments: Sequence[Environment] = (),
+) -> str:
+    """Fill in a profile's prompt for one pull request, and after it what each environment given it says."""
     owner, _, repo_name = pr.repo.partition("/")
-    prompt = profile.prompt.format(
+    fields = dict(
         url=pr.url,
         repo=pr.repo,
         owner=owner,
@@ -1269,12 +1301,27 @@ def render_prompt(profile: Profile, pr: PullRequest, *, checkout: Path, notes_di
         checkout=checkout,
         notes_dir=notes_dir,
         review_file=review_file(notes_dir, pr.repo, pr.number),
-    ).rstrip()
+    )
+    prompt = profile.prompt.format(**fields).rstrip()
     if len(profile.skills) == 1:
         prompt += f"\n\nUse the {profile.skills[0]} skill for this."
     elif profile.skills:
         prompt += "\n\nUse these skills for this: " + ", ".join(profile.skills) + "."
+    for environment in environments:
+        if environment.prompt:
+            prompt += "\n\n" + environment.prompt.format(**fields).rstrip()
     return prompt + "\n"
+
+
+def _folders(environments: Sequence[Environment]) -> tuple[Path, ...]:
+    """The folders a session's environments give it, each once."""
+    return tuple(dict.fromkeys(folder for environment in environments for folder in environment.add_dirs))
+
+
+def _tools(profile: Profile | None, environments: Sequence[Environment]) -> tuple[str, ...]:
+    """The tools a session may use without asking: its profile's, then its environments', each once."""
+    allowed = (*(profile.allowed_tools if profile else ()), *(tool for environment in environments for tool in environment.allowed_tools))
+    return tuple(dict.fromkeys(allowed))
 
 
 def _with_open(reading: claude.Reading) -> dict[str, claude.Usage]:
@@ -1360,11 +1407,14 @@ class SessionView:
     reviews: bool = True           # whether it is a review of the pull request in hand, and not work on it
     cost_usd: float | None = None     # the amount the cost says
     cost_estimated: bool = False      # whether any of it is an estimate
+    environments: tuple[str, ...] = ()   # what it was given on top of its profile, by label
 
     @property
     def how(self) -> str:
-        """How it was set up, as far as is known: "Full review, with opus at high effort"."""
+        """How it was set up, as far as is known: "Full review using Dev box, with opus at high effort"."""
         words = self.profile
+        if self.environments:
+            words += " using " + _listed(self.environments)
         if self.model:
             words += f", with {self.model}"
             if self.effort:
@@ -1410,10 +1460,16 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         summary=session.run_summary,
         found_in=session.found_in,
         is_sensitive=session.is_sensitive,
+        environments=tuple(label for _, label in session.environments),
         # Work on the pull request is no review in hand: a session matched as work, and a blank session on the pull
         # request it was started for. One that a review of yours names elsewhere is that pull request's review.
         reviews=session.found_in != WORKED and not (session.profile == BLANK and session.found_in is None),
     )
+
+
+def _listed(words: Sequence[str]) -> str:
+    """'Dev box', 'Dev box and Clones', 'Dev box, Clones and Docs'."""
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:

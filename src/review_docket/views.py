@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 from . import ai, db, grouping
-from .config import EFFORTS, Config, Profile
+from .config import EFFORTS, Config, Environment, Profile
 from .sessions import Session, SessionView, describe, for_tab, foremost, total_cost
 from .state import PrState, StateStore
 from .status import (
@@ -230,6 +230,7 @@ class Launch:
     enabled: bool
     profiles: tuple[Profile, ...] = ()
     default_profile: str = ""
+    environments: tuple[Environment, ...] = ()     # what a review can be given on top of its profile
     models: tuple[str, ...] = ()
     efforts: tuple[str, ...] = EFFORTS
     hint: str = ""             # what one click on "Review" starts
@@ -265,6 +266,7 @@ def launch_options(config: Config) -> Launch:
         enabled=True,
         profiles=settings.profiles,
         default_profile=default.name,
+        environments=settings.environments,
         models=tuple(models),
         hint=f"{default.label}, with {default.model} at {default.effort} effort",
     )

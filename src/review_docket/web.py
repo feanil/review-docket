@@ -556,7 +556,8 @@ def create_app(
             return PlainTextResponse("That pull request is not tracked.", status_code=404)
         try:
             started = sessions.start(
-                pull, profile=form.get("profile") or None, model=form.get("model") or None, effort=form.get("effort") or None
+                pull, profile=form.get("profile") or None, model=form.get("model") or None, effort=form.get("effort") or None,
+                environments=await _form_list(request, "environment"),
             )
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)
@@ -1378,6 +1379,12 @@ async def _form(request: Request) -> dict[str, str]:
     """Read a URL-encoded form body."""
     body = (await request.body())[:10_000].decode("utf-8", errors="replace")
     return {key: values[-1] for key, values in parse_qs(body).items()}
+
+
+async def _form_list(request: Request, key: str) -> list[str]:
+    """Every value a URL-encoded form body gives `key`, as a group of checkboxes sends them."""
+    body = (await request.body())[:10_000].decode("utf-8", errors="replace")
+    return [value for value in parse_qs(body).get(key, []) if value]
 
 
 def _is_cross_site(request: Request) -> bool:

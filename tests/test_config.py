@@ -125,14 +125,27 @@ def test_a_repository_can_have_a_checkout_folder_of_its_own(tmp_path, xdg_dirs):
     assert parse_config({}, base_dir=tmp_path).sessions.checkouts_by_repo == ()
 
 
-def test_a_profile_can_give_its_sessions_more_folders(tmp_path, xdg_dirs):
+def test_environments_say_what_a_review_can_be_given_on_top_of_its_profile(tmp_path, xdg_dirs):
     config = parse_config(
-        {"profiles": {"tutor": {"add_dirs": ["~/Projects/openedx", "shared", "~/Projects/openedx"]}, "plain": {}}},
+        {"environments": {
+            "dev-box": {
+                "label": "Dev box",
+                "add_dirs": ["~/code", "shared", "~/code"],
+                "allowed_tools": ["Bash(docker exec *)", "Bash(docker ps *)", "Bash(docker exec *)"],
+                "prompt": "\n  The pull request is at /mnt/pr-{number} in the box.\n\n",
+            },
+            "my_clones": {},
+        }},
         base_dir=tmp_path,
     )
-    tutor, plain = config.sessions.profiles
-    assert tutor.add_dirs == (Path.home() / "Projects/openedx", tmp_path / "shared")
-    assert plain.add_dirs == ()
+    box, clones = config.sessions.environments
+    assert box.name == "dev-box" and box.label == "Dev box"
+    assert box.add_dirs == (Path.home() / "code", tmp_path / "shared")
+    assert box.allowed_tools == ("Bash(docker exec *)", "Bash(docker ps *)")
+    assert box.prompt == "The pull request is at /mnt/pr-{number} in the box."
+    assert (clones.label, clones.add_dirs, clones.allowed_tools, clones.prompt) == ("My clones", (), (), "")
+    assert config.sessions.environment("my_clones") is clones and config.sessions.environment("tutor") is None
+    assert parse_config({}, base_dir=tmp_path).sessions.environments == ()
 
 
 def test_prices_fill_in_the_usual_cache_rates(tmp_path):
@@ -169,8 +182,16 @@ def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     ({"sessions": {"checkouts_by_repo": {"acme/widgets": "w", "acme/gadgets": "w"}}}, "the same folder"),
     ({"sessions": {"notes_dir": "n", "checkouts_by_repo": {"acme/widgets": "n/w"}}}, "must not be inside notes_dir"),
     ({"paths": {"state_dir": "s"}, "sessions": {"checkouts_by_repo": {"acme/widgets": "s/w"}}}, "must not be inside state_dir"),
-    ({"profiles": {"x": {"add_dirs": "~/code"}}}, "add_dirs must be a list"),
-    ({"profiles": {"x": {"add_dirs": ["~/code", ""]}}}, "add_dirs must not name an empty path"),
+    ({"environments": ["dev"]}, "[environments] must be a table of tables"),
+    ({"environments": {"Dev": {}}}, "Environment names use lowercase letters"),
+    ({"environments": {"dev": "~/code"}}, "[environments.dev] must be a table"),
+    ({"environments": {"dev": {"model": "opus"}}}, "Unknown setting 'model' in [environments.dev]"),
+    ({"environments": {"dev": {"add_dirs": "~/code"}}}, "add_dirs must be a list"),
+    ({"environments": {"dev": {"add_dirs": ["~/code", ""]}}}, "add_dirs must not name an empty path"),
+    ({"environments": {"dev": {"allowed_tools": "Bash"}}}, "allowed_tools must be a list"),
+    ({"environments": {"dev": {"prompt": "In {nowhere}."}}}, "[environments.dev] prompt has a placeholder"),
+    # What a review is given beyond its checkout is an environment's to give, chosen as it starts, never a profile's.
+    ({"profiles": {"x": {"add_dirs": ["~/code"]}}}, "Unknown setting 'add_dirs' in [profiles.x]"),
     ({"prices": {"claude-x": {"input": 1}}}, "needs output"),
     ({"prices": {"claude-x": {"input": -1, "output": 1}}}, "cannot be negative"),
 ])

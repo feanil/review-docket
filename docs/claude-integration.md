@@ -5,8 +5,9 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
 - **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...
   --settings '{"permissions": {"additionalDirectories": ["<checkout>", ...]}}'` starts a
   session under an ID the app chooses, using the Claude Code login on the machine. The
-  folders after the checkout are the profile's `add_dirs`. The
-  prompt goes in on standard input. The process is detached, so a review keeps running if
+  folders after the checkout are the `add_dirs` of the environments the review was given,
+  and their `allowed_tools` join the profile's in `--allowedTools`. The prompt goes in on
+  standard input. The process is detached, so a review keeps running if
   the web app is restarted, and is picked up again from its log.
 - **Cost**: the run's JSON stream ends with `total_cost_usd`.
 - **Post the review**: when a first pass ends, the app reads the file it wrote and posts it

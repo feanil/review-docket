@@ -25,7 +25,11 @@ ME = {"__typename": "User", "login": "me"}
 @pytest.fixture
 def site(tmp_path):
     """A web app over two pull requests waiting for my review, one of them sensitive."""
-    world = World(tmp_path)
+    return _site(tmp_path)
+
+
+def _site(tmp_path, **settings):
+    world = World(tmp_path, **settings)
     github = FakeGitHub()
     # Asked for the day before the fake world's own time, so that neither has been quiet long enough to stall.
     recent = {"createdAt": "2029-12-31T09:00:00Z", "updatedAt": "2029-12-31T09:00:00Z"}
@@ -85,8 +89,10 @@ def test_every_row_offers_a_review_and_says_what_one_click_starts(site):
     assert "Start a review the usual way: Full review, with opus at high effort" in choices[0]
     assert '<span class="choice-name">Full review</span><span class="choice-how">opus, high · default</span>' in choices[0]
     assert '<span class="choice-name">Quick</span><span class="choice-how">haiku, low</span>' in choices[1]
-    assert menu.count('action="/pr/PR2/session"') == 2
+    # One form, whose buttons each send their profile.
+    assert menu.count('action="/pr/PR2/session"') == 1 and menu.count("<form") == 1
     assert 'name="profile" value="review"' in menu and 'name="profile" value="quick"' in menu
+    assert "<fieldset" not in menu and 'name="environment"' not in menu       # none is set up, so none is offered
     # And the last is the way to anything else: the form in the pull request's Claude tab.
     assert 'href="/pr/PR2/claude"' in choices[2] and "data-claude" in choices[2] and "Another model or effort" in choices[2]
     panel = client.get("/pr/PR2/claude").text
@@ -153,6 +159,54 @@ def test_the_form_starts_a_profiles_review_or_the_default_one_with_another_model
     # One without the other is refused, with why.
     refused = client.post("/pr/PR4/session", content="profile=&model=sonnet&effort=", headers=FETCH)
     assert refused.status_code == 409 and "Choose both a model and an effort" in refused.text
+
+
+@pytest.fixture
+def site_with_environments(tmp_path):
+    """The same web app, with two environments that a review can be given."""
+    folder = tmp_path / "src"
+    folder.mkdir()
+    environments = {
+        "box": {"label": "Dev box", "add_dirs": [str(folder)], "allowed_tools": ["Bash(docker exec *)"],
+                "prompt": "The code is at /mnt/pr-{number} in the box."},
+        "clones": {"label": "My clones", "add_dirs": [str(folder)]},
+    }
+    return _site(tmp_path, environments=environments)
+
+
+def test_environments_are_offered_unticked_beside_every_way_of_starting_a_review(site_with_environments):
+    client, _ = site_with_environments
+    html = client.get("/").text
+    menu = html.split('data-id="PR2"')[1].split("</article>")[0].split('<details class="review-menu">')[1].split("</details>")[0]
+    # Above the profiles, in the one form, so that what is ticked goes with whichever profile is chosen.
+    using = menu.split('<fieldset class="choice-using">')[1].split("</fieldset>")[0]
+    assert menu.index("choice-using") < menu.index("choice-default")
+    assert "<legend>Using</legend>" in using
+    assert '<input type="checkbox" name="environment" value="box"> Dev box' in using
+    assert '<input type="checkbox" name="environment" value="clones"> My clones' in using
+    assert "checked" not in using
+    # The Claude tab's form has them too, with its profiles and with another model and effort.
+    panel = client.get("/pr/PR2/claude").text
+    form = panel.split('class="start"')[1].split("</form>")[0]
+    assert '<fieldset class="start-using">' in form and "checked" not in form
+    assert '<input type="checkbox" name="environment" value="box"> Dev box' in form
+
+
+def test_the_form_gives_a_review_the_environments_ticked(site_with_environments):
+    client, world = site_with_environments
+    sent = client.post("/pr/PR2/session", content="environment=box&environment=clones&profile=quick", headers=FETCH)
+    assert sent.status_code == 204
+    (session,) = world.manager.store.all()
+    assert (session.profile, session.environments) == ("quick", (("box", "Dev box"), ("clones", "My clones")))
+    assert world.launched[0]["prompt"].endswith("The code is at /mnt/pr-2 in the box.\n")
+    # The session's menu in its Claude tab says what it was given.
+    assert "Quick using Dev box and My clones, with haiku at low effort." in bar(client, "PR2", session.id)
+    # None ticked, none given; one that is not set up is refused, with why.
+    assert client.post("/pr/PR4/session", content="profile=quick", headers=FETCH).status_code == 204
+    assert {s.environments for s in world.manager.store.all()} == {(("box", "Dev box"), ("clones", "My clones")), ()}
+    world.manager.store.update(session.id, state="stopped")
+    refused = client.post("/pr/PR2/session", content="environment=tutor", headers=FETCH)
+    assert refused.status_code == 409 and "There is no environment called 'tutor'" in refused.text
 
 
 def test_refusals_come_back_as_a_sentence_for_the_page_to_show(site):

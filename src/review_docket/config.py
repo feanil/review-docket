@@ -130,8 +130,19 @@ class Profile:
     skills: tuple[str, ...] = ()
     allowed_tools: tuple[str, ...] = ()
     max_budget_usd: float | None = None
-    # More folders the session may work on, beside the pull request's checkout: given as files, as the checkout is.
+
+
+@dataclass(frozen=True)
+class Environment:
+    """What a review can be given on top of its profile, when you choose it as you start one: more folders to work
+    on, tools to use without asking, and what to know about them. A development environment, say, or your own clones."""
+
+    name: str
+    label: str
+    # Folders the session may work on, beside the pull request's checkout: given as files, as the checkout is.
     add_dirs: tuple[Path, ...] = ()
+    allowed_tools: tuple[str, ...] = ()
+    prompt: str = ""                  # added to the profile's prompt, with the same placeholders
 
 
 @dataclass(frozen=True)
@@ -161,11 +172,15 @@ class SessionsConfig:
     terminal_theme: str = "dark"             # the terminal beside the list: 'dark' or 'light', to suit Claude Code's own theme
     models: tuple[str, ...] = ("fable", "opus", "sonnet", "haiku")
     profiles: tuple[Profile, ...] = (Profile(name="review", label="Review"),)
+    environments: tuple[Environment, ...] = ()
     prices: tuple[tuple[str, Price], ...] = ()
 
     def profile(self, name: str | None) -> Profile | None:
         wanted = name or self.default_profile
         return next((profile for profile in self.profiles if profile.name == wanted), None)
+
+    def environment(self, name: str) -> Environment | None:
+        return next((environment for environment in self.environments if environment.name == name), None)
 
     def checkouts_for(self, repo: str) -> Path | None:
         """The folder this repository's pull requests are checked out in, if it has one of its own."""
@@ -369,8 +384,8 @@ def parse_config(raw: dict, base_dir: Path, *, environ: Mapping[str, str] | None
     Relative paths in it are read from base_dir, the configuration file's folder.
     """
     known_sections = {
-        "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "prices", "ai", "desktop",
-        "mentions",
+        "github", "track", "sensitive", "paths", "status", "server", "sessions", "profiles", "environments", "prices",
+        "ai", "desktop", "mentions",
     }
     unknown = set(raw) - known_sections
     if unknown:
@@ -527,7 +542,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
     for model in models:
         _check_model(model, "[sessions] models")
 
-    profiles = _profiles(raw, base_dir)
+    profiles = _profiles(raw)
     default_profile = section.get("default_profile") or profiles[0].name
     if default_profile not in {profile.name for profile in profiles}:
         raise ConfigError(f"[sessions] default_profile names {default_profile!r}, which is not a profile")
@@ -545,6 +560,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         terminal_theme=section.get("terminal_theme", SessionsConfig.terminal_theme),
         models=models,
         profiles=profiles,
+        environments=_environments(raw, base_dir),
         prices=_prices(raw),
     )
 
@@ -574,7 +590,7 @@ def _checkouts_by_repo(
     return tuple(found.items())
 
 
-def _profiles(raw: dict, base_dir: Path) -> tuple[Profile, ...]:
+def _profiles(raw: dict) -> tuple[Profile, ...]:
     tables = raw.get("profiles", {})
     if not isinstance(tables, dict):
         raise ConfigError("[profiles] must be a table of tables, as in [profiles.review]")
@@ -589,7 +605,6 @@ def _profiles(raw: dict, base_dir: Path) -> tuple[Profile, ...]:
         "skills": list,
         "allowed_tools": list,
         "max_budget_usd": (int, float),
-        "add_dirs": list,
     }
     profiles = []
     for name in tables:
@@ -609,8 +624,6 @@ def _profiles(raw: dict, base_dir: Path) -> tuple[Profile, ...]:
         if not prompt.strip():
             raise ConfigError(f"[{where}] prompt must not be empty")
         _check_prompt(prompt, where)
-        if any(not folder.strip() for folder in values.get("add_dirs", ())):
-            raise ConfigError(f"[{where}] add_dirs must not name an empty path")
         profiles.append(
             Profile(
                 name=name,
@@ -622,10 +635,36 @@ def _profiles(raw: dict, base_dir: Path) -> tuple[Profile, ...]:
                 skills=tuple(values.get("skills", ())),
                 allowed_tools=tuple(values.get("allowed_tools", ())),
                 max_budget_usd=float(budget) if budget is not None else None,
-                add_dirs=tuple(dict.fromkeys(_resolve(folder, base_dir) for folder in values.get("add_dirs", ()))),
             )
         )
     return tuple(profiles)
+
+
+def _environments(raw: dict, base_dir: Path) -> tuple[Environment, ...]:
+    tables = raw.get("environments", {})
+    if not isinstance(tables, dict):
+        raise ConfigError("[environments] must be a table of tables, as in [environments.dev]")
+    schema = {"label": str, "add_dirs": list, "allowed_tools": list, "prompt": str}
+    environments = []
+    for name in tables:
+        where = f"environments.{name}"
+        if not PROFILE_NAME.fullmatch(name):
+            raise ConfigError(f"Environment names use lowercase letters, digits, '-' and '_', not {name!r}")
+        values = _section(tables, name, schema, where=where)
+        if any(not folder.strip() for folder in values.get("add_dirs", ())):
+            raise ConfigError(f"[{where}] add_dirs must not name an empty path")
+        prompt = values.get("prompt", "")
+        _check_prompt(prompt, where)
+        environments.append(
+            Environment(
+                name=name,
+                label=values.get("label") or name.replace("-", " ").replace("_", " ").capitalize(),
+                add_dirs=tuple(dict.fromkeys(_resolve(folder, base_dir) for folder in values.get("add_dirs", ()))),
+                allowed_tools=tuple(dict.fromkeys(values.get("allowed_tools", ()))),
+                prompt=prompt.strip(),
+            )
+        )
+    return tuple(environments)
 
 
 def _prices(raw: dict) -> tuple[tuple[str, Price], ...]:

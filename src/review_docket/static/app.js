@@ -38,14 +38,20 @@
     const html = await partial(location.href);
     await released();
     if (mine !== boardAsked) return;      // a newer request is on its way; its answer is the one to show
-    // A list that is open, of ways to start a review or of lanes to move to, stays open if its row still has one.
+    // A list that is open, of ways to start a review or of lanes to move to, stays open if its row still has one,
+    // with what you ticked in it still ticked.
     const open = document.querySelector(".review-menu[open], .move-menu[open]");
     const choosing = open?.closest(".row")?.dataset.id;
     const kind = open?.classList.contains("move-menu") ? ".move-menu" : ".review-menu";
+    const ticked = [...(open?.querySelectorAll("input[type=checkbox]:checked") ?? [])].map((box) => box.value);
     board.innerHTML = html;
     redrawMask();
     redrawMentionsButton();
-    if (choosing) rowOf(choosing)?.querySelector(kind)?.setAttribute("open", "");
+    if (choosing) {
+      const menu = rowOf(choosing)?.querySelector(kind);
+      menu?.setAttribute("open", "");
+      for (const box of menu?.querySelectorAll("input[type=checkbox]") ?? []) box.checked = ticked.includes(box.value);
+    }
     restoreGroups();
     markBeside();
     tellReview();
@@ -439,11 +445,13 @@
     }
     if (!form.matches("[data-async]")) return;
     event.preventDefault();
-    const button = form.querySelector("button[type=submit]");
+    // A form of several buttons, such as the ways to start a review, says which one was pressed.
+    const body = new URLSearchParams(new FormData(form, event.submitter));
+    const button = event.submitter ?? form.querySelector("button[type=submit]");
     if (button) button.disabled = true;      // opening a session takes a moment; one click is enough
     let done;
     try {
-      done = await post(form);
+      done = await post(form, body);
     } finally {
       if (button) button.disabled = false;
     }
@@ -462,13 +470,13 @@
   });
 
   // Send a form. Says why on the page if the server refuses, and returns whether it went through.
-  async function post(form) {
+  async function post(form, body = new URLSearchParams(new FormData(form))) {
     let response;
     try {
       response = await fetch(form.action, {
         method: "POST",
         headers: { "X-Requested-With": "fetch", "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(new FormData(form)),
+        body,
       });
     } catch {
       say("Could not reach the app. Is it still running?");

@@ -56,7 +56,9 @@ Set `notes_dir` under `[sessions]` in `config.toml` and every row with no sessio
 sets it apart from the words beside it in other rows, which say how a session stands. It
 opens a short list of the ways to start a review: your default profile first,
 then your other profiles, then **Another model or effort**, which leads to the pull
-request's Claude panel, where you can choose a model and effort yourself. Choosing one:
+request's Claude panel, where you can choose a model and effort yourself. Above them, a box
+for each environment you have set up gives the review that environment as well (see
+[Environments](#environments-your-own-clones-and-development-environment)). Choosing one:
 
 1. checks the pull request out, in a clone of the app's own in `data_dir`;
 2. starts a Claude Code session in your notes folder, with the checkout's files to work on,
@@ -422,24 +424,34 @@ to use, and how the unattended first pass treats permissions.
 documents every setting. The Claude panel's review form lists your profiles, each with
 its model and effort. For one review with another model and effort, choose **Other model and
 effort…** and then both of them: it is your default profile's review, its prompt, skills and
-permissions, with the model and effort you chose.
+permissions, with the model and effort you chose. Whichever you choose, the form's
+environment boxes add what they give on top.
 
-### Using your own clones and development environment
+### Environments: your own clones and development environment
 
 A review sees two folders: your notes folder, where it starts, and its pull request's
-checkout. Two settings let it see more:
+checkout. Two settings let it see and run more:
 
-- **`add_dirs` on a profile** names more folders for its sessions to work on, such as the
-  one your clones are in. They are given the way the checkout is: Claude can read, change
-  and run what is in them, and Claude Code loads nothing from them, no skills, hooks or
-  settings. A terminal that carries the session on has them too, while they are there. A
-  review does not start if one of them is missing.
+- **An environment**, under `[environments.<name>]`, is something a review can be given on
+  top of its profile, whichever profile that is. It names folders to work on (`add_dirs`),
+  tools to use without asking (`allowed_tools`), and a `prompt` that is added after the
+  profile's, with the same placeholders. Each environment is a box under **Using**, in a
+  row's **Review ▾** list and in the Claude panel's review form. None is ticked to begin
+  with, and you can tick more than one. The app knows nothing about any environment but
+  what you write there.
 - **`checkouts_by_repo` under `[sessions]`** gives a repository's checkouts a folder of their
   own, with each pull request in `pr-<number>` inside it. Put it where a development
   environment can see it. The checkout is still made from the app's own clone, and the
   clone of yours that holds the folder is not touched. That clone must ignore the folder,
   though, or the pull request's files show there as yours to commit. `review-docket doctor`
-  checks that it does.
+  checks that it does. This setting is about where checkouts go, so it holds for every
+  review of the repository, given an environment or not.
+
+An environment's folders are given the way the checkout is: Claude can read, change and
+run what is in them, and Claude Code loads nothing from them, no skills, hooks or
+settings. A review does not start if one of them is missing. A terminal that carries the
+session on has the same folders and tools, as the environment is set up then, and the
+session's menu says which environments it was given.
 
 A pull request checked out before its repository had a folder of its own stays where it
 was, because git checks a branch out in one place at a time, and the session is told so.
@@ -454,17 +466,15 @@ already ignores `.claude/`. With the clone in `~/src/edx-platform`:
 notes_dir = "~/reviews"
 checkouts_by_repo = { "openedx/openedx-platform" = "~/src/edx-platform/.claude/review-docket" }
 
-[profiles.tutor]
-label = "Review with Tutor"
+[environments.tutor]
+label = "Tutor"
 add_dirs = ["~/src"]
 allowed_tools = ["Bash(docker ps *)", "Bash(docker exec *)"]
-prompt = """..."""      # the default prompt, with the paragraph below added
-```
-
-```text
+prompt = """
 A Tutor development environment is running here. Its LMS and CMS containers,
 tutor_dev-lms-1 and tutor_dev-cms-1, mount my openedx-platform clone at
-/openedx/edx-platform, so this pull request's code is at
+/openedx/edx-platform. When this pull request is to openedx/openedx-platform
+(this one is to {repo}), its code is at
 /openedx/edx-platform/.claude/review-docket/pr-{number} inside them. To try it
 against the courses loaded there, run it from that folder, as in
 docker exec -w /openedx/edx-platform/.claude/review-docket/pr-{number} tutor_dev-lms-1 ...:
@@ -472,16 +482,16 @@ its tests, a Django shell, or Django's test Client with force_login, which sends
 requests through the pull request's views. The servers at local.openedx.io run my
 clone's code, not the pull request's. Do not run migrations: the database is the
 one I work with. Change nothing under ~/src but this checkout.
+"""
 ```
 
-The default prompt is in [`config.example.toml`](../src/review_docket/config.example.toml).
-Each review then has a folder of its own in the containers, so reviews of different pull
-requests can use the environment at once. Some things to know about it:
+Then tick **Tutor** as you start a review with any profile, or with another model and
+effort. Each review has a folder of its own in the containers, so reviews of different
+pull requests can use the environment at once. Some things to know about it:
 
-- **Choose it by hand, and only for code you would run yourself.** Do not make it the
-  default profile. Running a pull request in Tutor runs its author's code in containers that
-  can write to your clone, `.git/hooks` included, and a hook put there runs on your machine
-  the next time you use git in that clone.
+- **Tick it only for code you would run yourself.** Running a pull request in Tutor runs
+  its author's code in containers that can write to your clone, `.git/hooks` included, and
+  a hook put there runs on your machine the next time you use git in that clone.
 - **The running servers still run your clone.** Requests to the LMS and Studio at
   `local.openedx.io` go through your clone's code. Django's test Client, run from the pull
   request's folder, goes through the pull request's code, against the same courses.
