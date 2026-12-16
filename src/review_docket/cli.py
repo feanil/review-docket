@@ -374,9 +374,10 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
     try:
         from . import desktop
     except ImportError:
+        # A clone and an installed tool get the extra differently, and doctor knows which this is.
         print(
             "The desktop window needs Qt's web view, which is an optional extra (about 700 MB). Install it with:\n"
-            "    uv sync --extra desktop",
+            f"    {doctor.desktop_install_command()}",
             file=sys.stderr,
         )
         return 1

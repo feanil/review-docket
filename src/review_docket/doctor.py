@@ -297,16 +297,22 @@ def _claude(config: Config | None, machine: Machine) -> list[Finding]:
 def _desktop(machine: Machine) -> Finding:
     if all(machine.has_module(name) for name in DESKTOP_MODULES):
         return Finding(OK, "Desktop window", "Qt's web view and the docking library are installed.")
-    if machine.from_checkout:
-        fix = "uv sync --extra desktop"
-    else:
-        # Installing again with the extra changes the tool that is there.
-        fix = f'uv tool install "review-docket[desktop] @ git+{REPOSITORY}"'
     return Finding(
         NOTE, "Desktop window",
         "Not installed. The web app and the command line work without it; the window needs Qt's web view, about 700 MB.",
-        fix,
+        desktop_install_command(machine.from_checkout),
     )
+
+
+def desktop_install_command(from_checkout: bool | None = None) -> str:
+    """The command that brings the desktop window's extra: into a clone's environment, or over the installed tool.
+
+    Left to find out for itself, it says which this is as the launcher does.
+    """
+    if _from_checkout() if from_checkout is None else from_checkout:
+        return "uv sync --extra desktop"
+    # Installing again with the extra changes the tool that is there.
+    return f'uv tool install "review-docket[desktop] @ git+{REPOSITORY}"'
 
 
 # ---------------------------------------------------------------- helpers

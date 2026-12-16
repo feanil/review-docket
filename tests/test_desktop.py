@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from review_docket import cli
+from review_docket import cli, doctor
 from review_docket.config import parse_config
 
 # ------------------------------------------------------- starting the window
@@ -174,8 +174,16 @@ def test_the_window_will_not_point_at_someone_elses_server(tmp_path, fake_window
 
 def test_without_the_optional_extra_it_says_how_to_get_it(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "review_docket.desktop", None)        # importing it now fails
-    assert cli.run_app(parse_config({}, base_dir=tmp_path), port=free_port(), background_sync=False) == 1
-    assert "uv sync --extra desktop" in capsys.readouterr().err
+    config = parse_config({}, base_dir=tmp_path)
+    assert cli.run_app(config, port=free_port(), background_sync=False) == 1
+    assert "uv sync --extra desktop" in capsys.readouterr().err             # the tests run from a clone
+
+    # Installed as a tool, there is no clone to sync: the tool is installed again, with the extra.
+    monkeypatch.setattr(doctor, "_from_checkout", lambda: False)
+    assert cli.run_app(config, port=free_port(), background_sync=False) == 1
+    said = capsys.readouterr().err
+    assert 'uv tool install "review-docket[desktop] @ git+https://github.com/ormsbee/review-docket"' in said
+    assert "uv sync" not in said
 
 
 def test_the_app_can_be_served_from_a_thread_and_stopped_with_the_window(tmp_path):
