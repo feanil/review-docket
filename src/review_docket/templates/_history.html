@@ -7,6 +7,9 @@
    it during the day. Only one is shown at a time. A search, typed in above, narrows what is shown further. The arrows
    go to the days before and after that anything moved, keeping both.
 
+   Beside the date, how many times Claude was asked to read a pull request that day, and what Claude Code said that
+   cost, when it was asked at all.
+
    Under that, each pull request that moved that day, the latest to move first, with what happened to it in order.
    A pull request on your list is shown there. One that has left it, merged or closed or no longer tracked, opens on
    GitHub: in your usual browser, from the desktop window.
@@ -89,17 +92,22 @@
 {% else %}
 <section class="history-day" aria-labelledby="history-day-title">
   <div class="history-day-head">
-    <nav class="history-days" aria-label="Days">
-      {% if history.earlier %}
-      <a class="history-step" href="{{ history.earlier.href }}" data-history-go="earlier" aria-keyshortcuts="ArrowLeft"
-         aria-label="Before: {{ history.earlier.title }}" title="{{ history.earlier.title }} (←)">‹</a>
-      {% else %}<span class="history-step" aria-hidden="true">‹</span>{% endif %}
-      <h3 class="history-date" id="history-day-title">{{ history.title }}{% if history.today %} <span class="history-so-far">so far</span>{% endif %}</h3>
-      {% if history.later %}
-      <a class="history-step" href="{{ history.later.href }}" data-history-go="later" aria-keyshortcuts="ArrowRight"
-         aria-label="After: {{ history.later.title }}" title="{{ history.later.title }} (→)">›</a>
-      {% else %}<span class="history-step" aria-hidden="true">›</span>{% endif %}
-    </nav>
+    <div class="history-day-row">
+      <nav class="history-days" aria-label="Days">
+        {% if history.earlier %}
+        <a class="history-step" href="{{ history.earlier.href }}" data-history-go="earlier" aria-keyshortcuts="ArrowLeft"
+           aria-label="Before: {{ history.earlier.title }}" title="{{ history.earlier.title }} (←)">‹</a>
+        {% else %}<span class="history-step" aria-hidden="true">‹</span>{% endif %}
+        <h3 class="history-date" id="history-day-title">{{ history.title }}{% if history.today %} <span class="history-so-far">so far</span>{% endif %}</h3>
+        {% if history.later %}
+        <a class="history-step" href="{{ history.later.href }}" data-history-go="later" aria-keyshortcuts="ArrowRight"
+           aria-label="After: {{ history.later.title }}" title="{{ history.later.title }} (→)">›</a>
+        {% else %}<span class="history-step" aria-hidden="true">›</span>{% endif %}
+      </nav>
+      {% if history.spent %}
+      <p class="history-spent" title="A reading is one call to Claude, to say who has the next move on a pull request that changed. The cost is as Claude Code reported it.">{{ history.spent }}</p>
+      {% endif %}
+    </div>
     <ul class="plain history-chips" aria-label="Show only">
       <li>{{ chip(history.everything) }}</li>
       {% for c in history.endings %}<li>{{ chip(c) }}</li>{% endfor %}

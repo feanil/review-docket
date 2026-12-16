@@ -659,7 +659,10 @@ a.mention-title:hover { text-decoration: underline; }
   position: sticky; top: 0; z-index: 1; padding: 0.7rem 0 0.6rem;
   background: var(--surface); border-bottom: 1px solid var(--ink-3);
 }
+/* The date and its arrows, with what Claude's readings that day cost at the far end, or under them if there is no room. */
+.history-day-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1rem; }
 .history-days { display: flex; align-items: center; gap: 0.6rem; }
+.history-spent { margin: 0 0 0 auto; color: var(--ink-3); font-size: 0.9rem; }
 .history-date { margin: 0; font-size: 0.98rem; font-weight: 680; }
 .history-so-far { margin-left: 0.2rem; color: var(--ink-3); font-weight: 400; }
 .history-step {

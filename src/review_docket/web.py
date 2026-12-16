@@ -10,6 +10,7 @@ pages may open one.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 import threading
@@ -31,7 +32,7 @@ from . import claude, db, queries
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, GitHubError, find_token
-from .history import Recorder, build_history, listed_ids, seen_url
+from .history import Recorder, build_history, listed_ids, note_reading, seen_url
 from .mentions import build_mentions, count_new
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
@@ -240,7 +241,7 @@ class SyncManager:
 
     def _read_with_claude(self, only: str | None, force: bool, progress):
         conn = db.connect(self.config.cache_db_path)
-        reading = ReadingPass(self.config, conn)
+        reading = ReadingPass(self.config, conn, note=functools.partial(note_reading, self.config))
         try:
             with self._lock:
                 self._reading = reading

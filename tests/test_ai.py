@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import threading
 import time
@@ -238,6 +239,30 @@ def test_failures_to_ask_are_explained():
         ClaudeAnalyst(run=slow).ask("x")
 
 
+def test_an_answer_that_cannot_be_used_keeps_what_it_cost():
+    def answered(result):
+        def run(arguments, **options):
+            return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(result), stderr="")
+        return run
+
+    wrong_shape = {"is_error": False, "total_cost_usd": 0.004, "structured_output": {"next_move": "ready", "confidence": "high"}}
+    with pytest.raises(AnalystError) as caught:
+        ClaudeAnalyst(run=answered(wrong_shape)).ask("x")
+    assert caught.value.cost_usd == 0.004
+
+    with pytest.raises(AnalystError, match="Usage limit") as caught:
+        ClaudeAnalyst(run=answered({"is_error": True, "result": "Usage limit reached", "total_cost_usd": 0})).ask("x")
+    assert caught.value.cost_usd == 0
+
+    # Nothing to say what a call cost that never got that far.
+    def not_logged_in(arguments, **options):
+        return subprocess.CompletedProcess(arguments, 1, stdout="", stderr="Not logged in. Run claude /login")
+
+    with pytest.raises(AnalystError) as caught:
+        ClaudeAnalyst(run=not_logged_in).ask("x")
+    assert caught.value.cost_usd is None
+
+
 # ---------------------------------------------------------------- the pass
 
 
@@ -399,6 +424,31 @@ def test_a_pass_gives_up_when_nothing_works(tmp_path):
     assert stats.error == "Not logged in"
     assert stats.failed == 3 and len(analyst.prompts) == 3   # it stopped; it did not try all twelve
     assert stats.summary() == "Claude could not read the pull requests: Not logged in"
+
+
+def test_a_pass_tells_of_each_answer_and_counts_what_the_unusable_ones_cost(tmp_path):
+    config, conn, _ = a_cache(tmp_path)
+
+    class Picky(FakeAnalyst):
+        def ask(self, prompt):
+            if "Add a cache" in prompt:
+                raise AnalystError("Claude's answer was not in the shape it was asked for.", cost_usd=0.01)
+            return super().ask(prompt)
+
+    notes = []
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    stats = ReadingPass(config, conn, Picky(), clock=lambda: now, note=lambda *note: notes.append(note)).run()
+    assert sorted(notes) == [("2026-12-11T12:00:00Z", False, 0.01), ("2026-12-11T12:00:00Z", True, 0.02)]
+    assert (stats.read, stats.failed) == (1, 1) and stats.cost_usd == pytest.approx(0.03)
+    assert db.get_meta(conn, "ai_spent_usd") == "0.030000"
+    assert load_verdict(conn, "PR2")[0].cost_usd == 0.01
+
+    # What cannot be written down is left out of the day's total. The reading stands.
+    def broken(*note):
+        raise sqlite3.OperationalError("database is locked")
+
+    again = ReadingPass(config, conn, FakeAnalyst(), clock=lambda: now, note=broken).run(only="PR1", force=True)
+    assert again.read == 1 and again.error is None
 
 
 def test_a_pass_reads_no_more_than_its_limit(tmp_path):

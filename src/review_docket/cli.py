@@ -12,9 +12,10 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
-from . import ai, db, doctor, launcher, matching
+from . import ai, db, doctor, history, launcher, matching
 from .config import Config, ConfigError, find_config_path, load_config, write_starter_config
 from .github import GitHubClient, GitHubError, find_token
 from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStore, describe
@@ -165,7 +166,7 @@ def run_read(
             print(case.prompt("(today's date)"))
             return 0
 
-    reading = ai.ReadingPass(config, conn)
+    reading = ai.ReadingPass(config, conn, note=partial(history.note_reading, config))
     cases, waiting = reading.due(only=only, force=everything or bool(only))
     if dry_run or not cases:
         print(f"{len(cases)} to read, {waiting.unchanged} unchanged since Claude last read them.")

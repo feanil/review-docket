@@ -40,7 +40,8 @@ more than showing something that does not:
 on the machine. With `model = "sonnet"` a reading costs about one cent, so a first pass
 over 60 pull requests is under a dollar, and later passes only read what changed.
 `haiku` costs about a twentieth of that, but writes at more length and claims more
-confidence than it should. `review-docket read` prints what a pass cost and the total so far.
+confidence than it should. `review-docket read` prints what a pass cost and the total so far,
+and History says what each day's readings came to, beside the date.
 
 **What Claude is shown.** The pull request's description, its labels and reviews, the last
 40 things that happened, and the latest replies in open review threads, with bots left out.

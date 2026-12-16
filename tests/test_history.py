@@ -1,5 +1,6 @@
 """History: what it writes down as pull requests move, and how the dialog shows it."""
 
+import json
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from jinja2 import Environment, FileSystemLoader
 
-from review_docket import db, history
+from review_docket import cli, db, history
 from review_docket.config import parse_config
 from review_docket.history import Recorder, build_history, listed_ids
 from review_docket.state import StateStore
@@ -637,3 +638,78 @@ def test_stepping_back_from_a_review_is_written_down_as_yours(tmp_path):
     world.change("PR1", "01-01 12:00", removed, reviewRequests={"nodes": []})
     world.github.searches["review-requested:@me"].remove("PR1")
     assert world.sync("01-01 12:30") == 0
+
+
+def test_the_day_says_how_many_times_claude_read_and_what_it_cost(tmp_path):
+    config = seed(tmp_path, [("A", 1, "listed", "your_turn")], [
+        ("A", stamp("01-05 09:00"), "moved", "their_turn", "your_turn", ""),
+        ("A", stamp("01-10 09:00"), "moved", "your_turn", "their_turn", ""),
+        ("A", stamp("01-11 09:00"), "moved", "their_turn", "your_turn", ""),
+    ])
+    for when, ok, cost in (
+        ("01-05 09:00", True, 0.004), ("01-05 09:01", False, None),        # under a cent, and a failure that cost nothing
+        ("01-06 09:00", False, None),
+        ("01-10 09:00", True, 0.05), ("01-10 10:00", True, 0.0812), ("01-10 11:00", False, 0.0035),
+        ("01-11 00:30", True, 0.02),
+    ):
+        history.note_reading(config, stamp(when), ok, cost)
+
+    def spent(day, zone=UTC):
+        return build_history(config, set(), now=at("01-11 12:00"), zone=zone, day=date(2030, 1, day)).spent
+
+    # An answer that could not be used cost as much as one that could, and counts.
+    assert spent(10) == "3 readings by Claude, for $0.13. 1 failed."
+    assert spent(11) == "1 reading by Claude, for $0.02."
+    assert spent(5) == "2 readings by Claude, for under $0.01. 1 failed."
+    # When Claude Code said nothing of what it cost, nothing is said of it.
+    assert spent(6) == "1 reading by Claude. 1 failed."
+    assert spent(7) is None
+    # Days are counted where you are. Ten hours behind UTC, 9 AM on the 10th was the 9th there, and half past
+    # midnight on the 11th was still the 10th.
+    assert spent(10, timezone(timedelta(hours=-10))) == "3 readings by Claude, for $0.10. 1 failed."
+
+    # Drawn, it is beside the date, and says what a reading is to the pointer. A day without any says nothing.
+    templates = Environment(loader=FileSystemLoader(Path(history.__file__).parent / "templates"), autoescape=True)
+    page = build_history(config, set(), now=at("01-11 12:00"), zone=UTC, day=date(2030, 1, 10))
+    row = templates.get_template("_history.html").render(history=page).split('<div class="history-day-row">')[1]
+    row = row.split('<ul class="plain history-chips"')[0]
+    assert row.index("</nav>") < row.index('<p class="history-spent"')
+    assert "3 readings by Claude, for $0.13. 1 failed.</p>" in row and "as Claude Code reported it" in row
+    quiet = build_history(config, set(), now=at("01-11 12:00"), zone=UTC, day=date(2030, 1, 7))
+    assert "history-spent" not in templates.get_template("_history.html").render(history=quiet)
+
+
+def test_each_reading_by_the_app_or_the_command_is_written_down(tmp_path):
+    # A stand-in for Claude Code, which answers every conversation the same way and says what that cost.
+    fake = tmp_path / "claude"
+    answer = {"is_error": False, "total_cost_usd": 0.0125, "modelUsage": {"claude-test-1": {}}, "structured_output": {
+        "next_move": "you", "waiting_on": "", "confidence": "high", "reason": "The author says it is ready.", "evidence": []}}
+    fake.write_text(f"#!/bin/sh\ncat > /dev/null\necho '{json.dumps(answer)}'\n")
+    fake.chmod(0o755)
+    world = World(tmp_path, ai={"enabled": True}, sessions={"claude": str(fake)})
+    world.add(asked_of_me("PR1", 1, author="alice", asker="alice", when="01-01 09:00"), "review-requested:@me")
+    world.add(asked_of_me("PR2", 2, author="dave", asker="dave", when="01-01 09:00"), "review-requested:@me")
+    world.sync("01-01 10:00")
+
+    def readings():
+        conn = history.connect(world.config.history_db_path)
+        try:
+            return [(row["ok"], row["cost_usd"]) for row in conn.execute("SELECT * FROM readings ORDER BY id")]
+        finally:
+            conn.close()
+
+    manager = SyncManager(world.config, run=lambda full: SyncStats())
+    assert manager.start_read()
+    for _ in range(500):
+        if not manager.snapshot(None)["running"]:
+            break
+        threading.Event().wait(0.01)
+    assert manager.read_error is None
+    assert readings() == [(1, 0.0125), (1, 0.0125)]
+
+    conn = db.connect(world.config.cache_db_path)
+    try:
+        assert cli.run_read(world.config, conn, ref="openedx/openedx-core#1", everything=False, dry_run=False, show_case=False) == 0
+    finally:
+        conn.close()
+    assert readings() == [(1, 0.0125)] * 3

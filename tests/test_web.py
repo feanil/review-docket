@@ -333,7 +333,7 @@ def test_stopping_with_the_app_ends_a_reading_pass_and_starts_nothing_more(tmp_p
     began, stopped = threading.Event(), threading.Event()
 
     class Reading:
-        def __init__(self, config, conn):
+        def __init__(self, config, conn, **_):
             pass
 
         def stop(self):

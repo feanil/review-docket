@@ -320,6 +320,13 @@ too).
 It opens on today. The arrows either side of the date, or the `←` and `→` keys, go to the
 day before and after that anything moved: days when nothing did are skipped.
 
+On a day Claude read conversations, the far end of the date's line says how many times it
+was asked and what Claude Code said that cost: "23 readings by Claude, for $0.14. 2 failed."
+A reading that failed is counted too, since Claude Code reports a cost for an answer that
+came back in the wrong shape. It counts readings from the app and from
+`review-docket read` alike, on this machine. Days before History began keeping count say
+nothing about it.
+
 At the head of the day, two rows of counts say how it went. The first:
 
 - **Everything**: how many pull requests moved that day.

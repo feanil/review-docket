@@ -4,7 +4,8 @@ The list works out every row's lane afresh each time it is drawn, and keeps none
 last lane it saw for each pull request. It looks again after each sync, each reading by Claude, and each change
 you make in the app, and writes down a move wherever a lane differs: from where, to where, who did what to
 cause it, and when. It also writes down a pull request joining your list, leaving it, being merged or closed,
-and being reopened.
+and being reopened. And it writes down each time Claude is asked to read a pull request, with what Claude Code said
+that cost, so that the dialog can say what a day's readings came to.
 
 It records what someone did, and one thing time does: a row going stalled, when nobody has done anything on it
 for long enough. That move is dated when the time ran out. Otherwise it looks past what time alone does: a Claude
@@ -38,7 +39,7 @@ from .state import PrState, StateStore
 from .status import LANE_TITLES, LANES, Event, Status, load_facts
 from .views import HIDDEN_REF, HIDDEN_TITLE, place, reviewing_session, safe_url
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2       # 2 adds readings
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -75,6 +76,16 @@ CREATE TABLE IF NOT EXISTS moves (
 );
 CREATE INDEX IF NOT EXISTS moves_by_time ON moves (at);
 CREATE INDEX IF NOT EXISTS moves_by_pr ON moves (pr_id, at);
+
+-- Each time Claude was asked to read a pull request, and what Claude Code said it cost, for the day's total. Kept
+-- here and not with the readings in the cache, which keeps only the latest for each pull request.
+CREATE TABLE IF NOT EXISTS readings (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       TEXT NOT NULL,              -- when the answer came
+    ok       INTEGER NOT NULL,           -- 1 if the answer could be used
+    cost_usd REAL                        -- as Claude Code reported it; NULL if it reported nothing
+);
+CREATE INDEX IF NOT EXISTS readings_by_time ON readings (at);
 """
 TIME_FORMAT = db.TIME_FORMAT
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?")
@@ -118,6 +129,17 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 # ------------------------------------------------------------------ recording
+
+
+def note_reading(config: Config, at: str, ok: bool, cost_usd: float | None) -> None:
+    """Write down one time Claude was asked to read a pull request: when its answer came, whether the answer could be
+    used, and what Claude Code said it cost. The reading pass calls this after each answer, for the day's total."""
+    history = connect(config.history_db_path)
+    try:
+        history.execute("INSERT INTO readings (at, ok, cost_usd) VALUES (?, ?, ?)", (at, int(ok), cost_usd))
+        history.commit()
+    finally:
+        history.close()
 
 
 @dataclass(frozen=True)
@@ -688,6 +710,7 @@ class HistoryView:
     error: str | None = None                 # why the last look failed
     ended: str | None = None                 # the count chosen, whose pull requests alone are shown
     q: str = ""                              # what is searched for: only the pull requests that match are shown
+    spent: str | None = None                 # Claude's readings that day and what they cost, in words; None if none
 
 
 def build_history(
@@ -777,6 +800,7 @@ def build_history(
 
     is_today = day == today
     when = "today" if is_today else "that day"
+    spent = _spent(path, start, end)
 
     def href(on_day: date, only: str | None) -> str:
         pairs = (("day", "" if on_day == today else on_day.isoformat()), ("ended", only), ("q", q))
@@ -840,7 +864,27 @@ def build_history(
         error=error,
         ended=ended,
         q=q,
+        spent=spent,
     )
+
+
+def _spent(path: Path, start: str, end: str) -> str | None:
+    """How many times Claude was asked to read a pull request between `start` and `end`, and what Claude Code said
+    that cost, in words: "23 readings by Claude, for $0.14. 2 failed." None if there were none."""
+    history = connect(path)
+    try:
+        count, failed, cost = history.execute(
+            "SELECT COUNT(*), COALESCE(SUM(1 - ok), 0), SUM(cost_usd) FROM readings WHERE at >= ? AND at < ?",
+            (start, end),
+        ).fetchone()
+    finally:
+        history.close()
+    if not count:
+        return None
+    words = f"{count} reading{'' if count == 1 else 's'} by Claude"
+    if cost is not None:
+        words += f", for {'under $0.01' if 0 < cost < 0.01 else f'${cost:.2f}'}"
+    return f"{words}. {failed} failed." if failed else f"{words}."
 
 
 def _matches(pr: PrDay, q: str) -> bool:

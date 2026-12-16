@@ -135,7 +135,15 @@ REVIEW_WORDS = {
 
 
 class AnalystError(Exception):
-    """Claude could not be asked, or did not give a usable answer."""
+    """Claude could not be asked, or did not give a usable answer.
+
+    `cost_usd` is what Claude Code said the call cost, when it got far enough to say. An answer that cannot be used
+    costs as much as one that can.
+    """
+
+    def __init__(self, message: str, cost_usd: float | None = None) -> None:
+        super().__init__(message)
+        self.cost_usd = cost_usd
 
 
 # ------------------------------------------------------------- the reading
@@ -577,7 +585,8 @@ class ClaudeAnalyst:
             said = " ".join((done.stderr or done.stdout or "").split())[:300]
             raise AnalystError(said or f"Claude Code exited with status {done.returncode} and no explanation.") from None
         if not isinstance(result, dict) or result.get("is_error"):
-            raise AnalystError(_one_line(str(result.get("result") if isinstance(result, dict) else result), 300))
+            said = _one_line(str(result.get("result") if isinstance(result, dict) else result), 300)
+            raise AnalystError(said, cost_usd=_cost(result))
         return parse_answer(result)
 
 
@@ -585,10 +594,10 @@ def parse_answer(result: dict) -> Answer:
     """Check Claude's answer against the shape it was asked for. It is model output: trust nothing."""
     answer = result.get("structured_output")
     if not isinstance(answer, dict):
-        raise AnalystError("Claude answered without the structured result it was asked for.")
+        raise AnalystError("Claude answered without the structured result it was asked for.", cost_usd=_cost(result))
     move, confidence = answer.get("next_move"), answer.get("confidence")
     if move not in MOVES or confidence not in CONFIDENCES:
-        raise AnalystError("Claude's answer was not in the shape it was asked for.")
+        raise AnalystError("Claude's answer was not in the shape it was asked for.", cost_usd=_cost(result))
     evidence = answer.get("evidence")
     numbers = tuple(n for n in evidence if isinstance(n, int) and not isinstance(n, bool))[:3] if isinstance(evidence, list) else ()
     models = result.get("modelUsage")
@@ -599,8 +608,14 @@ def parse_answer(result: dict) -> Answer:
         reason=_one_line(str(answer.get("reason") or ""), 600),
         evidence=numbers,
         model=next(iter(models), None) if isinstance(models, dict) else None,
-        cost_usd=result.get("total_cost_usd") if isinstance(result.get("total_cost_usd"), (int, float)) else None,
+        cost_usd=_cost(result),
     )
+
+
+def _cost(result: object) -> float | None:
+    """What Claude Code said a call cost, if it said."""
+    cost = result.get("total_cost_usd") if isinstance(result, dict) else None
+    return float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
 
 
 # ------------------------------------------------------------- the pass
@@ -631,16 +646,31 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class ReadingPass:
-    """Reads every tracked pull request whose conversation has changed since Claude last read it."""
+# Told of each time Claude answered, usable or not: when, whether it was usable, and what Claude Code said it cost.
+Note = Callable[[str, bool, float | None], None]
 
-    def __init__(self, config: Config, conn: sqlite3.Connection, analyst=None, clock: Callable[[], datetime] = utc_now) -> None:
+
+class ReadingPass:
+    """Reads every tracked pull request whose conversation has changed since Claude last read it.
+
+    `note`, if given, is told of each answer as it comes, so that History can add up what a day's readings cost.
+    """
+
+    def __init__(
+        self,
+        config: Config,
+        conn: sqlite3.Connection,
+        analyst=None,
+        clock: Callable[[], datetime] = utc_now,
+        note: Note | None = None,
+    ) -> None:
         self.config = config
         self.conn = conn
         self.analyst = analyst or ClaudeAnalyst(
             config.sessions.claude, config.ai.model, config.ai.effort, cwd=str(config.data_dir)
         )
         self._now = clock
+        self._note = note
         self._stopped = threading.Event()
 
     def stop(self) -> None:
@@ -724,12 +754,17 @@ class ReadingPass:
                 except AnalystError as error:
                     stats.failed += 1
                     stats.error = str(error)
-                    _store(self.conn, Verdict(case.pr_id, case.key, case.pr_updated_at, read_at, error=str(error)))
+                    stats.cost_usd += error.cost_usd or 0.0
+                    self._noted(read_at, False, error.cost_usd)
+                    _store(self.conn, Verdict(
+                        case.pr_id, case.key, case.pr_updated_at, read_at, cost_usd=error.cost_usd, error=str(error),
+                    ))
                 else:
                     if answer is None:
                         continue
                     stats.read += 1
                     stats.cost_usd += answer.cost_usd or 0.0
+                    self._noted(read_at, True, answer.cost_usd)
                     _store(
                         self.conn,
                         Verdict(
@@ -756,6 +791,15 @@ class ReadingPass:
         db.set_meta(self.conn, "last_read", self._now().strftime("%Y-%m-%dT%H:%M:%SZ"))
         self.conn.commit()
         return stats
+
+    def _noted(self, at: str, ok: bool, cost_usd: float | None) -> None:
+        """Tell `note` of an answer. What it cannot write down is lost from the day's total, and the reading stands."""
+        if self._note is None:
+            return
+        try:
+            self._note(at, ok, cost_usd)
+        except (sqlite3.Error, OSError):
+            pass
 
 
 def _parse(timestamp: str) -> datetime:
