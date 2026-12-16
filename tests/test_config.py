@@ -254,11 +254,20 @@ def test_claude_reads_nothing_until_it_is_turned_on(tmp_path):
     assert (chosen.ai.enabled, chosen.ai.model, chosen.ai.sensitive, chosen.ai.parallel, chosen.ai.max_per_pass) == (True, "haiku", True, 2, 10)
 
 
+def test_readings_have_a_daily_budget_unless_told_otherwise(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).ai.daily_budget_usd == 2.0
+    assert parse_config({"ai": {"daily_budget_usd": 5}}, base_dir=tmp_path).ai.daily_budget_usd == 5.0
+    assert parse_config({"ai": {"daily_budget_usd": 0.5}}, base_dir=tmp_path).ai.daily_budget_usd == 0.5
+    assert parse_config({"ai": {"daily_budget_usd": 0}}, base_dir=tmp_path).ai.daily_budget_usd == 0.0     # no limit
+
+
 @pytest.mark.parametrize("raw, message", [
     ({"ai": {"model": "sonnet --dangerously"}}, "does not look like a model name"),
     ({"ai": {"effort": "extreme"}}, "effort must be one of"),
     ({"ai": {"parallel": 0}}, "between 1 and 16"),
     ({"ai": {"max_per_pass": 0}}, "at least 1"),
+    ({"ai": {"daily_budget_usd": -1}}, "0 (no limit) or more"),
+    ({"ai": {"daily_budget_usd": "2"}}, "daily_budget_usd must be a number"),
     ({"ai": {"enabled": "yes"}}, "must be a bool"),
     ({"ai": {"provider": "other"}}, "Unknown setting 'provider' in [ai]"),
 ])

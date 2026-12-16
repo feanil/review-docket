@@ -78,7 +78,8 @@ first:
 - **Readings send pull request conversations to Anthropic.** With `enabled = true` under
   `[ai]`, Claude reads the description, reviews and recent comments of each pull request
   that changed, through your Claude Code login. A reading costs about a cent with the
-  default model. Sensitive pull requests are left out unless `sensitive = true` is set
+  default model, and readings stop for the day at `daily_budget_usd`, $2 by default.
+  Sensitive pull requests are left out unless `sensitive = true` is set
   there too. See [Claude's readings](docs/claude.md#claudes-readings).
 - **A review runs Claude Code unattended, on code written by strangers.** Nobody is there
   to approve what the first pass does, so the profile's `permission_mode` decides, and the

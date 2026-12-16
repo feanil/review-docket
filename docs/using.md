@@ -368,7 +368,8 @@ was asked and what Claude Code said that cost: "23 readings by Claude, for $0.14
 A reading that failed is counted too, since Claude Code reports a cost for an answer that
 came back in the wrong shape. It counts readings from the app and from
 `review-docket read` alike, on this machine. Days before History began keeping count say
-nothing about it.
+nothing about it. The same sum is what `daily_budget_usd` under `[ai]` holds the day's
+readings to: see [Claude's readings](claude.md#claudes-readings).
 
 At the head of the day, two rows of counts say how it went. The first:
 

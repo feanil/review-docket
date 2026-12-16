@@ -196,7 +196,8 @@ Know this first:
 - **Conversations go to Anthropic.** Claude is shown each pull request's description,
   reviews and recent comments, through your Claude Code sign-in.
 - **A reading costs about a cent** with the default model, so a first pass over 60 pull
-  requests is under a dollar. Later passes read only what changed.
+  requests is under a dollar. Later passes read only what changed. Readings stop for the
+  day once they have cost `daily_budget_usd`, $2 unless you change it.
 - **Sensitive pull requests are left out** unless you set `sensitive = true` there too.
 
 A row whose lane or sentence comes from a reading carries a **Claude's reading** tag. Rest

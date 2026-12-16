@@ -32,7 +32,7 @@ from . import claude, db, queries
 from .ai import ReadingPass
 from .config import Config
 from .github import GitHubClient, GitHubError, find_token
-from .history import Recorder, build_history, listed_ids, note_reading, seen_url
+from .history import Recorder, build_history, listed_ids, note_reading, seen_url, spent_today
 from .mentions import build_mentions, count_new
 from .notes import NotesChanged, read_notes, write_notes
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
@@ -243,7 +243,9 @@ class SyncManager:
 
     def _read_with_claude(self, only: str | None, force: bool, progress):
         conn = db.connect(self.config.cache_db_path)
-        reading = ReadingPass(self.config, conn, note=functools.partial(note_reading, self.config))
+        reading = ReadingPass(
+            self.config, conn, note=functools.partial(note_reading, self.config), spent=functools.partial(spent_today, self.config),
+        )
         try:
             with self._lock:
                 self._reading = reading

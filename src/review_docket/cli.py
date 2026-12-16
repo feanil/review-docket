@@ -169,12 +169,17 @@ def run_read(
             print(case.prompt("(today's date)"))
             return 0
 
-    reading = ai.ReadingPass(config, conn, note=partial(history.note_reading, config))
+    reading = ai.ReadingPass(
+        config, conn, note=partial(history.note_reading, config), spent=partial(history.spent_today, config),
+    )
     cases, waiting = reading.due(only=only, force=everything or bool(only))
     if dry_run or not cases:
         print(f"{len(cases)} to read, {waiting.unchanged} unchanged since Claude last read them.")
         if waiting.skipped_sensitive:
             print(f"{waiting.skipped_sensitive} sensitive pull requests are not read ([ai] sensitive is off).")
+        if config.ai.daily_budget_usd:
+            spent_today = history.spent_today(config)
+            print(f"Today's readings have cost ${spent_today:.2f} of the daily budget of ${config.ai.daily_budget_usd:.2f}.")
         return 0
 
     print(f"Claude ({config.ai.model}) is reading {len(cases)} conversation{'' if len(cases) == 1 else 's'}…")

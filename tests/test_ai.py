@@ -451,6 +451,54 @@ def test_a_pass_tells_of_each_answer_and_counts_what_the_unusable_ones_cost(tmp_
     assert again.read == 1 and again.error is None
 
 
+def test_a_pass_stops_once_the_days_readings_have_cost_the_budget(tmp_path):
+    config, conn, github = a_cache(tmp_path, parallel=1, daily_budget_usd=0.05)
+    for number in range(10, 20):
+        github.add_pr(pr_node(f"PR{number}", CORE, number, reviewRequests={"nodes": [{"requestedReviewer": ME}]}), "review-requested:@me")
+    Syncer(config, conn, github).run()
+    analyst = FakeAnalyst()                                  # $0.02 a reading
+    # Earlier passes today cost $0.01: two more readings make $0.05, and the pass stops there.
+    stats = ReadingPass(config, conn, analyst, spent=lambda now: 0.01).run()
+    assert (stats.read, len(analyst.prompts), stats.over_budget) == (2, 2, True)
+    assert stats.error.startswith("today's readings have cost $0.05, and the daily budget is $0.05.")
+    assert stats.summary().startswith("Claude read 2, then stopped: today's readings have cost $0.05")
+    assert len(load_verdicts(conn)) == 2                     # the rest are read on a later day, as still due
+
+    # Once the day has cost the budget, a pass asks nothing at all, even for one pull request asked for by name.
+    spent_out = ReadingPass(config, conn, analyst, spent=lambda now: 0.05).run(only="PR10", force=True)
+    assert (spent_out.read, len(analyst.prompts), spent_out.over_budget) == (0, 2, True)
+    assert spent_out.summary().startswith("Claude could not read the pull requests: today's readings have cost $0.05")
+
+    # Failed answers count toward it too: they cost as much as usable ones.
+    class Costly(FakeAnalyst):
+        def ask(self, prompt):
+            self.prompts.append(prompt)
+            raise AnalystError("Not in the shape it was asked for.", cost_usd=0.03)
+
+    costly = Costly()
+    failed = ReadingPass(config, conn, costly, spent=lambda now: 0.0).run()
+    assert (failed.failed, len(costly.prompts), failed.over_budget) == (2, 2, True)
+
+
+def test_a_pass_is_told_the_day_it_counts_and_has_no_budget_at_zero(tmp_path):
+    config, conn, _ = a_cache(tmp_path, daily_budget_usd=0)
+    asked = []
+    stats = ReadingPass(config, conn, FakeAnalyst(), spent=lambda now: asked.append(now) or 1000.0).run()
+    assert (stats.read, stats.over_budget, asked) == (2, False, [])     # no limit: not even asked what was spent
+
+    config, conn, _ = a_cache(tmp_path / "with", daily_budget_usd=1)
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    stats = ReadingPass(config, conn, FakeAnalyst(), clock=lambda: now, spent=lambda when: asked.append(when) or 0.5).run()
+    assert (stats.read, stats.over_budget, asked) == (2, False, [now])
+
+    # A day's total that cannot be told counts as nothing spent: the pass's own readings still count.
+    def locked(now):
+        raise sqlite3.OperationalError("database is locked")
+
+    again = ReadingPass(config, conn, FakeAnalyst(), spent=locked).run(only="PR1", force=True)
+    assert again.read == 1 and again.error is None
+
+
 def test_a_pass_reads_no_more_than_its_limit(tmp_path):
     config, conn, _ = a_cache(tmp_path, max_per_pass=1)
     analyst = FakeAnalyst()

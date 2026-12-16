@@ -47,6 +47,17 @@ over 60 pull requests is under a dollar, and later passes only read what changed
 confidence than it should. `review-docket read` prints what a pass cost and the total so far,
 and History says what each day's readings came to, beside the date.
 
+**A daily budget.** Once a day's readings have cost `daily_budget_usd` under `[ai]` ($2 by
+default), Claude stops reading until the next day, where you are, and the list's top bar
+says so: "Synced, but Claude could not read: today's readings have cost $2.01, and the
+daily budget is $2.00." Pull requests that changed meanwhile are read the next day. A
+reading's cost is known only once it answers, so the readings already under way finish,
+and the day can go over by what at most `parallel` readings cost. Failed readings count, as
+they do in History. `review-docket read` keeps to the same budget, and
+`review-docket read --dry-run` says what the day has cost so far. Set it to 0 for no limit.
+The setting is read when Review Docket starts, so raising it takes effect when you start
+the window or `serve` again.
+
 **What Claude is shown.** The pull request's description, its labels and reviews, the last
 40 things that happened, and the latest replies in open review threads, with bots left out.
 `review-docket read owner/repo#12 --print` shows exactly that for one pull request. Text hidden in

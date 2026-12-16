@@ -667,6 +667,10 @@ def test_the_day_says_how_many_times_claude_read_and_what_it_cost(tmp_path):
     # Days are counted where you are. Ten hours behind UTC, 9 AM on the 10th was the 9th there, and half past
     # midnight on the 11th was still the 10th.
     assert spent(10, timezone(timedelta(hours=-10))) == "3 readings by Claude, for $0.10. 1 failed."
+    # The daily budget is held to the same sum, over the same day.
+    assert round(history.spent_today(config, at("01-10 12:00"), UTC), 4) == 0.1347
+    assert round(history.spent_today(config, at("01-10 12:00"), timezone(timedelta(hours=-10))), 4) == 0.1047
+    assert history.spent_today(config, at("01-07 12:00"), UTC) == 0.0
 
     # Drawn, it is beside the date, and says what a reading is to the pointer. A day without any says nothing.
     templates = Environment(loader=FileSystemLoader(Path(history.__file__).parent / "templates"), autoescape=True)
@@ -713,3 +717,46 @@ def test_each_reading_by_the_app_or_the_command_is_written_down(tmp_path):
     finally:
         conn.close()
     assert readings() == [(1, 0.0125)] * 3
+
+
+def test_the_app_and_the_command_stop_reading_once_the_day_has_cost_the_budget(tmp_path, capsys):
+    """Two copies of the app a prompt version apart once read every pull request on every sync, for $24 in an afternoon."""
+    fake = tmp_path / "claude"
+    answer = {"is_error": False, "total_cost_usd": 0.0125, "modelUsage": {"claude-test-1": {}}, "structured_output": {
+        "next_move": "you", "waiting_on": "", "confidence": "high", "reason": "The author says it is ready.", "evidence": []}}
+    fake.write_text(f"#!/bin/sh\ncat > /dev/null\necho '{json.dumps(answer)}'\n")
+    fake.chmod(0o755)
+    world = World(tmp_path, ai={"enabled": True, "daily_budget_usd": 0.02, "parallel": 1}, sessions={"claude": str(fake)})
+    for number, author in ((1, "alice"), (2, "dave"), (3, "erin")):
+        world.add(asked_of_me(f"PR{number}", number, author=author, asker=author, when="01-01 09:00"), "review-requested:@me")
+    world.sync("01-01 10:00")
+
+    def readings():
+        conn = history.connect(world.config.history_db_path)
+        try:
+            return conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
+        finally:
+            conn.close()
+
+    manager = SyncManager(world.config, run=lambda full: SyncStats())
+    assert manager.start_read()
+    for _ in range(500):
+        if not manager.snapshot(None)["running"]:
+            break
+        threading.Event().wait(0.01)
+    # $0.0125, then $0.025: the second reading reached the budget, and the third is left for tomorrow.
+    assert readings() == 2
+    assert "and the daily budget is $0.02." in manager.read_error
+    assert manager.read_summary.startswith("Claude read 2, then stopped: today's readings have cost $0.0")
+
+    # The command is held to the same day's budget, and asks Claude nothing.
+    conn = db.connect(world.config.cache_db_path)
+    try:
+        assert cli.run_read(world.config, conn, ref="openedx/openedx-core#1", everything=False, dry_run=False, show_case=False) == 1
+        assert cli.run_read(world.config, conn, ref=None, everything=False, dry_run=True, show_case=False) == 0
+    finally:
+        conn.close()
+    assert readings() == 2
+    said = capsys.readouterr()
+    assert "and the daily budget is $0.02." in said.err
+    assert "of the daily budget of $0.02." in said.out

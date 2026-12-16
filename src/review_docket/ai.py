@@ -15,6 +15,8 @@ Three things keep this safe and cheap:
 - Each call runs Claude Code in safe mode with a small prompt of its own, which
   skips the user's plugins and settings. That is the difference between a few
   hundredths of a cent and two cents a call.
+- Readings stop for the day once that day's have cost [ai] daily_budget_usd, so
+  that nothing, a bug included, can have Claude read without end.
 
 Readings live in the local cache. They can quote the conversation, so those of
 sensitive pull requests never leave this machine, like everything else in it.
@@ -634,8 +636,11 @@ class PassStats:
     skipped_sensitive: int = 0
     cost_usd: float = 0.0
     error: str | None = None       # why the pass stopped early, if it did
+    over_budget: bool = False      # it stopped, or never started, because the day's readings had cost the budget
 
     def summary(self) -> str:
+        if self.error and self.read:
+            return f"Claude read {self.read}, then stopped: {self.error}"
         if self.error:
             return f"Claude could not read the pull requests: {self.error}"
         parts = [f"Claude read {self.read}"] if self.read else []
@@ -652,12 +657,24 @@ def utc_now() -> datetime:
 
 # Told of each time Claude answered, usable or not: when, whether it was usable, and what Claude Code said it cost.
 Note = Callable[[str, bool, float | None], None]
+# What readings have cost so far on the day a moment falls in.
+Spent = Callable[[datetime], float]
+
+
+def over_budget(spent: float, budget: float) -> str:
+    """Why Claude has stopped reading for the day, in words to follow a colon."""
+    return (
+        f"today's readings have cost ${spent:.2f}, and the daily budget is ${budget:.2f}. Claude reads again "
+        "tomorrow. To read more today, raise daily_budget_usd under [ai] and start Review Docket again."
+    )
 
 
 class ReadingPass:
     """Reads every tracked pull request whose conversation has changed since Claude last read it.
 
     `note`, if given, is told of each answer as it comes, so that History can add up what a day's readings cost.
+    `spent`, if given, says what the day's readings have cost before this pass, which counts toward [ai]
+    daily_budget_usd. Without it, only this pass's own readings do.
     """
 
     def __init__(
@@ -667,6 +684,7 @@ class ReadingPass:
         analyst=None,
         clock: Callable[[], datetime] = utc_now,
         note: Note | None = None,
+        spent: Spent | None = None,
     ) -> None:
         self.config = config
         self.conn = conn
@@ -675,6 +693,7 @@ class ReadingPass:
         )
         self._now = clock
         self._note = note
+        self._spent = spent
         self._stopped = threading.Event()
 
     def stop(self) -> None:
@@ -725,27 +744,41 @@ class ReadingPass:
         cases, stats = self.due(only=only, force=force)
         if not cases:
             return stats
+        budget = self.config.ai.daily_budget_usd
+        spent_before = self._spent_before() if budget else 0.0
+        if budget and spent_before >= budget:
+            stats.error, stats.over_budget = over_budget(spent_before, budget), True
+            return stats
         today = self._now().strftime("%Y-%m-%d")
         lock = threading.Lock()
-        tally = {"answered": 0, "failed": 0, "stopped": False}
+        tally = {"answered": 0, "failed": 0, "stopped": False, "spent": spent_before, "over": False}
 
         def ask(case: Case) -> Answer | None:
-            """Ask about one pull request, unless the pass has already given up or been stopped."""
+            """Ask about one pull request, unless the pass has already given up, been stopped or spent the budget.
+
+            What a call costs is known only once it answers, so the calls already under way when the budget is
+            reached still finish: the day can go over it by what at most `parallel` readings cost.
+            """
             with lock:
                 if tally["stopped"] or self._stopped.is_set():
                     return None
+                if budget and tally["spent"] >= budget:
+                    tally["over"] = True
+                    return None              # left unread, for tomorrow's passes
             try:
                 answer = self.analyst.ask(case.prompt(today))
-            except AnalystError:
+            except AnalystError as error:
                 if self._stopped.is_set():
                     return None              # cut short, not a failure of Claude's
                 with lock:
                     tally["failed"] += 1
+                    tally["spent"] += error.cost_usd or 0.0
                     # Nothing has worked: it is the setup, not the pull requests. Stop spending time on it.
                     tally["stopped"] = tally["failed"] >= GIVE_UP_AFTER and not tally["answered"]
                 raise
             with lock:
                 tally["answered"] += 1
+                tally["spent"] += answer.cost_usd or 0.0
             return answer
 
         with ThreadPoolExecutor(max_workers=self.config.ai.parallel, thread_name_prefix="review-docket-read") as pool:
@@ -790,11 +823,22 @@ class ReadingPass:
                     progress(done, len(cases))
         if stats.read:
             stats.error = None       # some may have failed, but the pass as a whole worked
+        if tally["over"]:
+            stats.error, stats.over_budget = over_budget(tally["spent"], budget), True
         spent = float(db.get_meta(self.conn, "ai_spent_usd") or 0) + stats.cost_usd
         db.set_meta(self.conn, "ai_spent_usd", f"{spent:.6f}")
         db.set_meta(self.conn, "last_read", self._now().strftime("%Y-%m-%dT%H:%M:%SZ"))
         self.conn.commit()
         return stats
+
+    def _spent_before(self) -> float:
+        """What the day's readings have cost before this pass. One that cannot be told counts as nothing spent."""
+        if self._spent is None:
+            return 0.0
+        try:
+            return self._spent(self._now())
+        except (sqlite3.Error, OSError):
+            return 0.0
 
     def _noted(self, at: str, ok: bool, cost_usd: float | None) -> None:
         """Tell `note` of an answer. What it cannot write down is lost from the day's total, and the reading stands."""

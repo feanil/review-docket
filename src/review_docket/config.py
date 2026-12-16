@@ -199,6 +199,7 @@ class AiConfig:
     sensitive: bool = False       # also read sensitive pull requests
     parallel: int = 4
     max_per_pass: int = 100
+    daily_budget_usd: float = 2.0  # readings stop for the day once they have cost this much; 0 for no limit
 
 
 @dataclass(frozen=True)
@@ -479,6 +480,7 @@ def _ai(raw: dict) -> AiConfig:
             "sensitive": bool,
             "parallel": int,
             "max_per_pass": int,
+            "daily_budget_usd": (int, float),
         },
     )
     _check_model(section.get("model", AiConfig.model), "[ai] model")
@@ -488,6 +490,10 @@ def _ai(raw: dict) -> AiConfig:
         raise ConfigError("[ai] parallel must be between 1 and 16")
     if section.get("max_per_pass", AiConfig.max_per_pass) < 1:
         raise ConfigError("[ai] max_per_pass must be at least 1")
+    if "daily_budget_usd" in section:
+        if section["daily_budget_usd"] < 0:
+            raise ConfigError("[ai] daily_budget_usd must be 0 (no limit) or more")
+        section["daily_budget_usd"] = float(section["daily_budget_usd"])
     return AiConfig(**section)
 
 

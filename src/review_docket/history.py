@@ -142,6 +142,26 @@ def note_reading(config: Config, at: str, ok: bool, cost_usd: float | None) -> N
         history.close()
 
 
+def spent_today(config: Config, now: datetime | None = None, zone: tzinfo | None = None) -> float:
+    """What Claude's readings have cost so far on the day `now` falls in, where you are, as Claude Code reported it.
+
+    The same day, and the same sum, as History's line beside the date. The reading pass holds it to
+    [ai] daily_budget_usd.
+    """
+    if not config.history_db_path.exists():
+        return 0.0
+    day = _local(now or datetime.now(timezone.utc), zone).date()
+    start, end = _utc_text(_midnight(day, zone)), _utc_text(_midnight(day + timedelta(days=1), zone))
+    history = connect(config.history_db_path)
+    try:
+        (cost,) = history.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM readings WHERE at >= ? AND at < ?", (start, end)
+        ).fetchone()
+    finally:
+        history.close()
+    return float(cost)
+
+
 @dataclass(frozen=True)
 class Listed:
     """A pull request on your list, and where History counts it as standing."""
