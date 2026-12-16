@@ -197,7 +197,7 @@ Know this first:
   reviews and recent comments, through your Claude Code sign-in.
 - **A reading costs about a cent** with the default model, so a first pass over 60 pull
   requests is under a dollar. Later passes read only what changed. Readings stop for the
-  day once they have cost `daily_budget_usd`, $2 unless you change it.
+  day once they have cost `daily_budget_usd`, $5 unless you change it.
 - **Sensitive pull requests are left out** unless you set `sensitive = true` there too.
 
 A row whose lane or sentence comes from a reading carries a **Claude's reading** tag. Rest

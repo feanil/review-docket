@@ -199,7 +199,7 @@ class AiConfig:
     sensitive: bool = False       # also read sensitive pull requests
     parallel: int = 4
     max_per_pass: int = 100
-    daily_budget_usd: float = 2.0  # readings stop for the day once they have cost this much; 0 for no limit
+    daily_budget_usd: float = 5.0  # readings stop for the day once they have cost this much; 0 for no limit
 
 
 @dataclass(frozen=True)

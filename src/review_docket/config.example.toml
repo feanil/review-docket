@@ -66,7 +66,7 @@ parallel = 4              # how many conversations to read at once
 max_per_pass = 100        # more than this many changed at once wait for the next pass
 # Stop reading for the day once the day's readings have cost this much, in US dollars, as
 # Claude Code reports it: the sum History shows beside the date. 0 for no limit.
-daily_budget_usd = 2
+daily_budget_usd = 5
 
 [mentions]
 # The @ on the list's top bar opens a list of the issues and pull requests that mentioned

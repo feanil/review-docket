@@ -255,7 +255,7 @@ def test_claude_reads_nothing_until_it_is_turned_on(tmp_path):
 
 
 def test_readings_have_a_daily_budget_unless_told_otherwise(tmp_path):
-    assert parse_config({}, base_dir=tmp_path).ai.daily_budget_usd == 2.0
+    assert parse_config({}, base_dir=tmp_path).ai.daily_budget_usd == 5.0
     assert parse_config({"ai": {"daily_budget_usd": 5}}, base_dir=tmp_path).ai.daily_budget_usd == 5.0
     assert parse_config({"ai": {"daily_budget_usd": 0.5}}, base_dir=tmp_path).ai.daily_budget_usd == 0.5
     assert parse_config({"ai": {"daily_budget_usd": 0}}, base_dir=tmp_path).ai.daily_budget_usd == 0.0     # no limit
