@@ -122,6 +122,8 @@ window runs its own.
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md): from installing it to a list of your pull
+  requests in about fifteen minutes, and then turning Claude on if you want it.
 - [Using Review Docket](docs/using.md): the desktop window, the web app in a browser, the
   lanes, and how pull requests are found and grouped into epics, stacks and advisories.
 - [Claude in Review Docket](docs/claude.md): Claude's readings of conversations, and
