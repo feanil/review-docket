@@ -318,8 +318,8 @@
   </div>
   <div class="meta">
     {% if row.ci %}<span class="ci ci-{{ row.ci }}"{% if row.ci == "disabled" %} title="{{ checks_disabled_words }}"{% endif %}>checks {{ row.ci }}</span>{% endif %}
-    {# How long it has waited, which Your turn and Ready to merge are ordered by, and how long since
-       anyone acted: "2d | 4h". The same in words for the pointer, and for a screen reader. #}
+    {# How long it has waited, which Your turn is ordered by, and how long since anyone acted, which the
+       other lanes are: "2d | 4h". The same in words for the pointer, and for a screen reader. #}
     {% set short, said = row.times %}
     <span class="age" title="{{ said }}"><span aria-hidden="true">{{ short }}</span><span class="visually-hidden">{{ said }}</span></span>
   </div>

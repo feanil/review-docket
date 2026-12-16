@@ -206,6 +206,69 @@ def test_how_long_it_takes_to_stall_follows_the_setting(tmp_path, days, stalled)
         assert "Fresh parser fix" in lane(html, "not_started", "stalled")                  # two days quiet stalls under none
 
 
+# --------------------------------------------------------------- order within a lane
+
+
+def test_your_turn_puts_the_longest_wait_first_and_every_other_lane_the_latest_activity(tmp_path):
+    config = parse_config({}, base_dir=tmp_path)
+    github = FakeGitHub()
+
+    def approved_by_me(number, title, approved, updated):
+        """One you approved and nothing stands in the way of: Ready to merge, waiting since your approval."""
+        mine = {"author": ME, "reviewState": "APPROVED", "submittedAt": approved}
+        github.add_pr(
+            pr_node(
+                f"PR{number}", CORE, number, title=title, updatedAt=updated, reviewDecision="APPROVED",
+                viewerLatestReview={**mine, "reviewCommit": {"oid": f"sha-{number}"}},
+                latestOpinionatedReviews={"nodes": [mine]},
+            ),
+            "reviewed-by:@me",
+        )
+
+    def back_to_me(number, title, changes, reply):
+        """One where the author answered your changes: Your turn, waiting since their reply."""
+        github.add_pr(
+            pr_node(
+                f"PR{number}", CORE, number, title=title, updatedAt=reply,
+                viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": changes, "reviewCommit": {"oid": f"sha-{number}"}},
+                latestOpinionatedReviews={"nodes": [{"author": ME, "reviewState": "CHANGES_REQUESTED", "submittedAt": changes}]},
+                timelineItems={"totalCount": 2, "nodes": [
+                    review(f"E{number}a", "me", changes, "CHANGES_REQUESTED", "Please fix the parser."),
+                    comment(f"E{number}b", "alice", reply, "Fixed, ready for another look."),
+                ]},
+            ),
+            "reviewed-by:@me",
+        )
+
+    # Ready to merge: the one approved longest ago has been quiet since, while the other saw activity yesterday.
+    approved_by_me(1, "Approved long ago", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
+    approved_by_me(2, "Approved lately", "2026-12-05T00:00:00Z", "2026-12-10T00:00:00Z")
+    # Not started: a request for your review, and a newer one of your own that nobody has been asked to review.
+    github.add_pr(pr_node("PR3", CORE, 3, title="Asked of me", updatedAt="2026-12-03T00:00:00Z", reviewRequests=ASKED), "review-requested:@me")
+    github.add_pr(
+        pr_node("PR4", CORE, 4, title="My own, unasked", author={"login": "me"}, viewerDidAuthor=True, updatedAt="2026-12-09T00:00:00Z"),
+        "author:@me",
+    )
+    # Your turn: the longer wait comes first, though the other was answered more recently.
+    back_to_me(5, "Waiting on me longer", "2026-12-01T00:00:00Z", "2026-12-04T00:00:00Z")
+    back_to_me(6, "Waiting on me lately", "2026-12-02T00:00:00Z", "2026-12-08T00:00:00Z")
+    conn = db.connect(config.cache_db_path)
+    Syncer(config, conn, github).run()
+    store = StateStore(config.state_dir, config.local_state_dir)
+
+    board = build_board(conn, config, store, Filters(), now=NOW)
+    titles = {found.key: [row.title for group in found.groups for row in group.rows] for found in board.lanes}
+    assert titles["your_turn"] == ["Waiting on me longer", "Waiting on me lately"]
+    assert titles["ready"] == ["Approved lately", "Approved long ago"]
+    assert titles["not_started"] == ["My own, unasked", "Asked of me"]
+
+    # A pin still leads its lane, whatever the order of the rest.
+    store.set_pinned(CORE, 1, sensitive=False, pinned=True)
+    board = build_board(conn, config, store, Filters(), now=NOW)
+    ready = next(found for found in board.lanes if found.key == "ready")
+    assert [row.title for group in ready.groups for row in group.rows] == ["Approved long ago", "Approved lately"]
+
+
 # --------------------------------------------------------------- blockers
 
 

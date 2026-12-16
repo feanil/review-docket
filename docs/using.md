@@ -429,9 +429,7 @@ Claude. Nobody else can see a review you have not submitted, so whoever was wait
 is waiting still. The row still says when you began it. Only where nobody was waiting on
 you does the wait run from when you began.
 
-Your turn and Ready to merge put the longest wait first. The other lanes put the most
-recent activity first, except that Not started puts requests for your review ahead of the
-rest.
+Your turn puts the longest wait first. The other lanes put the most recent activity first.
 
 Every lane opens and closes from its heading, and each row in Blocked starts with the
 names of who or what it waits on, set apart so that you can run an eye down the lane.

@@ -522,14 +522,12 @@ def _matches(view: PrView, filters: Filters) -> bool:
 
 
 def _order(lane: str, view: PrView) -> tuple:
-    """Sort key within a lane. Pinned rows lead everywhere."""
+    """Sort key within a lane. Pinned rows lead everywhere. Your turn puts whoever has waited longest first; every
+    other lane puts the most recent activity first."""
     pinned = 0 if view.pinned else 1
     recent_first = _inverse(view.updated_at)
-    if lane in ("your_turn", "ready"):
-        # Whoever has waited longest comes first.
+    if lane == "your_turn":
         return (pinned, view.status.since or "9", recent_first)
-    if lane == "not_started":
-        return (pinned, 0 if "you" in view.status.waiting_on else 1, recent_first)
     return (pinned, recent_first)
 
 
