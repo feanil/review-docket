@@ -1,10 +1,14 @@
 import json
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from review_docket import db
+from review_docket.ai import PassStats
 from review_docket.config import parse_config
+from review_docket.github import GitHubError
 from review_docket.sync import Syncer, SyncStats
 from review_docket.web import SyncManager, create_app
 
@@ -452,3 +456,110 @@ def test_the_app_has_an_icon(site):
     icon = client.get("/static/icons/review-docket-bold.svg")
     assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
     assert "<script" not in icon.text
+
+
+# ----------------------------------------------- one pull request fetched again
+
+def refreshing(config, refresh, **options):
+    """The web app over `config`'s cache, with `refresh` standing in for fetching one pull request from GitHub."""
+    manager = SyncManager(config, run=lambda full: SyncStats(), read=lambda only, force, progress: PassStats(), refresh=refresh,
+                          **options)
+    app = create_app(config, sync_manager=manager, background_sync=False, allowed_hosts=("testserver",))
+    return TestClient(app), manager
+
+
+def test_the_window_has_one_pull_request_fetched_again_by_its_repository_and_number(site):
+    _, config, _ = site
+    asked = []
+    client, manager = refreshing(config, lambda pr_id: asked.append(pr_id) or pr_id == "PR2")
+
+    # Named as its page on GitHub names it, in whatever case.
+    answer = client.post("/refresh", data={"repo": "OpenEdX/openedx-core", "number": "2"})
+    assert answer.status_code == 200 and answer.json() == {"tracked": True, "id": "PR2", "changed": True}
+    assert asked == ["PR2"]
+    status = client.get("/sync/status").json()
+    assert (status["generation"], status["changes"], status["last_job"], status["running"]) == (1, 1, "refresh", False)
+
+    # It ended, but changed nothing the pages show: they need not redraw.
+    answer = client.post("/refresh", data={"repo": CORE, "number": "1"})
+    assert answer.json() == {"tracked": True, "id": "PR1", "changed": False}
+    status = client.get("/sync/status").json()
+    assert (status["generation"], status["changes"]) == (2, 1)
+
+
+def test_only_a_pull_request_on_your_list_named_plainly_is_fetched_again(site):
+    _, config, _ = site
+    asked = []
+    client, _ = refreshing(config, lambda pr_id: asked.append(pr_id) or True)
+
+    answer = client.post("/refresh", data={"repo": CORE, "number": "77"})
+    assert answer.status_code == 404 and answer.json() == {"tracked": False}
+    for form in ({"repo": CORE}, {"repo": CORE, "number": "two"}, {"repo": CORE, "number": "²"},
+                 {"repo": CORE, "number": "1234567890"}, {"repo": "openedx-core", "number": "1"}, {}):
+        assert client.post("/refresh", data=form).status_code == 400, form
+    # Another site cannot have GitHub asked on your behalf.
+    assert client.post("/refresh", data={"repo": CORE, "number": "1"}, headers={"Origin": "https://github.com"}).status_code == 403
+    assert asked == []
+
+
+def test_a_pull_request_that_could_not_be_fetched_again_says_why(site):
+    _, config, _ = site
+
+    def refuse(pr_id):
+        raise GitHubError("Bad credentials")
+
+    client, manager = refreshing(config, refuse)
+    answer = client.post("/refresh", data={"repo": CORE, "number": "1"})
+    assert answer.status_code == 502 and "Bad credentials" in answer.text
+    assert manager.generation == 0 and manager.error is None            # the sync's own line says nothing of it
+
+
+def test_fetching_one_pull_request_again_waits_for_a_sync_but_not_for_claude_reading(tmp_path):
+    config = parse_config({"paths": {"data_dir": "var", "state_dir": "state"}, "ai": {"enabled": True}}, base_dir=tmp_path)
+    reading, syncing = threading.Event(), threading.Event()
+    read_on, sync_on = threading.Event(), threading.Event()
+    read = []
+
+    def read_some(only, force, progress):
+        read.append(only)
+        reading.set()
+        read_on.wait(5)
+        return PassStats()
+
+    def sync(full):
+        syncing.set()
+        sync_on.wait(5)
+        return SyncStats()
+
+    manager = SyncManager(config, run=sync, read=read_some, refresh=lambda pr_id: True)
+    try:
+        manager.start_read()
+        assert reading.wait(5)
+        assert manager.refresh("PR1") is True              # at once, though Claude has not finished reading
+        assert manager.snapshot(None)["phase"] == "read"
+        read_on.set()
+        assert wait_until(lambda: "PR1" in read)            # and then what it changed is read, as after a sync
+
+        manager.start()
+        assert syncing.wait(5)
+        done = []
+        behind = threading.Thread(target=lambda: done.append(manager.refresh("PR1")))
+        behind.start()
+        behind.join(0.3)
+        assert not done                                     # the sync writes the same rows: it waits for that
+        sync_on.set()
+        behind.join(5)
+        assert done == [True]
+    finally:
+        read_on.set()
+        sync_on.set()
+        manager.stop()
+
+
+def wait_until(condition, seconds: float = 5) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()

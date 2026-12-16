@@ -115,8 +115,10 @@ and the page picks up the result by itself. A sync only refetches the details of
 requests that changed since the last one; `sync --full` refetches everything. The page
 redraws the list only when a sync or a reading brings something new, or when you started
 it, and otherwise at most every ten minutes to bring its ages up to date. So a short
-`sync_minutes` does not keep moving the list under you. Opening the
-desktop window stops a `serve` on the same port, since the window runs its own.
+`sync_minutes` does not keep moving the list under you. In the desktop window, a pull
+request you review, comment on or merge in its GitHub panel is fetched again on its own a
+few seconds later. Opening the desktop window stops a `serve` on the same port, since the
+window runs its own.
 
 ## Documentation
 

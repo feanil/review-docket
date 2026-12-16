@@ -310,6 +310,12 @@
     await redrawDetail();
   };
 
+  // The desktop window says a job has just ended on the server, as when it had a pull request fetched again
+  // from GitHub after you changed it in the GitHub panel: look now, not at the next check.
+  window.reviewDocketJobEnded = () => {
+    if (!document.hidden) checkSync();
+  };
+
   // Mark the row that is on show beside the list, by which of its views are on show, and the rows
   // with panes kept open behind it.
   function markBeside() {
@@ -633,6 +639,8 @@
       syncText.textContent = `Sync failed: ${state.error}`;
     } else if (state.read_error) {
       syncText.textContent = `Synced, but Claude could not read: ${state.read_error}`;
+    } else if (state.last_job === "refresh" && !phasesSeen.size && !watching) {
+      // Only one pull request was fetched again, which is no sync to speak of: the line says what it said.
     } else if (moved || watching) {
       const synced = phasesSeen.has("sync") || !phasesSeen.has("read");
       syncText.textContent = synced && phasesSeen.has("read") ? "Synced and read just now" : synced ? "Synced just now" : "Read just now";

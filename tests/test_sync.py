@@ -387,3 +387,137 @@ def test_extra_sensitive_patterns_and_excluded_repositories(conn):
 
     assert pr_row(conn, "PR1")["is_sensitive"] == 1
     assert pr_row(conn, "PR2") is None
+
+
+# ----------------------------------------------- one pull request fetched again
+
+ME = {"requestedReviewer": {"__typename": "User", "login": "me"}}
+CORE_TEAM = {"requestedReviewer": {"__typename": "Team", "slug": "core", "organization": {"login": "openedx"}}}
+DOCS_TEAM = {"requestedReviewer": {"__typename": "Team", "slug": "docs", "organization": {"login": "openedx"}}}
+MY_REVIEW = {"reviewState": "APPROVED", "submittedAt": "2026-12-05T00:00:00Z", "reviewCommit": {"oid": "sha-1"}}
+
+
+def refresh(conn, github, pr_id, config=None):
+    return Syncer(config or make_config(), conn, github).refresh(pr_id)
+
+
+def reasons(conn, pr_id):
+    return json.loads(pr_row(conn, pr_id)["tracked_because"])
+
+
+def test_a_pull_request_you_reviewed_is_fetched_again_on_its_own_and_the_next_sync_agrees(conn):
+    github = FakeGitHub()
+    pr = github.add_pr(pr_node("PR1", CORE, 1, reviewRequests={"nodes": [ME]}), "review-requested:@me")
+    github.add_pr(pr_node("PR2", CORE, 2), "author:@me")
+    sync(conn, github)
+    assert pr_row(conn, "PR1")["viewer_request"] == "direct"
+    github.calls.clear()
+
+    # GitHub takes you off the reviewers once you review. Its search may not have caught up: the fetch does not ask it.
+    pr.update(reviewRequests={"nodes": []}, viewerLatestReview=MY_REVIEW, updatedAt="2026-12-05T00:00:00Z")
+    assert refresh(conn, github, "PR1")
+
+    assert github.calls == ["PrDetails"]           # nothing else: not even who you are, which the sync noted
+    row = pr_row(conn, "PR1")
+    assert (row["tracked"], row["viewer_request"], row["viewer_review_state"]) == (1, None, "APPROVED")
+    assert reasons(conn, "PR1") == ["engaged"]
+    assert db.get_meta(conn, "last_sync") is not None
+
+    # Once search has caught up, the next sync finds it for the same reason, and nothing more to fetch.
+    github.searches["review-requested:@me"].remove("PR1")
+    github.searches["reviewed-by:@me"] = ["PR1"]
+    github.calls.clear()
+    stats = sync(conn, github)
+    assert reasons(conn, "PR1") == ["engaged"] and stats.fetched == 0 and "PrDetails" not in github.calls
+
+
+def test_fetching_again_a_pull_request_that_has_not_changed_says_so(conn):
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR1", CORE, 1), "author:@me")
+    sync(conn, github)
+    assert not refresh(conn, github, "PR1")
+
+    # With no sync behind it to say who you are, it asks.
+    conn.execute("DELETE FROM meta WHERE key = 'viewer'")
+    github.calls.clear()
+    assert not refresh(conn, github, "PR1")
+    assert github.calls == ["Viewer", "PrDetails"] and db.get_meta(conn, "viewer") == "me"
+
+
+def test_a_pull_request_merged_or_closed_leaves_your_list_unless_a_watched_epic_keeps_it(conn):
+    github = FakeGitHub()
+    github.add_issue(issue_node("EPIC", CORE, 100, total=1))
+    story = github.add_issue(issue_node("STORY", CORE, 101, parent="EPIC"))
+    mine = github.add_pr(pr_node("PR1", CORE, 1), "author:@me")
+    linked = github.add_pr(pr_node("PR2", PLATFORM, 2, closingIssuesReferences={"nodes": [story]}), "commenter:@me")
+    config = make_config(track={"watch_epics": [f"{CORE}#100"]})
+    sync(conn, github, config)
+    assert reasons(conn, "PR2") == ["engaged", "watched_epic"]
+
+    mine.update(prState="MERGED", mergedAt="2026-12-05T00:00:00Z", updatedAt="2026-12-05T00:00:00Z")
+    linked.update(prState="CLOSED", closedAt="2026-12-05T00:00:00Z", updatedAt="2026-12-05T00:00:00Z")
+    assert refresh(conn, github, "PR1", config) and refresh(conn, github, "PR2", config)
+
+    first, second = pr_row(conn, "PR1"), pr_row(conn, "PR2")
+    assert (first["state"], first["tracked"]) == ("MERGED", 0)
+    assert (second["state"], second["tracked"]) == ("CLOSED", 1) and reasons(conn, "PR2") == ["watched_epic"]
+
+
+def test_a_review_asked_of_a_team_stays_a_reason_while_a_team_you_are_in_is_still_asked(conn):
+    github = FakeGitHub()
+    github.teams = ["openedx/core"]
+    pr = github.add_pr(pr_node("PR1", CORE, 1, reviewRequests={"nodes": [CORE_TEAM, DOCS_TEAM]}), "review-requested:@me")
+    sync(conn, github)
+    assert pr_row(conn, "PR1")["viewer_request"] == "team"
+
+    pr.update(labels={"nodes": [{"name": "bug", "color": "ff0000"}]}, updatedAt="2026-12-05T00:00:00Z")
+    assert refresh(conn, github, "PR1")
+    assert pr_row(conn, "PR1")["viewer_request"] == "team" and reasons(conn, "PR1") == ["review_requested"]
+
+    # Your review answers your team's request. A team you are not in is still asked, which is not asking you.
+    pr.update(reviewRequests={"nodes": [DOCS_TEAM]}, viewerLatestReview=MY_REVIEW, updatedAt="2026-12-06T00:00:00Z")
+    assert refresh(conn, github, "PR1")
+    assert pr_row(conn, "PR1")["viewer_request"] is None and reasons(conn, "PR1") == ["engaged"]
+
+
+def test_taking_part_is_a_reason_only_where_a_sync_would_search_for_it(conn):
+    github = FakeGitHub()
+    ours = github.add_pr(pr_node("PR1", CORE, 1), f"repo:{CORE}")
+    theirs = github.add_pr(pr_node("PR2", "someone/else", 2), "repo:someone/else")
+    config = make_config(track={"owners": ["openedx"], "watch_repos": [CORE, "someone/else"]})
+    sync(conn, github, config)
+
+    comment = {"__typename": "IssueComment", "id": "C1", "author": {"__typename": "User", "login": "Me"},
+               "createdAt": "2026-12-05T00:00:00Z", "url": f"https://github.com/{CORE}/pull/1#c1", "body": "Looks good"}
+    for pr in (ours, theirs):
+        pr.update(timelineItems={"totalCount": 1, "nodes": [comment]}, updatedAt="2026-12-05T00:00:00Z")
+    unsearched = make_config(track={"owners": ["openedx"], "watch_repos": [CORE, "someone/else"], "engaged": False})
+    refresh(conn, github, "PR1", unsearched)
+    assert reasons(conn, "PR1") == ["watched_repo"]       # set not to look for what you took part in
+    refresh(conn, github, "PR1", config)
+    refresh(conn, github, "PR2", config)
+
+    assert reasons(conn, "PR1") == ["engaged", "watched_repo"]
+    assert reasons(conn, "PR2") == ["watched_repo"]       # outside your owners, what you do there is not searched for
+
+
+def test_only_a_pull_request_still_on_your_list_is_fetched_again(conn):
+    github = FakeGitHub()
+    pr = github.add_pr(pr_node("PR1", CORE, 1), "author:@me")
+    sync(conn, github)
+    pr.update(prState="CLOSED", closedAt="2026-12-05T00:00:00Z", updatedAt="2026-12-05T00:00:00Z")
+    sync(conn, github)
+    assert pr_row(conn, "PR1")["tracked"] == 0
+    github.calls.clear()
+
+    assert not refresh(conn, github, "PR1") and not refresh(conn, github, "PR9")
+    assert github.calls == []
+
+
+def test_a_pull_request_this_machine_is_set_not_to_track_leaves_the_list_when_fetched_again(conn):
+    github = FakeGitHub()
+    github.add_pr(pr_node("PR1", CORE, 1), "author:@me")
+    sync(conn, github)
+
+    assert refresh(conn, github, "PR1", make_config(track={"exclude_repos": [CORE]}))
+    assert pr_row(conn, "PR1")["tracked"] == 0

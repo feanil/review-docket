@@ -5,6 +5,9 @@ to learn which pull requests are tracked and when each last changed. The
 expensive pass fetches full details, and only for pull requests that changed
 since their details were last fetched.
 
+One pull request can also be fetched again on its own, at once, as after you review
+or merge it in the desktop window's GitHub panel: see Syncer.refresh.
+
 Mentions of you go the same way, apart: one search finds the issues and pull
 requests that mention you or your teams, and only those that changed are read
 again to find the mentions in them.
@@ -21,7 +24,7 @@ from itertools import pairwise
 
 from . import mentions, queries
 from .config import Config
-from .db import set_meta, upsert, utc_now
+from .db import get_meta, set_meta, upsert, utc_now
 from .github import GitHubClient, GitHubError
 from .refs import Ref, find_refs
 from .state import StateStore
@@ -154,6 +157,85 @@ class Syncer:
         self.stats.cost = self.gh.cost
         self.stats.remaining = self.gh.remaining
         return self.stats
+
+    def refresh(self, pr_id: str) -> bool:
+        """Fetch one pull request on your list again, and say whether that changed anything the pages show.
+
+        It is for a change just made to it on GitHub, such as your review or its merge. A sync might not see
+        that change yet: it learns what changed from searches, and GitHub's search catches up with a change a
+        little while after it is made. This asks GitHub for the pull request itself.
+
+        Why it is on your list comes from those searches, so here it is worked out from what was known and
+        what the pull request says now (see _reasons_now). The next sync settles anything this cannot.
+        """
+        conn = self.conn
+        before = conn.execute("SELECT * FROM pull_requests WHERE id = ? AND tracked = 1", (pr_id,)).fetchone()
+        if before is None:
+            return False
+        self.viewer = get_meta(conn, "viewer") or ""
+        if not self.viewer:
+            self.viewer = self.gh.query(queries.VIEWER).data["viewer"]["login"]
+            set_meta(conn, "viewer", self.viewer)
+        nodes = self._detail_nodes([pr_id])
+        if not nodes:
+            return False                  # gone, or not to be had just now: the next sync finds out which
+        pr = nodes[0]
+        item = Found(
+            id=pr_id,
+            repo=pr["repository"]["nameWithOwner"],
+            number=pr["number"],
+            is_private=pr["repository"]["isPrivate"],
+            updated_at=pr["updatedAt"],
+        )
+        if self._apply_policy({pr_id: item}):
+            self._mark_tracked({}, [pr_id])            # set not to be tracked here, as the next sync would find
+        else:
+            item.reasons = self._reasons_now(pr, set(json.loads(before["tracked_because"] or "[]")))
+            self._store_pr(pr, item.reasons)
+            self._mark_tracked({pr_id: item} if item.reasons else {}, [] if item.reasons else [pr_id])
+            self._resolve_mentions([pr_id])
+        conn.commit()
+        after = conn.execute("SELECT * FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+        return _shown(before) != _shown(after)
+
+    def _reasons_now(self, pr: dict, reasons: set[str]) -> set[str]:
+        """Why a pull request fetched on its own is on your list, from why it was and what it says now.
+
+        Every search a sync runs asks for open pull requests only, and so does its lookup of those you watch by
+        hand: one that is closed or merged stays on your list only if a watched epic keeps it there. While it
+        is open, a review asked of you stays a reason only while GitHub still asks it of you, and a review or a
+        comment of yours makes it one you took part in, as the searches would find.
+        """
+        if pr["prState"] != "OPEN":
+            return reasons & {"watched_epic"}
+        reasons = set(reasons)
+        if "review_requested" in reasons and not self._asked_of_you(pr):
+            reasons.discard("review_requested")
+        track = self.config.track
+        owner = pr["repository"]["nameWithOwner"].split("/")[0].lower()
+        searched = not track.owners or owner in {name.lower() for name in track.owners}
+        me = self.viewer.lower()
+        took_part = bool(pr.get("viewerLatestReview")) or any(
+            node and node.get("__typename") == "IssueComment" and (_login(node.get("author")) or "").lower() == me
+            for node in pr["timelineItems"]["nodes"]
+        )
+        if took_part and track.engaged and searched:
+            reasons.add("engaged")
+        return reasons
+
+    def _asked_of_you(self, pr: dict) -> bool:
+        """Whether GitHub asks for your review of a pull request: of you by name, or of a team you are in."""
+        teams = set()
+        for request in pr["reviewRequests"]["nodes"]:
+            reviewer = _reviewer((request or {}).get("requestedReviewer"))
+            if reviewer is None:
+                continue
+            name, kind = reviewer
+            if kind == "user" and name.lower() == self.viewer.lower():
+                return True
+            if kind == "team":
+                teams.add(name.lower())
+        return bool(teams) and bool(teams & {team.lower() for team in self._viewer_teams()})
 
     # ------------------------------------------------------------ discovery
 
@@ -1078,6 +1160,11 @@ class Syncer:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _shown(row: sqlite3.Row) -> dict:
+    """A pull request's row, but for when it was last synced, which nothing shows."""
+    return {key: row[key] for key in row.keys() if key != "synced_at"}
 
 
 def _chunks(items: list, size: int) -> Iterator[list]:

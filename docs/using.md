@@ -109,6 +109,14 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   are kept with the arrangements, for the 400 pull requests you looked at last.
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
   and takes it to the comment. Nothing else moves a GitHub page that is already open.
+- **What you do in a GitHub panel shows in the list a few seconds later.** Review a pull
+  request there, comment on it or merge it, and once the panel has sent GitHub nothing more
+  for four seconds, the window has that one pull request fetched again, without waiting for
+  the next sync. Its row moves to the lane it now belongs in, or leaves the list once it is
+  merged or closed. The window notices only that the page sent GitHub a change, not what it
+  was, so anything else that does, such as a reaction or previewing a comment, has it
+  fetched again too. A pull request that is not in the list is not fetched: if what you did
+  puts it there, the next sync adds it.
 - **It needs an optional extra.** Qt's web view is about 700 MB, so it is not installed by
   default. Installing `review-docket[desktop]` brings it, with the docking library; in a
   clone, `uv run --extra desktop review-docket app` installs it the first time. That

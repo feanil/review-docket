@@ -278,6 +278,27 @@ def test_a_page_of_a_pull_request_is_told_from_anywhere_else():
     assert not of_pull_request(pull, "") and not of_pull_request(pull, "https://example.com/openedx/openedx-core/pull/978")
 
 
+@needs_qt
+def test_the_pull_request_a_github_page_is_of_is_told_by_its_address():
+    from review_docket.desktop import pull_request_at
+
+    for address in (
+        "https://github.com/openedx/openedx-core/pull/978", "https://github.com/openedx/openedx-core/pull/978/",
+        "https://github.com/openedx/openedx-core/pull/978/files#diff-0123", "https://github.com/openedx/openedx-core/pull/978?w=1",
+        "https://github.com/openedx/openedx-core/pull/978/commits/abc123", "https://www.github.com/openedx/openedx-core/pull/978",
+    ):
+        assert pull_request_at(address) == ("openedx/openedx-core", 978), address
+    assert pull_request_at("https://github.com/OpenEdX/Core/pull/1#issuecomment-5") == ("OpenEdX/Core", 1)
+    for address in (
+        "https://github.com/openedx/openedx-core", "https://github.com/openedx/openedx-core/issues/978",
+        "https://github.com/openedx/openedx-core/pulls", "https://github.com/openedx/openedx-core/pull/new/branch",
+        "https://github.com/openedx/pull/978", "http://github.com/openedx/openedx-core/pull/978",
+        "https://github.com:8443/openedx/openedx-core/pull/978", "https://github.com.evil.example/openedx/openedx-core/pull/978",
+        "https://gist.github.com/openedx/openedx-core/pull/978", "http://127.0.0.1:8642/pr/PR1", "", "not a url",
+    ):
+        assert pull_request_at(address) is None, address
+
+
 def a_window(tmp_path, **options):
     from review_docket.desktop import DocketWindow
 
@@ -3272,5 +3293,166 @@ def test_what_the_list_says_of_its_bar_is_checked_before_the_strip_takes_it(qt, 
             assert window._list_bar["font"] is None and (window.reason.font().pixelSize(), window.reason.font().pointSizeF()) == own
         window._list_bar_said('{"height": 40, "background": "rgb(1, 2, 3)", "font": 13.5}')
         assert window.reason.font().pixelSize() == 14 and window.times.font().pixelSize() == 14
+    finally:
+        window.release()
+
+
+# --------------------------------------------- what a GitHub panel changes
+
+
+class Recorder(http.server.BaseHTTPRequestHandler):
+    """Notes each form posted to it, and answers it as `answer` says. Anything asked for otherwise is not found."""
+
+    def do_POST(self):  # noqa: N802 (http.server's naming)
+        from urllib.parse import parse_qs
+
+        length = int(self.headers.get("Content-Length") or 0)
+        form = {name: values[-1] for name, values in parse_qs(self.rfile.read(length).decode()).items()}
+        self.posted.append((self.path, form, self.headers.get("Content-Type")))
+        body = json.dumps(self.answer(form)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def recording():
+    """Start a local server that notes each form posted to it, answering as the function given says, and return its
+    port and the list it notes them in."""
+    servers = []
+
+    def start(answer) -> tuple[int, list]:
+        posted = []
+        handler = type("Handler", (Recorder,), {"answer": staticmethod(answer), "posted": posted})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return server.server_address[1], posted
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+class Sent:
+    """A request as Qt shows it to an interceptor: what it asks, where it goes, and the address of the page sending it."""
+
+    def __init__(self, method: bytes, to: str, page: str) -> None:
+        self.method, self.to, self.page = method, to, page
+
+    def requestMethod(self):  # noqa: N802 (Qt's naming)
+        from PySide6.QtCore import QByteArray
+
+        return QByteArray(self.method)
+
+    def requestUrl(self):  # noqa: N802
+        from PySide6.QtCore import QUrl
+
+        return QUrl(self.to)
+
+    def firstPartyUrl(self):  # noqa: N802
+        from PySide6.QtCore import QUrl
+
+        return QUrl(self.page)
+
+
+PULL = "https://github.com/openedx/openedx-core/pull/7"
+
+
+@needs_qt
+def test_a_github_page_is_heard_sending_github_a_change_but_not_reading_it(qt):
+    from review_docket.desktop import ChangeHeard
+
+    heard = []
+    changes = ChangeHeard(heard.append)
+    for method in (b"POST", b"PUT", b"PATCH", b"DELETE", b"post"):
+        changes.interceptRequest(Sent(method, f"{PULL}/merge", f"{PULL}/files"))
+    assert heard == [f"{PULL}/files"] * 5          # the page that sent it, which says the pull request
+    for method, to in (
+        (b"GET", f"{PULL}/files"), (b"HEAD", PULL), (b"OPTIONS", "https://github.com/_graphql"),
+        (b"POST", "https://collector.github.com/github/collect"), (b"POST", "https://api.github.com/_private/browser/stats"),
+        (b"POST", "http://github.com/openedx/openedx-core/pull/7/merge"), (b"POST", "http://127.0.0.1:8642/sync"),
+    ):
+        changes.interceptRequest(Sent(method, to, PULL))
+    assert len(heard) == 5
+
+
+@needs_qt
+def test_each_github_pane_and_no_other_passes_on_what_its_page_sends_github(qt, tmp_path):
+    from review_docket.desktop import OTHER
+
+    window = a_window(tmp_path)
+    heard = []
+    window.heard_change = heard.append        # what each GitHub pane is made to tell
+    guard = offline(window)
+    try:
+        window.show_row("PR1", "github")
+        window.show_row("PR1", "details")
+        window.open_other()                   # the pane for odds and ends: GitHub too
+        for key in ("github:PR1", OTHER):
+            window.panes[key].page()._changes.interceptRequest(Sent(b"POST", f"{PULL}/reviews", f"{PULL}/files"))
+        assert heard == [f"{PULL}/files"] * 2
+        assert not hasattr(window.panes["details:PR1"].page(), "_changes")
+    finally:
+        window.release()
+        del guard
+
+
+@needs_qt
+def test_a_pull_request_changed_in_a_github_panel_is_fetched_again_once_the_panels_are_quiet(qt, tmp_path, recording, monkeypatch):
+    from review_docket import desktop
+
+    monkeypatch.setattr(desktop, "CHANGES_SETTLE", 300)
+    port, posted = recording(lambda form: {"tracked": True, "changed": form["number"] == "7"})
+    window = desktop.DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    ended = []
+    window._job_ended = lambda: ended.append(True)
+    try:
+        window.heard_change(f"{PULL}/files")
+        window.heard_change(PULL + "#pullrequestreview-1")                 # a review and its comments: one fetch
+        window.heard_change("https://github.com/openedx/openedx-platform/pull/8/files")
+        for elsewhere in (
+            "https://github.com/openedx/openedx-core", "https://github.com/openedx/openedx-core/issues/7",
+            f"http://127.0.0.1:{port}/pr/PR7", "https://github.com.evil.example/openedx/openedx-core/pull/7",
+        ):
+            window.heard_change(elsewhere)
+        qt.processEvents()
+        assert posted == []                    # not at once: GitHub may not be done with it
+        assert wait_for(lambda: len(posted) == 2)
+        assert sorted((path, form["repo"], form["number"], kind) for path, form, kind in posted) == [
+            ("/refresh", "openedx/openedx-core", "7", "application/x-www-form-urlencoded"),
+            ("/refresh", "openedx/openedx-platform", "8", "application/x-www-form-urlencoded"),
+        ]
+        # Only the one whose fetch changed something has the pages look again.
+        assert wait_for(lambda: len(ended) == 1)
+        assert not wait_for(lambda: len(ended) > 1 or len(posted) > 2, 600)
+    finally:
+        window.release()
+
+
+@needs_qt
+def test_a_github_panel_that_keeps_sending_changes_still_has_its_pull_request_fetched_again(qt, tmp_path, recording, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    from review_docket import desktop
+
+    monkeypatch.setattr(desktop, "CHANGES_SETTLE", 150)
+    monkeypatch.setattr(desktop, "CHANGES_WAIT_AT_MOST", 400)
+    port, posted = recording(lambda form: {"tracked": True, "changed": False})
+    window = desktop.DocketWindow(f"http://127.0.0.1:{port}", tmp_path)
+    try:
+        for _ in range(40):                    # a change every 30 milliseconds, never quiet for long enough
+            window.heard_change(PULL)
+            QTest.qWait(30)
+        assert posted, "it was never fetched"
     finally:
         window.release()

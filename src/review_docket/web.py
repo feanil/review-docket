@@ -82,14 +82,18 @@ class SyncManager:
     while a sync is running simply happens next.
 
     `run` syncs and returns the sync's SyncStats; `read` reads and returns the pass's
-    PassStats. Each says whether the job changed anything the pages show.
+    PassStats. Each says whether the job changed anything the pages show. `refresh` fetches
+    one pull request again and says whether that did; it is not queued (see refresh).
     """
 
-    def __init__(self, config: Config, run=None, read=None) -> None:
+    def __init__(self, config: Config, run=None, read=None, refresh=None) -> None:
         self.config = config
         self._run_sync = run or self._sync_with_github
         self._run_read = read or self._read_with_claude
+        self._run_refresh = refresh or self._refresh_with_github
         self._lock = threading.Lock()
+        # Held while GitHub's answers are written to the cache: by a sync, or by fetching one pull request again.
+        self._github = threading.Lock()
         self._jobs: list[tuple] = []
         self._current: tuple | None = None
         self._stop = threading.Event()
@@ -104,6 +108,8 @@ class SyncManager:
         # Goes up whenever a job ends having changed what the pages show, or failed and may have, so pages
         # know to redraw. A sync that found nothing new leaves it, and the list as you have it.
         self.changes = 0
+        # What the job that ended last was: a sync, a reading, or one pull request fetched again.
+        self.last_job: str | None = None
         # Called when each job is done, before the pages hear of it: History looks at what the job changed.
         self.after_job = None
 
@@ -118,6 +124,28 @@ class SyncManager:
             if any(job[0] == "sync" for job in waiting):
                 return False
         return self._enqueue(("sync", full), behind=again)
+
+    def refresh(self, pr_id: str) -> bool:
+        """Fetch one pull request from GitHub again, now, and say whether that changed anything the pages show.
+
+        It runs on the caller's thread rather than waiting its turn behind the queued jobs, as a reading
+        pass can take minutes. It does wait for a sync that is running, which writes the same rows. Once
+        done, it counts as a job that has ended. Whatever went wrong is raised.
+        """
+        with self._github:
+            if self._stop.is_set():
+                return False
+            changed = self._run_refresh(pr_id)
+        if self.after_job is not None:
+            self.after_job()
+        with self._lock:
+            self.generation += 1
+            if changed:
+                self.changes += 1
+            self.last_job = "refresh"
+        if changed and self.config.ai.after_sync:
+            self.start_read(only=pr_id)          # as after a sync: what changed is read again
+        return changed
 
     def start_read(self, *, only: str | None = None, force: bool = False) -> bool:
         """Queue a reading pass: every pull request that has changed, or just one."""
@@ -153,6 +181,7 @@ class SyncManager:
                     self.generation += 1
                     if changed:
                         self.changes += 1
+                    self.last_job = job[0]
                     self.progress = None
                     self._current = self._jobs.pop(0) if self._jobs else None
                     idle = self._current is None
@@ -164,7 +193,8 @@ class SyncManager:
         """Sync, and say whether that changed anything. One that failed may have, partway through."""
         changed = True
         try:
-            stats = self._run_sync(full)
+            with self._github:
+                stats = self._run_sync(full)
             self.summary = stats.summary()
             changed = stats.changed
             self.error = None
@@ -200,6 +230,14 @@ class SyncManager:
         finally:
             conn.close()
 
+    def _refresh_with_github(self, pr_id: str) -> bool:
+        conn = db.connect(self.config.cache_db_path)
+        try:
+            with GitHubClient(find_token()) as github:
+                return Syncer(self.config, conn, github).refresh(pr_id)
+        finally:
+            conn.close()
+
     def _read_with_claude(self, only: str | None, force: bool, progress):
         conn = db.connect(self.config.cache_db_path)
         reading = ReadingPass(self.config, conn)
@@ -227,6 +265,7 @@ class SyncManager:
             "read_summary": self.read_summary,
             "generation": self.generation,
             "changes": self.changes,
+            "last_job": self.last_job,
         }
 
     def keep_fresh(self, minutes: int, last_sync: str | None) -> None:
@@ -1225,6 +1264,35 @@ def create_app(
         form = await _form(request)
         manager.start(full=form.get("full") == "1")
         return sync_status()
+
+    @app.post("/refresh")
+    async def refresh(request: Request):
+        """Fetch one pull request on your list from GitHub again, at once, and say whether that changed anything.
+
+        The desktop window asks, a moment after its GitHub panel sent GitHub a change to a pull request: a
+        review, a merge, a comment. It names the pull request as its page on GitHub does, by repository and
+        number, and has its other pages redraw if something changed. One not on your list is not fetched:
+        the next sync puts it there, if what you did makes it belong there.
+        """
+        form = await _form(request)
+        repo, number = form.get("repo", "")[:300], form.get("number", "")
+        if "/" not in repo or not re.fullmatch(r"[0-9]{1,9}", number):
+            return PlainTextResponse("Name a pull request by its repository and number.", status_code=400)
+        conn = open_db()
+        try:
+            row = conn.execute(
+                "SELECT id FROM pull_requests WHERE repo = ? COLLATE NOCASE AND number = ? AND tracked = 1",
+                (repo, int(number)),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return JSONResponse({"tracked": False}, status_code=404)
+        try:
+            changed = await run_in_threadpool(manager.refresh, row["id"])
+        except Exception as error:  # noqa: BLE001 - said to the window, which leaves it to the next sync
+            return PlainTextResponse(f"Could not fetch it from GitHub: {str(error) or error.__class__.__name__}", status_code=502)
+        return JSONResponse({"tracked": True, "id": row["id"], "changed": changed})
 
     @app.post("/read")
     async def read_all(request: Request):

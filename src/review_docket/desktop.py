@@ -32,6 +32,10 @@ connects another in dialogs of its own. Each session has one pane, whichever pul
 request shows it: one on several pull requests goes with the one on show. A Details
 panel shows this app's own page about the pull request.
 
+When a GitHub panel's page sends GitHub a change to a pull request, such as a review,
+a comment or a merge, the window has the server fetch that pull request again a moment
+later, and the list and the details show what it is now without waiting for a sync.
+
 The left view only ever shows this app. A page asks for a pull request, or for
 anything else of this window, by trying to go to an address under /shell/, which
 the window answers itself and never lets the page reach. That needs no plumbing
@@ -49,8 +53,9 @@ from __future__ import annotations
 import itertools
 import json
 import re
+import time
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import PySide6QtAds as ads
 from PySide6.QtCore import (
@@ -86,6 +91,7 @@ from PySide6.QtWebEngineCore import (
     QWebEngineProfile,
     QWebEngineScript,
     QWebEngineSettings,
+    QWebEngineUrlRequestInterceptor,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
@@ -129,6 +135,13 @@ OTHER = "(other)"          # the pane for anything that is not one pull request'
 START = "claude-start:"    # a pull request's Claude pane while it has no review: start one, or connect a session
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
 STRIP_LEAST = 24           # the strip is never shorter than this, however far the list is zoomed out
+# A pull request a GitHub panel changed is fetched again once its page has sent GitHub nothing more for this many
+# milliseconds, for GitHub to have done what it was asked and for one thing you do that sends several to count once.
+CHANGES_SETTLE = 4_000
+CHANGES_WAIT_AT_MOST = 15_000   # however busy a page keeps, it is fetched no later than this after the first change
+REFRESH_TIMEOUT = 120_000       # the server fetches it once a sync under way is done, which can take a while
+READS = (b"GET", b"HEAD", b"OPTIONS")        # what a page sends to read, not to change anything
+PULL_PAGE = re.compile(r"/([^/]+)/([^/]+)/pull/([0-9]{1,9})(/.*)?")
 # Put in the list's page by this window: it tells the window how tall the page's top bar is, in the page's own
 # pixels, the colours of the page, its words and the line under the bar, and how big the bar's words are (its
 # "Synced" line), for the strip over the panels to match. It says so once the page has loaded, and again only when
@@ -216,6 +229,16 @@ def of_pull_request(url: str, pull: str) -> bool:
     return bool(base) and (path == base or path.startswith(base + "/"))
 
 
+def pull_request_at(url: str) -> tuple[str, int] | None:
+    """The pull request a page on GitHub is of, as its repository and number: the pull request's own page, or
+    one under it, such as its files or its commits. None for any other page."""
+    there = urlparse(url)
+    if there.scheme != "https" or there.hostname not in ("github.com", "www.github.com") or there.port not in (None, 443):
+        return None
+    found = PULL_PAGE.fullmatch(there.path)
+    return (f"{found[1]}/{found[2]}", int(found[3])) if found else None
+
+
 def may_show(url: str, base: str) -> bool:
     """Say whether a page may ask for `url` in a pane: GitHub itself, or a page of this app."""
     there = urlparse(url)
@@ -296,8 +319,43 @@ class ListPage(QWebEnginePage):
         return True
 
 
+class ChangeHeard(QWebEngineUrlRequestInterceptor):
+    """Hears a page send GitHub a change: a review, a comment, a merge, a label, anything but a read.
+
+    `heard` is given the address of the page that sent it, which says the pull request it was made to. What the
+    change is, and whether GitHub took it, are not looked into: fetching the pull request again says. Nor is where
+    it was sent, which GitHub changes as it rebuilds its pages.
+
+    Qt shows a page's interceptor only the requests that the profile's own interceptor, if it has one, left
+    untouched: one that calls block() at all, even to let a request through, keeps it from the page's. So the
+    window gives its profile none.
+    """
+
+    def __init__(self, heard, parent=None) -> None:
+        super().__init__(parent)
+        self._heard = heard
+
+    def interceptRequest(self, info):  # noqa: N802 (Qt's naming)
+        if bytes(info.requestMethod().data()).upper() in READS:
+            return
+        sent_to = info.requestUrl()
+        if sent_to.scheme() == "https" and sent_to.host() == "github.com":
+            # The page's address as it is now, even just after the page changed it itself: the pane's own
+            # address catches up with that a moment later.
+            self._heard(info.firstPartyUrl().toString())
+
+
 class GitHubPage(QWebEnginePage):
-    """A pull request's GitHub pane. Links that ask for a new browser tab stay in it."""
+    """A pull request's GitHub pane. Links that ask for a new browser tab stay in it.
+
+    Each change its page sends GitHub is passed to `heard`, with the address of the page that sent it.
+    """
+
+    def __init__(self, profile: QWebEngineProfile, parent=None, heard=None) -> None:
+        super().__init__(profile, parent)
+        if heard is not None:
+            self._changes = ChangeHeard(heard, self)      # the page's own, and gone with it
+            self.setUrlRequestInterceptor(self._changes)
 
     def createWindow(self, _kind):  # noqa: N802
         return self
@@ -789,6 +847,14 @@ class DocketWindow(QMainWindow):
         self._status_soon.setInterval(STATUS_EVERY)
         self._status_soon.timeout.connect(self._ask_status)
         self._status_soon.start()
+        # The pull requests a GitHub panel has sent GitHub a change to, as (repository, number), for the server to
+        # fetch again once the panels have been quiet a moment: see heard_change.
+        self._changed: set[tuple[str, int]] = set()
+        self._changes_began = 0.0
+        self._changes_settle = QTimer(self)
+        self._changes_settle.setSingleShot(True)
+        self._changes_settle.setInterval(CHANGES_SETTLE)
+        self._changes_settle.timeout.connect(self._fetch_changed)
         # No panel can be dragged out of the window, but should one get out anyway, this puts it back.
         self.keep_inside = KeepInside(self)
         self._taking_back = QTimer(self)
@@ -954,7 +1020,7 @@ class DocketWindow(QMainWindow):
         if view is None:
             view = QWebEngineView()
             if side == "github":
-                page = GitHubPage(self.profile, view)
+                page = GitHubPage(self.profile, view, heard=self.heard_change)
             else:
                 page = AppPage(self.profile, self, key, QUrl(home).path(), view)
                 page.scripts().insert(in_desktop_flag())
@@ -1616,6 +1682,61 @@ class DocketWindow(QMainWindow):
             "review": self.review.get(self.row) if self.row else None,
         }
         self.list.page().runJavaScript(f"window.reviewDocketPanes && window.reviewDocketPanes({json.dumps(state)})")
+
+    def heard_change(self, address: str) -> None:
+        """Note that a GitHub panel's page, at `address`, has sent GitHub a change, to have its pull request fetched again.
+
+        Not at once: GitHub takes a moment over a change, and one thing you do can send several, such as a
+        review and its comments, or a merge and then deleting its branch. So it waits until the panels have
+        sent nothing for a moment, though for no more than a while however busy they keep. Pages that are
+        not of a pull request change nothing on your list.
+        """
+        pull = pull_request_at(address)
+        if pull is None:
+            return
+        now = time.monotonic()
+        if not self._changed:
+            self._changes_began = now
+        self._changed.add(pull)
+        if (now - self._changes_began) * 1000 < CHANGES_WAIT_AT_MOST - CHANGES_SETTLE or not self._changes_settle.isActive():
+            self._changes_settle.start()          # from now
+
+    def _fetch_changed(self) -> None:
+        """Have the server fetch again each pull request a GitHub panel has changed. It answers in _fetched."""
+        changed, self._changed = self._changed, set()
+        for repo, number in sorted(changed):
+            request = QNetworkRequest(QUrl(f"{self.base}/refresh"))
+            request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/x-www-form-urlencoded")
+            request.setTransferTimeout(REFRESH_TIMEOUT)
+            reply = self.network.post(request, QByteArray(urlencode({"repo": repo, "number": number}).encode()))
+            reply.finished.connect(lambda reply=reply: self._fetched(reply))
+
+    def _fetched(self, reply: QNetworkReply) -> None:
+        """Have the pages look again if the server says fetching a pull request changed what they show.
+
+        One not on your list, or one GitHub would not give, changes nothing here: the next sync sees to it.
+        """
+        reply.deleteLater()
+        if reply.error() != QNetworkReply.NetworkError.NoError:
+            return
+        try:
+            said = json.loads(bytes(reply.readAll().data()).decode("utf-8"))
+        except ValueError:
+            return
+        if isinstance(said, dict) and said.get("changed") is True:
+            self._job_ended()
+
+    def _job_ended(self) -> None:
+        """Have the list and the details look now for a job that has just ended on the server, and the strip ask again.
+
+        Each redraws only if the job changed what it shows, and then no more when its own next look finds the job.
+        """
+        script = "window.reviewDocketJobEnded && window.reviewDocketJobEnded()"
+        self.list.page().runJavaScript(script)
+        for view in self.panes.values():
+            if view.property("side") == "details":       # the details, and Claude panels with no review
+                view.page().runJavaScript(script)
+        self._ask_status()
 
     def _pass_on(self, asker: str | None) -> None:
         """Let this app's other pages know that one of them changed something they may be showing."""
