@@ -337,14 +337,41 @@ def test_my_approval_with_nothing_in_the_way_is_ready():
     assert status.reason == "You approved 1 day ago and nothing stands in the way."
 
 
-def test_my_approval_waiting_on_another_reviewer_is_blocked():
+def test_my_approval_is_enough_whoever_else_is_still_asked():
+    # openedx/openedx-platform#39533: one approval, checks passing, and three other reviewers still asked.
+    for decision in ("APPROVED", None):      # None: a repository that needs no approval at all
+        status = status_of(
+            my_review("APPROVED", day(10)),
+            requests=[("bob", "user"), ("carol", "user"), ("openedx/core", "team")],
+            **reviewed("APPROVED", day(10), head_sha="old", review_decision=decision),
+        )
+        assert (status.lane, status.waiting_on, status.blockers) == ("ready", ("alice",), ())
+        assert status.reason == "You approved 1 day ago and nothing stands in the way."
+
+
+def test_my_approval_is_blocked_where_github_needs_another():
     status = status_of(
         my_review("APPROVED", day(10)),
         requests=[("bob", "user"), ("openedx/core", "team")],
-        **reviewed("APPROVED", day(10), head_sha="old"),
+        **reviewed("APPROVED", day(10), head_sha="old", review_decision="REVIEW_REQUIRED"),
     )
     assert (status.lane, status.waiting_on) == ("blocked", ("bob", "openedx/core"))
-    assert status.reason == "You approved. It is waiting on review from bob and openedx/core."
+    assert status.reason == "You approved, but GitHub needs another approval. It is waiting on review from bob and openedx/core."
+
+    alone = status_of(
+        my_review("APPROVED", day(10)), **reviewed("APPROVED", day(10), head_sha="old", review_decision="REVIEW_REQUIRED")
+    )
+    assert (alone.lane, alone.confidence) == ("blocked", "medium")
+    assert alone.reason == "You approved, but GitHub needs another approval and no one else is asked."
+
+
+def test_my_approval_with_failing_checks_goes_to_the_author_whatever_github_needs():
+    for decision in ("APPROVED", "REVIEW_REQUIRED"):
+        failing = status_of(
+            my_review("APPROVED", day(10)), requests=[("bob", "user")],
+            **reviewed("APPROVED", day(10), head_sha="old", ci_state="FAILURE", review_decision=decision),
+        )
+        assert (failing.lane, failing.waiting_on) == ("their_turn", ("alice",))
 
 
 def test_my_approval_with_failing_checks_or_another_objection_goes_to_the_author():
@@ -739,9 +766,40 @@ def test_an_approval_is_only_disturbed_by_a_sure_reading():
         reviews={ME: Review("APPROVED", day(9))},
     )
     assert approved.lane == "ready"
-    assert apply_verdict(approved, Reading("author", "medium")) is approved
-    assert apply_verdict(approved, Reading("author", "high", "Alice found a bug and asked to hold the merge.")).lane == "their_turn"
-    assert apply_verdict(approved, Reading("outside", "medium", "Merging waits on the code freeze.")).lane == "blocked"
+    for move in ("reviewers", "outside", "you"):
+        assert apply_verdict(approved, Reading(move, "medium", "Perhaps someone wants a word first.")) is approved
+    waiting = apply_verdict(approved, Reading("reviewers", "high", "Alice said to wait for Bob's review.", "@bob"))
+    assert (waiting.lane, waiting.was, waiting.read, waiting.blockers) == ("blocked", "ready", "moved", ("@bob",))
+    frozen = apply_verdict(approved, Reading("outside", "high", "Merging waits on the code freeze.", "the code freeze"))
+    assert (frozen.lane, frozen.blockers) == ("blocked", ("the code freeze",))
+    asked = apply_verdict(approved, Reading("you", "high", "Alice asked whether you want the flag renamed."))
+    assert (asked.lane, asked.waiting_on) == ("your_turn", ("you",))
+
+
+def test_an_author_reading_leaves_an_approval_in_ready():
+    """Claude answers "author" when the author only has to merge, as it did on openedx/openedx-platform#39533."""
+    approved = status_of(
+        asked_me(day(8)), my_review("APPROVED", day(9)),
+        row=row(viewer_review_state="APPROVED", viewer_review_at=day(9), viewer_review_sha="head", review_decision="APPROVED"),
+        reviews={ME: Review("APPROVED", day(9))}, requests=[("bob", "user")],
+    )
+    assert approved.lane == "ready"
+    for confidence in ("medium", "high"):
+        assert apply_verdict(approved, Reading("author", confidence, "Merging is Alice's move.", "@alice")) is approved
+
+
+def test_an_explicit_wait_takes_any_approved_pull_request_to_blocked():
+    """Yours, or one you only watch, waits on other reviewers in Their turn until it is approved; after that, Blocked."""
+    approval = {"reviews": {"bob": Review("APPROVED", day(10))}, "requests": [("carol", "user")]}
+    yours = status_of(ev("commit", ME, day(8)), ev("review", "bob", day(10), state="APPROVED"),
+                      row=mine(review_decision="APPROVED"), **approval)
+    watching = status_of(ev("review", "bob", day(10), state="APPROVED"), row=watched(review_decision="APPROVED"), **approval)
+    for status, role in ((yours, "author"), (watching, "watching")):
+        assert (status.lane, status.role) == ("ready", role)
+        wait = Reading("reviewers", "high", "Bob asked for Carol's sign-off before merging.", "@carol")
+        assert (apply_verdict(status, wait).lane, apply_verdict(status, wait).blockers) == ("blocked", ("@carol",))
+        assert apply_verdict(status, Reading("reviewers", "medium", "Carol may still look.", "@carol")) is status
+        assert apply_verdict(status, Reading("author", "high", "Merging is next.")) is status
 
 
 def test_a_thank_you_mention_falls_back_to_what_the_rules_know():
@@ -760,6 +818,11 @@ def test_a_thank_you_mention_falls_back_to_what_the_rules_know():
         assert settled.reason.startswith("You approved") and settled.rules_reason.startswith("@alice mentioned you")
     assert apply_verdict(mentioned, Reading("you", "high")) is mentioned
     assert apply_verdict(mentioned, Reading("author", "low")) is mentioned
+    # Unless the reading is sure that it waits on someone else. Then it goes where it would have gone from Ready.
+    waiting = apply_verdict(mentioned, Reading("reviewers", "high", "Alice said to wait for Bob.", "@bob"))
+    assert (waiting.lane, waiting.was, waiting.read, waiting.otherwise) == ("blocked", "your_turn", "moved", None)
+    assert (waiting.reason, waiting.blockers) == ("Alice said to wait for Bob.", ("@bob",))
+    assert waiting.rules_reason.startswith("@alice mentioned you")
 
 
 def test_a_masked_pull_request_keeps_claudes_words_off_the_page():

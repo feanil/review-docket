@@ -37,7 +37,7 @@ from . import claude, db, grouping
 from .config import Config
 from .status import role_of
 
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 HIDDEN_TEXT = re.compile(r"<!--.*?-->", re.DOTALL)
 MOVES = ("you", "author", "reviewers", "outside", "unclear")
 CONFIDENCES = ("high", "medium", "low")
@@ -91,6 +91,10 @@ How to weigh what you read:
   Checks that are still running change nothing about whose move it is.
 - Once the person you are reading for has approved and nothing more is asked of them,
   merging is the author's move unless someone said otherwise. Thanks are not a request.
+- Once anyone has approved, review still requested from others is not by itself a
+  reason to wait: one approval is often enough to merge. Answer "reviewers" then only
+  when someone said to wait for another reviewer, or put a question to one that is still
+  unanswered.
 - A draft that its author calls not ready for review is the author's move.
 - A review that the person you are reading for started and has not submitted is theirs
   to finish.

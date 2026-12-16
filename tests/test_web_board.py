@@ -280,7 +280,7 @@ def test_a_blocked_row_names_who_it_waits_on(tmp_path):
     assert '<span class="blockers-label">Waiting on</span>' in blocked
     assert '<strong class="blocker">@bob&lt;script&gt;</strong>' in blocked       # a name from GitHub, escaped like any other
     assert '<strong class="blocker">openedx/core</strong>' in blocked               # a team has no @
-    assert "You approved. It is waiting on review from" in blocked                  # the sentence is still there
+    assert "GitHub needs another approval. It is waiting on review from" in blocked  # the sentence is still there
     assert 'class="blockers"' not in lane(html, "not_started", "stalled")                      # only blocked rows carry it
     assert '<strong class="blocker">openedx/core</strong>' in client.get("/pr/PR5").text
 

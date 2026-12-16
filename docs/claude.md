@@ -23,7 +23,11 @@ A reading is limited in what it may do, because hiding something that waits on y
 more than showing something that does not:
 
 - To take a pull request out of Your turn, it must be at least as sure as the rules were.
-  To disturb an approval, it must be fully sure.
+- To take one out of Ready to merge, it must be fully sure that someone said to wait for
+  another reviewer or for something outside the review, which moves it to Blocked, or that
+  someone asked you something, which makes it your turn. Reviewers who are still asked are
+  not by themselves a reason to wait. A reading that the author has the next move leaves it
+  in Ready to merge, since merging is the author's move.
 - It cannot undo a plain fact: a review you started and never submitted, failing checks
   or conflicts on your own pull request, a label that says blocked.
 - It never starts a review for you. An unstarted pull request stays in Not started unless

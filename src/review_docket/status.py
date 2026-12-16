@@ -364,7 +364,7 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
     - Taking something out of Your turn, or out of Ready to merge, hides it from you.
       That costs more than showing you something that turns out not to need you, so
       the reading must be at least as sure as the rules were, and fully sure to
-      disturb an approval.
+      disturb an approval (see out_of_ready).
     - It cannot undo what the rules know as fact: a review you started and never
       submitted, failing checks on your own pull request, a label that says blocked.
     - It never starts a review for you. A pull request you have not begun stays in
@@ -387,14 +387,15 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
         if hide_words
         else verdict.reason
     )
-    waiting_on = ("you",) if target == "your_turn" else ((verdict.waiting_on,) if verdict.waiting_on else status.waiting_on)
     sure = CONFIDENCE_RANK[verdict.confidence]
 
-    def moved() -> Status:
+    def moved(to: str = target, base: Status = status) -> Status:
+        """`base` moved to the lane `to` on the reading's word. The rules' own lane and words are `status`'s."""
+        waiting_on = ("you",) if to == "your_turn" else ((verdict.waiting_on,) if verdict.waiting_on else base.waiting_on)
         return replace(
-            status, lane=target, was=status.was or status.lane, reason=words, waiting_on=waiting_on,
+            base, lane=to, was=status.was or status.lane, reason=words, waiting_on=waiting_on,
             confidence=verdict.confidence, read="moved", rules_reason=status.reason,
-            blockers=blockers_in(verdict.waiting_on, names_only=hide_words) if target == "blocked" else (),
+            blockers=blockers_in(verdict.waiting_on, names_only=hide_words) if to == "blocked" else (),
         )
 
     def noted(**changes) -> Status:
@@ -403,8 +404,13 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
     lane = status.lane
     if status.otherwise is not None and target != lane and sure >= CONFIDENCE_RANK[status.confidence]:
         # The rules guessed from a mention, and Claude read the mention as asking nothing of you.
-        # Fall back on what the rules know for certain, not on Claude's own choice of lane.
-        return replace(status.otherwise, read="moved", rules_reason=status.reason, was=status.lane, otherwise=None)
+        # Fall back on what the rules know for certain, not on Claude's own choice of lane, unless the reading
+        # is one that would move the pull request out of where the rules fall back to.
+        fallback = status.otherwise
+        out = out_of_ready(verdict) if fallback.lane == "ready" else None
+        if out:
+            return replace(moved(out, base=fallback), otherwise=None)
+        return replace(fallback, read="moved", rules_reason=status.reason, was=status.lane, otherwise=None)
     if lane == "not_started":
         if verdict.next_move == "outside":
             return moved()
@@ -431,11 +437,31 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
         if status.confidence == "low":
             return replace(status, reason=words, confidence=verdict.confidence, read="settled", rules_reason=status.reason)
         return status
-    if lane == "ready" and verdict.next_move != "outside" and verdict.confidence != "high":
-        return status
+    if lane == "ready":
+        out = out_of_ready(verdict)
+        return moved(out) if out else status
     if lane == "your_turn" and sure < CONFIDENCE_RANK[status.confidence]:
         return status
     return moved()
+
+
+def out_of_ready(verdict) -> str | None:
+    """Where a reading moves an approved, passing pull request out of Ready to merge, if anywhere.
+
+    One approval is enough, so the reading has to be fully sure of a reason not to merge:
+    that someone said to wait for another reviewer or for something outside the review
+    (Blocked, whoever you are on it), or that someone asked you something (Your turn).
+    Claude's "author" answer stays in Ready, since merging is the author's move, and
+    what else keeps the author busy, failing checks or a request for changes, the
+    rules see for themselves.
+    """
+    if verdict.confidence != "high":
+        return None
+    if verdict.next_move in ("reviewers", "outside"):
+        return "blocked"
+    if verdict.next_move == "you":
+        return "your_turn"
+    return None
 
 
 def apply_session(
@@ -733,15 +759,18 @@ def _after_my_approval(c: _Context, pushed: bool, what: str, notes: tuple[str, .
         return Status("their_turn", "", "You approved, but checks are failing.", waiting_on=(author,), since=approved_at, notes=notes)
     if c.conflicts:
         return Status("their_turn", "", "You approved, but it has merge conflicts.", waiting_on=(author,), since=approved_at, notes=notes)
-    if others:
-        asked = tuple(f"@{name}" if kind == "user" else name for name, kind in c.facts.requests if name.lower() != c.me)
-        return Status(
-            "blocked", "", f"You approved. It is waiting on review from {_names(others, at=False)}.",
-            waiting_on=others, since=approved_at, notes=notes, blockers=asked,
-        )
+    # One approval is enough. Review still asked of others holds it up only where GitHub needs another approval
+    # before it will merge; anywhere else, only a reading of the conversation can say it waits on them.
     if row["review_decision"] == "REVIEW_REQUIRED":
+        if others:
+            asked = tuple(f"@{name}" if kind == "user" else name for name, kind in c.facts.requests if name.lower() != c.me)
+            return Status(
+                "blocked", "",
+                f"You approved, but GitHub needs another approval. It is waiting on review from {_names(others, at=False)}.",
+                waiting_on=others, since=approved_at, notes=notes, blockers=asked,
+            )
         return Status(
-            "blocked", "", "You approved, but it needs another approval and no one else is asked.",
+            "blocked", "", "You approved, but GitHub needs another approval and no one else is asked.",
             confidence="medium", waiting_on=(author,), since=approved_at, notes=notes, blockers=("another approval",),
         )
     running = " Checks are still running." if row["ci_state"] in ("PENDING", "EXPECTED") else ""

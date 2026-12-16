@@ -402,9 +402,9 @@ did what and when:
 | Lane | Meaning |
 |---|---|
 | Your turn | Someone is waiting on you: the author replied or pushed since your review, re-requested it, or you have a review you started and never submitted. On your own pull requests: a reviewer responded, or checks are failing. |
-| Ready to merge | Approved, checks passing, nothing else outstanding. |
+| Ready to merge | Approved, checks passing, and no one has requested changes. One approval is enough: review still asked of others does not keep it out, unless GitHub needs another approval before it will merge. |
 | Their turn | You are waiting on the author, or (on yours) on reviewers. On one you only watch: the author or a reviewer has the next move. |
-| Blocked | Waiting on someone outside the exchange: you approved but another reviewer has not, or it carries a label matching `blocked_labels`. |
+| Blocked | Waiting on someone outside the exchange: you approved but GitHub needs another approval, someone said to wait for another reviewer or for something outside the review (see [Claude's readings](claude.md#claudes-readings)), or it carries a label matching `blocked_labels`. |
 | Not started | Review has not begun: a request you have not picked up, your own draft, or one you only watch that is a draft or has no reviewer asked. |
 | Stalled | Nobody has acted on it for `stalled_after_days` (four weeks), whatever lane it was in. |
 

@@ -475,6 +475,13 @@ def test_claude_is_told_not_to_repeat_that_you_only_follow_a_pull_request():
     assert "Do not say that they only follow it" in " ".join(SYSTEM_PROMPT.split())
 
 
+def test_claude_is_told_that_reviewers_still_asked_are_not_a_wait_after_an_approval():
+    """openedx/openedx-platform#39533 had one approval and three reviewers still asked, and nobody said to wait."""
+    from review_docket.ai import SYSTEM_PROMPT
+
+    assert "review still requested from others is not by itself a reason to wait" in " ".join(SYSTEM_PROMPT.split())
+
+
 def test_claude_is_told_why_an_advisory_fork_has_no_checks():
     from review_docket.ai import _checks
 
