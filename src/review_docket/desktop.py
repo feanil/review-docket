@@ -2015,14 +2015,33 @@ class DocketWindow(QMainWindow):
         self.docks["claude"].setTabToolTip(joined.join(filter(None, (label, sentence))))
 
     def _draw_mark(self) -> None:
-        """Give the Claude tab its mark as it is now, at this step of its pulse if it has one. No mark is an empty
-        square, which keeps the tab as wide as one with a mark: the tabs beside it do not move as it comes and goes."""
-        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
-        words.setAlphaF(BEHIND)                       # as the name of a tab behind another: a pulse is only ever on one
-        strength = 1.0
-        if self._marked == "busy":
-            strength = 0.625 + 0.375 * math.cos(2 * math.pi * self._pulse_step / PULSE_STEPS)
-        self.docks["claude"].setIcon(_mark(self._marked, words, _is_dark(), strength))
+        """Give the Claude tab its mark as it is now, at this step of its pulse if it has one.
+
+        The mark is drawn at the right of a square as big as a tab's icon, next to the name. While it has one, the
+        tab gives up as much of its padding as is empty to the left of the mark, so the mark starts where the other
+        tabs' names do. With none, the tab has no icon and its full padding, as the other tabs do: an empty square
+        there looked like a name out of line. The tab is narrower then, so the tabs after it move over as a mark
+        comes and goes.
+
+        The padding is the tab's own style sheet, not a rule on a property in the dock manager's: polishing the tab
+        again once the property changes leaves its padding as it was, while a style sheet of its own lays it out anew.
+        """
+        dock = self.docks["claude"]
+        sheet = ""
+        if self._marked is None:
+            dock.setIcon(QIcon())
+        else:
+            words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+            words.setAlphaF(BEHIND)                   # as the name of a tab behind another: a pulse is only ever on one
+            strength = 1.0
+            if self._marked == "busy":
+                strength = 0.625 + 0.375 * math.cos(2 * math.pi * self._pulse_step / PULSE_STEPS)
+            dock.setIcon(_mark(self._marked, words, _is_dark(), strength))
+            icon = QApplication.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
+            sheet = f"ads--CDockWidgetTab {{ padding-left: {max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)}px; }}"
+        tab = dock.tabWidget()
+        if tab.styleSheet() != sheet:                 # only as the mark comes or goes, not at every step of a pulse
+            tab.setStyleSheet(sheet)
 
     def _step_pulse(self) -> None:
         self._pulse_step = (self._pulse_step + 1) % PULSE_STEPS
@@ -2251,7 +2270,6 @@ class DocketWindow(QMainWindow):
             tab = dock.tabWidget()
             tab.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)     # its menu is for floating and closing
             tab.installEventFilter(self.keep_inside)
-            tab.setProperty("marked", panel == "claude")          # it has room before its name for a mark: see _mark_claude
             centre = ads.DockWidgetArea.CenterDockWidgetArea
             if first_place is None:
                 first_place = self.dock_manager.addDockWidget(centre, dock)
@@ -2283,24 +2301,19 @@ class DocketWindow(QMainWindow):
         the words' own colour, a little faded. This is laid over ADS's style sheet, and laid over
         again whenever ADS loads it anew.
 
-        The Claude tab's mark is drawn at the right of a square as big as a tab's icon, next to the
-        name. That tab gives up as much of its padding as is empty to the left of the mark, so the
-        mark starts where the other tabs' names do. Its mark is drawn again here, in the new colors.
+        The Claude tab's mark is drawn again here, in the new colors: see _draw_mark.
         """
         palette = QApplication.palette()
         words = palette.color(QPalette.ColorRole.WindowText)
         around = palette.color(QPalette.ColorRole.Window)
         front = around.lighter(135) if around.lightness() < 128 else around.darker(106)
         size = round(QApplication.font().pointSizeF() * 1.12, 1)
-        icon = QApplication.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
-        marked = max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)
         own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
         self.dock_manager.setStyleSheet(
             own
             + OWN_STYLE
             + f"ads--CDockWidgetTab {{ min-height: 30px; padding: 0 6px 0 {TAB_PADDING}px;"
             " border-style: solid; border-color: palette(dark); border-width: 0 1px 2px 0; border-bottom-color: transparent; }"
-            + f' ads--CDockWidgetTab[marked="true"] {{ padding-left: {marked}px; }}'
             + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: palette(highlight); }}'
             # No padding on the name itself: ADS sizes it by its words alone, and padding would cut them off.
             + f" ads--CDockWidgetTab QLabel {{ font-size: {size}pt; font-weight: 600;"
@@ -2821,31 +2834,30 @@ def _binoculars(colour: QColor) -> QIcon:
     return QIcon(picture)
 
 
-def _mark(marked: str | None, words: QColor, dark: bool, strength: float = 1.0) -> QIcon:
+def _mark(marked: str, words: QColor, dark: bool, strength: float = 1.0) -> QIcon:
     """The Claude tab's mark, as the list's row draws it before its words: a dot, or for a session that may be stuck,
     a ring. It is drawn at the right of a square as big as a tab's icon, by the name, `strength` strong. A session
-    at work is in the tab's words' color, and the others in the list's own colors. With no mark, the square is empty.
+    at work is in the tab's words' color, and the others in the list's own colors.
     """
     side = 64
     picture = QPixmap(side, side)
     picture.fill(Qt.GlobalColor.transparent)
-    if marked is not None:
-        color = QColor(words) if marked == "busy" else QColor(MARK_COLORS[marked]["dark" if dark else "light"])
-        radius = side * MARK_SHARE / 2
-        middle = QPointF(side - radius, side / 2)
-        painter = QPainter(picture)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setOpacity(strength)
-        if marked == "stuck":
-            ring = side * 1.5 / 16                     # 1.5 pixels of 16
-            painter.setPen(QPen(color, ring))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(middle, radius - ring / 2, radius - ring / 2)
-        else:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(color)
-            painter.drawEllipse(middle, radius, radius)
-        painter.end()
+    color = QColor(words) if marked == "busy" else QColor(MARK_COLORS[marked]["dark" if dark else "light"])
+    radius = side * MARK_SHARE / 2
+    middle = QPointF(side - radius, side / 2)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setOpacity(strength)
+    if marked == "stuck":
+        ring = side * 1.5 / 16                         # 1.5 pixels of 16
+        painter.setPen(QPen(color, ring))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(middle, radius - ring / 2, radius - ring / 2)
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(middle, radius, radius)
+    painter.end()
     return QIcon(picture)
 
 

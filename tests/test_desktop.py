@@ -3138,11 +3138,17 @@ def mark_at(window):
     return window.docks["claude"].icon().pixmap(64, 64).toImage().pixelColor(50, 32)
 
 
+def name_starts(window, panel):
+    """How far into its tab a panel's name starts."""
+    tab = window.docks[panel].tabWidget()
+    return next(child for child in tab.children() if type(child).__name__ == "CElidingLabel").x()
+
+
 @needs_qt
 def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_path):
     from PySide6.QtGui import QColor
 
-    from review_docket.desktop import MARK_COLORS, PULSE_STEPS, _is_dark
+    from review_docket.desktop import MARK_COLORS, MARK_SHARE, PULSE_STEPS, _is_dark
 
     window = a_shown_window(qt, tmp_path)
     tab = window.docks["claude"].tabWidget()
@@ -3156,14 +3162,21 @@ def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_pa
         window._status_soon.stop()
         window.show_row("PR1")
         qt.processEvents()
-        # No session: an empty square where the mark goes, so the tab is as wide either way, and nothing to say.
-        assert window._marked is None and mark_at(window).alpha() == 0 and tab.toolTip() == ""
+        # No session: no mark, and no room kept for one. The name starts where the other tabs' names do, and
+        # there is nothing to say.
+        assert window._marked is None and window.docks["claude"].icon().isNull() and tab.toolTip() == ""
+        assert name_starts(window, "claude") == name_starts(window, "github")
         plain = tab.width(), window.docks["details"].tabWidget().x()
         # Waiting on you: the list's iris, and the row's words when the pointer rests on the tab.
         assert marked("asking", "Input needed", "Claude asked you something 4m ago, and is waiting for your answer.") == "for_you"
         assert mark_at(window) == QColor(MARK_COLORS["for_you"]["dark" if _is_dark() else "light"])
         assert tab.toolTip() == "Input needed. Claude asked you something 4m ago, and is waiting for your answer."
-        assert (tab.width(), window.docks["details"].tabWidget().x()) == plain
+        # The tab makes room for its mark, and the one after it moves over as far. The mark is drawn at the right
+        # of its icon, and starts where the other tabs' names do.
+        assert wait_for(lambda: window.docks["details"].tabWidget().x() - plain[1] == tab.width() - plain[0] > 0, 1000)
+        assert tab.width() == tab.sizeHint().width()
+        icon = next(child for child in tab.children() if type(child).__name__ == "QLabel")
+        assert icon.x() + round(icon.width() * (1 - MARK_SHARE)) == name_starts(window, "github")
         for kind, mark in (("ready", "for_you"), ("done", "for_you"), ("failed", "failed"), ("open", None), ("stopped", None), ("what", None)):
             assert marked(kind, "Words") == mark, kind
         # A label that ends in its own question mark needs no full stop after it.
@@ -3178,7 +3191,7 @@ def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_pa
         assert 0 < mark_at(window).alpha() < strong * 0.3
         window.show_row("PR1", "claude")
         qt.processEvents()
-        assert window._marked is None and not window._pulse.isActive() and mark_at(window).alpha() == 0
+        assert window._marked is None and not window._pulse.isActive() and window.docks["claude"].icon().isNull()
         assert tab.toolTip() == "Working. Claude is working in this session."
         window.show_row("PR1", "github")
         qt.processEvents()
@@ -3187,6 +3200,9 @@ def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_pa
         # No session, or words that make no sense: no mark. Nor once the pull request is put away.
         window._show_status({"reason": "r", "said": "s", "claude": None})
         assert window._marked is None and not window._pulse.isActive() and tab.toolTip() == ""
+        # Without its mark, the tab is as it was before it had one.
+        assert wait_for(lambda: (tab.width(), window.docks["details"].tabWidget().x()) == plain, 1000)
+        assert name_starts(window, "claude") == name_starts(window, "github")
         window._show_status({"claude": {"kind": 7, "label": ["x"], "sentence": None}})
         assert window._marked is None and tab.toolTip() == ""
         marked("asking", "Input needed", "Claude asked you something.")
