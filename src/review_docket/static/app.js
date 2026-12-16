@@ -162,13 +162,14 @@
   // has to say which row is wanted, and on which tab. It does that by "going" to an address the
   // window answers itself, so the page never actually leaves.
   //
-  // In a browser the details are a drawer over the list, and the nearest thing to the other two is
+  // In a browser the details are a drawer over the list, and the nearest thing to the other panels is
   // a window each, placed to the right of this one and reused for every pull request. A window is
   // found again by name, which only works while it still knows this page opened it; that is why it
   // is opened without "noopener". These links lead only to github.com and to this app: the server
   // refuses to link anywhere else.
   const BESIDE = "review-docket-github";
   const TERMINAL = "review-docket-claude";
+  const NOTES = "review-docket-notes";
   const besides = {};             // the windows this page has opened in a browser, by name
   // The row on show beside the list, the view of it in front, and every view of it on show: in the
   // desktop window, its panels side by side; in a browser, the one window this page opened for it.
@@ -276,6 +277,12 @@
     if (inDesktop) showRow(id, "claude", { session });
     else if (openBeside(address, TERMINAL)) nowShowing(id, "claude");
     setTimeout(checkSessions, 1500);      // by then the terminal has started, and the row can say so
+  }
+
+  // Your own notes on a pull request: their panel in the desktop window, a window of their own in a browser.
+  function showNotes(id) {
+    if (inDesktop) showRow(id, "notes");
+    else if (openBeside(`/pr/${encodeURIComponent(id)}/notes`, NOTES)) nowShowing(id, "notes");
   }
 
   // A pull request's details: their panel in the desktop window, the drawer in a browser.
@@ -1119,6 +1126,9 @@
       showGitHub(current.dataset.id, new URL(current.dataset.url, location.href).href);
     } else if (event.key === "d" && current) {
       showDetails(current.dataset.id, current.querySelector("a.title"));
+    } else if (event.key === "n" && current) {
+      event.preventDefault();      // or the n would be typed into the notes, which take the keyboard as they open
+      showNotes(current.dataset.id);
     } else if (event.key === "p" && current) {
       current.querySelector("form[data-async] button.pin")?.click();
     } else if (event.key === "s" && current) {

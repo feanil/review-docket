@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+{% block title %}Notes | {{ ref }} | Review Docket{% endblock %}
+{% block body_attributes %} class="solo notes-body"{% endblock %}
+{% block scripts %}<script src="/static/notes.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block body %}
+{# A pull request's own notes, which you write for yourself as you review it: the row's Notes tab in the desktop
+   window. What is typed is saved a moment later, to a Markdown file beside Claude's notes for the pull request. #}
+<header class="bar">
+  <a href="/">Back to all pull requests</a>
+</header>
+<main class="notes-page" id="notes" data-id="{{ id }}"{% if notes %} data-version="{{ notes.version }}"{% endif %}>
+  <header class="notes-head">
+    <h1 class="notes-ref">Notes on {{ ref }}</h1>
+    {% if notes %}<p class="notes-state" id="notes-state">{{ "Saved" if notes.version else "" }}</p>{% endif %}
+  </header>
+  {% if notes %}
+  <div class="notes-changed" id="notes-changed" role="alert" hidden>
+    <p>These notes were changed somewhere else after this tab loaded them, so what you have typed since is not saved.
+      Loading the saved notes puts your version on the clipboard first.</p>
+    <p class="notes-choices">
+      <button type="button" id="notes-keep">Save mine over them</button>
+      <button type="button" id="notes-load">Load the saved notes</button>
+    </p>
+  </div>
+  <label class="visually-hidden" for="notes-text">Your notes on {{ ref }}</label>
+  {# The line break after the opening tag is the one a browser drops, so notes that start with one keep it. #}
+  <textarea id="notes-text" class="notes-text" placeholder="Jot down whatever you want to remember about this pull request. Markdown or plain text: it is saved as you type." autocomplete="off">
+{{ notes.text }}</textarea>
+  <p class="notes-where fine">Kept in <code>{{ where }}</code></p>
+  {% else %}
+  <p>Notes on a sensitive pull request are hidden while sensitive pull requests are masked.</p>
+  {% endif %}
+</main>
+{% endblock %}

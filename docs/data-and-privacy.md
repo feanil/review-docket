@@ -8,9 +8,9 @@ The configuration file is `~/.config/review-docket/config.toml`, or wherever `--
 
 | Folder | Holds | Leaves this machine? |
 |---|---|---|
-| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in, and its layout: its size, zoom, each pull request's arrangement of panels and the page its GitHub panel was left on, and the pull request it last had open; when you last opened the list of mentions on this machine; History, where your pull requests moved, day by day, and what Claude's readings cost each day; the sockets of Claude sessions' terminals, in `terminals/`; and, for sensitive pull requests, your pins, lane changes, snoozes, pull requests you chose to watch, and review notes | Never |
+| `data_dir`, by default `~/.local/share/review-docket/local/` | The cache of GitHub data, with Claude's readings and the mentions of you found lately; the app's clones and pull request checkouts; the list of Claude sessions and the logs of their first passes; the desktop window's browser profile, with its GitHub sign-in, and its layout: its size, zoom, each pull request's arrangement of panels and the page its GitHub panel was left on, and the pull request it last had open; when you last opened the list of mentions on this machine; History, where your pull requests moved, day by day, and what Claude's readings cost each day; the sockets of Claude sessions' terminals, in `terminals/`; and, for sensitive pull requests, your pins, lane changes, snoozes, pull requests you chose to watch, review notes, and your own notes from the Notes panel (all of them, without `notes_dir`) | Never |
 | `state_dir`, by default `~/.local/share/review-docket/shared/` | Your pins, lane changes, snoozes and pull requests you chose to watch, for all other pull requests, one small file each | Meant to be shared between your machines (not automated yet) |
-| `notes_dir` | Review notes and drafts for all other pull requests | Yours to share; a git repository works well |
+| `notes_dir` | Review notes and drafts for all other pull requests, and your own notes on them from each one's Notes panel (`pr-<number>-my-notes.md`) | Yours to share; a git repository works well |
 
 When `XDG_DATA_HOME` is set, the two defaults are under `$XDG_DATA_HOME/review-docket/`
 instead.
@@ -65,6 +65,11 @@ A Claude review of a sensitive pull request works the same way, with three diffe
 it starts in a notes folder inside `data_dir` (`sensitive_notes_dir`) rather than in the one
 you share, its session name leaves out the pull request's title, and while names are
 masked the page shows its state and cost but not what Claude is doing.
+
+Your own notes on a sensitive pull request, from its Notes panel, go in that same folder, and
+while names are masked the panel shows none of them. A pull request that becomes sensitive
+has its notes moved there from the folder you share. One that stops being sensitive leaves
+them there: the app never moves notes into the folder you share.
 
 The web app listens on the loopback address only, refuses requests addressed to any other
 host name, and refuses writes that come from another site.

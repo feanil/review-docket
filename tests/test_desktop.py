@@ -338,7 +338,7 @@ def tab_order(window, panel: str = "github") -> list[str]:
     return [area.dockWidget(index).property("panel") for index in range(area.dockWidgetsCount())]
 
 
-ALL = ["github", "claude", "details"]
+ALL = ["github", "claude", "details", "notes"]
 
 
 def asking(page, qt=None):
@@ -390,7 +390,7 @@ def has_keyboard(window, widget) -> bool:
     return focused is not None and (focused is widget or widget.isAncestorOf(focused))
 
 
-ALL_ZOOMS_AT_REST = {"list": 1.0, "github": 1.0, "claude": 1.0, "details": 1.0}
+ALL_ZOOMS_AT_REST = {"list": 1.0, "github": 1.0, "claude": 1.0, "details": 1.0, "notes": 1.0}
 
 
 @needs_qt
@@ -998,7 +998,7 @@ def test_a_panel_dragged_by_its_tab_goes_beside_below_or_in_with_another_and_sta
         assert window.arrangement_of("PR1")                                     # noted, for this pull request
         drop(window, "details", ads.DockWidgetArea.CenterDockWidgetArea, onto="claude")
         assert together(window, "claude", "details") and window.tab() == "details"     # in front of its new place
-        assert not any(dock.isFloating() for dock in window.docks.values()) and on_show(window) == ["github", "claude", "details"]
+        assert not any(dock.isFloating() for dock in window.docks.values()) and on_show(window) == ALL
     finally:
         window.close()
         window.release()
@@ -1254,7 +1254,7 @@ def test_what_a_window_from_before_the_panels_wrote_down_keeps_its_zoom_and_noth
     )
     window = a_window(tmp_path)
     try:
-        assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.5}
+        assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.5, "notes": 1.5}
         assert window.arrangements == {}
         # The list was put away when the window last closed. Nothing is beside it now, so it is on show.
         assert not window.list.isHidden() and window.list_toggle.isChecked()
@@ -2321,7 +2321,7 @@ def test_details_have_a_zoom_of_their_own_that_starts_at_the_lists(qt, tmp_path)
     (tmp_path / "desktop").mkdir()
     (tmp_path / "desktop" / "window.json").write_text('{"zoom": {"list": 1.25, "github": 1.1, "claude": 1.0}}')
     window = a_window(tmp_path)                     # as saved before the details had a zoom to save
-    assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.25}
+    assert window.zoom == {"list": 1.25, "github": 1.1, "claude": 1.0, "details": 1.25, "notes": 1.25}
     window.show_row("PR1", "details")
     assert window.view().zoomFactor() == pytest.approx(1.25)
     assert window.zoom_side() == "details"          # with nothing clicked yet, the zoom keys act on the panel in front
@@ -2645,7 +2645,7 @@ def test_a_review_started_or_a_session_connected_in_the_claude_panel_is_shown_th
         assert window.current == CLAUDE and window.review["PR1"] == SESSION and f"{START}PR1" not in window.panes
         assert has_keyboard(window, window.view())                          # the keyboard went with it
         assert any("reviewDocketChanged" in script for script in told)       # and the list hears of it
-        assert on_show(window) == ["github", "claude", "details"]
+        assert on_show(window) == ALL
     finally:
         window.close()
         window.release()
@@ -3568,5 +3568,114 @@ def test_a_github_panel_that_keeps_sending_changes_still_has_its_pull_request_fe
             window.heard_change(PULL)
             QTest.qWait(30)
         assert posted, "it was never fetched"
+    finally:
+        window.release()
+
+
+# ------------------------------------------------------ a pull request's notes
+
+
+def notes(pr: str) -> str:
+    return f"{BASE}/pr/{pr}/notes"
+
+
+@needs_qt
+def test_a_pull_requests_notes_are_a_panel_of_their_own_with_the_keys_of_the_details(qt, tmp_path):
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1", "notes")
+        qt.processEvents()
+        assert (window.row, window.tab(), window.side(), window.current) == ("PR1", "notes", "notes", "notes:PR1")
+        assert window.view().page().requestedUrl().toString() == notes("PR1")
+        assert together(window, "github", "notes") and tab_order(window) == ALL       # the last tab, to begin with
+        window.view().setFocus()
+        qt.processEvents()
+        keys = (window.back, window.forward, window.reload, window.home, window.close_action)
+        # What you type is yours: F5 and the Alt arrows too. Ctrl+W still closes the pull request.
+        assert [[key.toString() for key in action.shortcuts()] for action in keys] == [[], [], [], [], ["Ctrl+W"]]
+        assert window.zoom_side() == "notes"
+        window.step_zoom(1)
+        assert window.zoom["notes"] == 1.1 and window.zoom["details"] == 1.0      # a zoom of their own
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_an_arrangement_from_before_the_notes_puts_them_beside_githubs_tab_not_out_of_the_window(qt, tmp_path):
+    import base64
+    import re
+
+    import PySide6QtAds as ads
+    from PySide6.QtCore import QByteArray, qUncompress
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1", "details")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.BottomDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        qt.processEvents()
+        window.show_row("PR2")
+        # As a window with only three panels wrote it down. ADS reads its record unpacked as well as packed.
+        record = bytes(qUncompress(QByteArray.fromBase64(window.arrangement_of("PR1").encode()))).decode()
+        record = re.sub(r'<Widget Name="panel-notes"[^>]*/>', "", record).replace('Tabs="3"', 'Tabs="2"')
+        assert "panel-notes" not in record and "panel-details" in record
+        window.arrangements["PR1"] = base64.b64encode(record.encode()).decode()
+
+        window.show_row("PR1")
+        qt.processEvents()
+        assert under(window, "github", "details")                         # the rest as it was
+        assert on_show(window) == ALL and together(window, "github", "notes") and tab_order(window)[-1] == "notes"
+        assert not window.dock_manager.floatingWidgets() and window.tab() == "details"     # the one you were last in
+        window.show_row("PR1", "notes")
+        assert window.view().page().requestedUrl().toString() == notes("PR1")
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_notes_pane_saves_what_it_has_not_yet_saved_before_it_goes(qt, tmp_path):
+    from review_docket.desktop import FLUSH
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR2")
+        window.show_row("PR1", "notes")
+        view = window.view()
+        asked = []
+        view.page().runJavaScript = lambda script, answer: asked.append((script, answer))
+        window.close_row()                                    # Ctrl+W
+        assert window.row == "PR2" and "notes:PR1" not in window.panes
+        assert [script for script, _ in asked] == [FLUSH]
+        assert id(view) in window._going                        # still there, saving
+        asked[0][1](True)                                       # saved
+        assert id(view) not in window._going
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_closing_the_window_waits_for_every_notes_page_to_save(qt, tmp_path):
+    from PySide6.QtCore import QTimer
+
+    from review_docket.desktop import FLUSH
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        asked = []
+        for pr in ("PR1", "PR2"):
+            window.show_row(pr, "notes")
+            page = window.view().page()
+
+            def later(script, answer, pr=pr):
+                asked.append((pr, script))
+                QTimer.singleShot(100, lambda: (asked.append((pr, "saved")), answer(True)))
+
+            page.runJavaScript = later
+        window.close()
+        assert sorted(asked) == sorted([("PR1", FLUSH), ("PR1", "saved"), ("PR2", FLUSH), ("PR2", "saved")])
     finally:
         window.release()

@@ -34,6 +34,7 @@ from .config import Config
 from .github import GitHubClient, GitHubError, find_token
 from .history import Recorder, build_history, listed_ids, note_reading, seen_url
 from .mentions import build_mentions, count_new
+from .notes import NotesChanged, read_notes, write_notes
 from .sessions import BLANK, PullRequest, SessionError, SessionManager, describe
 from .state import StateStore
 from .status import LANE_TITLES, LANES
@@ -74,6 +75,7 @@ SECURITY_HEADERS = {
 # drawn as text in the terminal's cells, never as markup.
 TERMINAL_CSP = SECURITY_HEADERS["Content-Security-Policy"].replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 TYPED_AT_ONCE = 1_000_000      # bytes: the most one message from the page may type into a terminal
+NOTES_BODY_MOST = 12_000_000   # bytes: the most a save of a pull request's notes may send, as the form encodes it
 
 
 class SyncManager:
@@ -701,6 +703,59 @@ def create_app(
         # The name a blank session started here goes by unless given one, which names the pull request.
         blank_name = "" if data.view.hidden else claude.blank_name(data.row["repo"], data.row["number"])
         return templates.TemplateResponse(request, "claude.html", {"detail": data, "blank_name": blank_name})
+
+    @app.get("/pr/{pr_id}/notes")
+    def notes_panel(request: Request, pr_id: str):
+        """A pull request's Notes panel: your own notes on it, in a box that saves as you type (see notes.py).
+
+        Asked for as JSON, just the notes and the version of the file they are, for the page to see whether
+        they have changed somewhere else. While a sensitive pull request is masked, its notes are not shown.
+        """
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
+        sensitive = bool(row["is_sensitive"])
+        hidden = sensitive and not wants_sensitive(request)
+        notes = None if hidden else read_notes(config, row["repo"], row["number"], sensitive=sensitive)
+        if _wants_json(request):
+            return JSONResponse({"hidden": True} if notes is None else {"text": notes.text, "version": notes.version})
+        return templates.TemplateResponse(request, "notes.html", {
+            "id": pr_id,
+            "ref": "A sensitive pull request" if hidden else f"{row['repo']}#{row['number']}",
+            "notes": notes,
+            "where": None if notes is None else _folder(str(notes.path)),
+        })
+
+    @app.post("/pr/{pr_id}/notes")
+    async def save_notes(request: Request, pr_id: str):
+        """Save a pull request's notes, over the version of the file named `base`. Refused, with the version the
+        file is now, if it has changed since: see write_notes.
+
+        Read in full, not as _form reads a form: cut short, the notes would be saved cut short.
+        """
+        body = await request.body()
+        if len(body) > NOTES_BODY_MOST:
+            return PlainTextResponse("These notes are too long to save.", status_code=413)
+        form = {
+            key: values[-1]
+            for key, values in parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True).items()
+        }
+        row = pr_identity(pr_id)
+        if row is None:
+            return PlainTextResponse("That pull request is not tracked, or has closed.", status_code=404)
+        try:
+            notes = await run_in_threadpool(
+                functools.partial(
+                    write_notes, config, row["repo"], row["number"], sensitive=bool(row["is_sensitive"]),
+                    text=form.get("text", "").replace("\r\n", "\n"), base=form.get("base", ""),
+                    writer=form.get("writer", "")[:100], sequence=_whole(form.get("sequence")),
+                )
+            )
+        except NotesChanged as changed:
+            return JSONResponse({"changed": True, "version": changed.current.version}, status_code=409)
+        except (OSError, ValueError) as error:
+            return PlainTextResponse(str(error), status_code=413 if isinstance(error, ValueError) else 500)
+        return JSONResponse({"version": notes.version})
 
     @app.get("/pr/{pr_id}/claude/picker", response_class=HTMLResponse)
     def claude_picker(request: Request, pr_id: str):
@@ -1379,6 +1434,11 @@ async def _form(request: Request) -> dict[str, str]:
     """Read a URL-encoded form body."""
     body = (await request.body())[:10_000].decode("utf-8", errors="replace")
     return {key: values[-1] for key, values in parse_qs(body).items()}
+
+
+def _whole(value: str | None) -> int:
+    """A whole number a form sent, or 0 for anything else."""
+    return int(value) if value and value.isascii() and value.isdigit() and len(value) < 16 else 0
 
 
 async def _form_list(request: Request, key: str) -> list[str]:

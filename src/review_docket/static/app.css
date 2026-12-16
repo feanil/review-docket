@@ -888,6 +888,37 @@ a.history-title:hover { text-decoration: underline; }
 .local-note { color: var(--iris); }
 .local-session.on-branch { box-shadow: inset 3px 0 0 var(--iris); padding-left: 0.75rem; }
 
+/* ---------------------------------------------- a pull request's notes */
+
+/* Your own notes on a pull request, its Notes tab: a box that takes all the room the page has, with a line over it
+   that says whether what is in it is saved, and where it is kept under it. */
+.notes-body { height: 100vh; display: flex; flex-direction: column; }
+.notes-page {
+  flex: 1; min-height: 0; width: 100%; max-width: 64rem; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 0.5rem; padding: 0.9rem 1.25rem 0.75rem;
+}
+.notes-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.notes-ref { font-size: 1rem; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
+.notes-state { flex: none; color: var(--ink-3); font-size: 0.93rem; }
+.notes-state.is-bad { color: var(--red); }
+.notes-text {
+  flex: 1; min-height: 8rem; width: 100%; resize: none;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 6px;
+  font: 0.95rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4;
+}
+.notes-text::placeholder { color: var(--ink-3); }
+/* A box you type in always shows that it has the keyboard: its border, not a ring around the page's edge. */
+.notes-text:focus-visible { outline: none; border-color: var(--iris); box-shadow: 0 0 0 1px var(--iris); }
+.notes-where { overflow-wrap: anywhere; }
+.notes-changed {
+  padding: 0.6rem 0.8rem; color: var(--ink);
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); border-radius: 6px;
+}
+.notes-changed[hidden] { display: none; }
+.notes-choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+
 /* ------------------------------------------- a Claude panel's sessions */
 
 /*

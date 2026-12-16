@@ -28,9 +28,11 @@ def test_every_function_the_script_calls_is_defined_in_it():
     """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
     assert calls_not_defined(SCRIPT) == set()
     assert calls_not_defined(PANEL_SCRIPT) == set()
+    assert calls_not_defined(NOTES_SCRIPT) == {"confirm"}          # the browser's own question, asked before losing words
 
 
 PANEL_SCRIPT = (STATIC / "claude-panel.js").read_text()
+NOTES_SCRIPT = (STATIC / "notes.js").read_text()
 
 
 def test_the_list_of_a_pull_requests_sessions_asks_the_window_and_says_what_is_in_front():
@@ -120,11 +122,13 @@ def test_each_of_a_rows_tabs_is_asked_for_by_name_and_the_title_asks_for_the_las
     assert 'showRow(id, "github", exact ? { github: address, exact: "1" } : {})' in BESIDE
     assert 'showRow(id, "claude", { session })' in BESIDE
     assert 'showRow(id, "details")' in BESIDE
+    assert 'showRow(id, "notes")' in BESIDE
     # A row's title names no tab, so the window shows the one the row was last on.
     assert 'showRow(wanted, link.dataset.tab || (solo ? "details" : ""))' in BESIDE
     keys = SCRIPT.split('document.addEventListener("keydown", (event) => {')[1]
     assert 'current.querySelector("a.title")?.click()' in keys          # Enter is a click on the title
     assert 'event.key === "d" && current' in keys and 'event.key === "g" && current?.dataset.url' in keys
+    assert 'event.key === "n" && current' in keys
     # The tabs do not follow the cursor down the list: only a drawer in a browser does.
     assert "if (openId && next && !solo) drawDetail(next.dataset.id);" in keys
 
@@ -374,3 +378,33 @@ def test_stopping_tracking_a_row_offers_an_undo_that_sends_the_form_back_the_oth
     assert 'notice.classList.add("is-done");' in undo
     say = SCRIPT.split("function say(text) {")[1].split("\n  }\n")[0]
     assert 'notice.classList.remove("is-done");' in say                  # a failure after it is in red again
+
+
+# ----------------------------------------------------- a pull request's notes
+
+
+def test_notes_are_saved_as_you_type_and_whenever_the_page_goes_out_of_sight():
+    events = NOTES_SCRIPT.split("// ------------------------------------------------------------ events")[1]
+    assert 'box.addEventListener("input"' in events and "soon();" in events
+    assert 'box.addEventListener("blur", () => save());' in events
+    assert 'if (document.hidden) save({ leaving: true });' in events
+    assert 'window.addEventListener("pagehide", () => save({ leaving: true }));' in events
+    assert "keepalive: leaving" in NOTES_SCRIPT          # a page that goes away still gets its last save there
+
+
+def test_the_desktop_window_has_notes_saved_and_waits_for_the_answer():
+    # It runs this before it closes a Notes pane, or itself, and waits on what it returns.
+    flush = NOTES_SCRIPT.split("window.reviewDocketFlush = () => {")[1].split("\n  };\n")[0]
+    assert 'request.open("POST", address, false);' in flush                  # false: the answer comes before it returns
+    assert "return true;" in flush and "return false;" in flush
+
+
+def test_a_save_says_what_it_was_written_over_and_stops_when_the_notes_changed_elsewhere():
+    assert "new URLSearchParams({ text, base: version, writer, sequence: number })" in NOTES_SCRIPT
+    assert "response.status === 409" in NOTES_SCRIPT and "changedElsewhere(" in NOTES_SCRIPT
+    save = NOTES_SCRIPT.split("async function save(")[1].split("\n  }\n")[0]
+    assert "if (stuck || !unsaved()) return;" in save                         # nothing more is written over them
+    # Loading theirs over yours puts yours on the clipboard first, or asks.
+    load = NOTES_SCRIPT.split('getElementById("notes-load").addEventListener("click"')[1].split("\n  });\n")[0]
+    assert load.index("navigator.clipboard.writeText(box.value)") < load.index("take(fresh)")
+    assert "confirm(" in load

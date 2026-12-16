@@ -83,7 +83,7 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}")
 PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 PROMPT_FIELDS = (
     "url", "repo", "owner", "repo_name", "number", "title", "author",
-    "base", "head", "head_sha", "checkout", "notes_dir", "review_file",
+    "base", "head", "head_sha", "checkout", "notes_dir", "review_file", "notes_file",
 )
 
 # A review ends as a file the app can post, not as something Claude posts: see pending.py.

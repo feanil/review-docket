@@ -19,7 +19,7 @@ window, or if that pull request has left the list since (merged or closed, say),
 window opens with the list alone. Which pull request it was is kept with the window's
 size, under `desktop/` in `data_dir`, on this machine only.
 
-**Each pull request has three panels of its own** on the right, as tabs of one place to
+**Each pull request has four panels of its own** on the right, as tabs of one place to
 begin with, in this order, with GitHub in front:
 
 | Panel | What it shows |
@@ -27,8 +27,9 @@ begin with, in this order, with GitHub in front:
 | GitHub | The pull request's page on GitHub. |
 | Claude | Its Claude review: the first pass as Claude works, then the session carried on in a terminal. See [Watching the first pass](claude.md#watching-the-first-pass) and [Carrying a review on](claude.md#carrying-a-review-on) below. Before it has one, the panel offers to start a review or a blank session, or to connect a session you already have: see [Connecting a session you have](claude.md#connecting-a-session-you-have). A pull request with several sessions has a list of them over the terminal, to switch between them or to start or connect another, or start a blank session: see [Several sessions on one pull request](claude.md#several-sessions-on-one-pull-request) and [Blank sessions](claude.md#blank-sessions). |
 | Details | Where it stands and why, Claude's reading, and its recent activity. Its Claude sessions are the Claude panel's. |
+| Notes | Your own notes on it, in plain text or Markdown, saved as you type: see [Your notes](#your-notes) below. |
 
-No panel can be closed, and every pull request has all three. To read the code and talk to
+No panel can be closed, and every pull request has all four. To read the code and talk to
 Claude at once, drag Claude's tab out beside GitHub, and drag the divider between them to share
 out the room.
 
@@ -46,13 +47,16 @@ have not been in yet, GitHub's comes first. The one you dragged is still the pan
 
 **To put them back as they started**, choose **Reset tabs**, the button at the right end of the
 strip: a window with three tabs along its top and an arrow going round. The pull request's panels
-become tabs of one place again, GitHub, Claude and Details, with GitHub in front, and the
+become tabs of one place again, GitHub, Claude, Details and Notes, with GitHub in front, and the
 arrangement you had for it is forgotten. Each panel's page stays as it was, and other pull
 requests keep their own arrangements.
 
 No panel can be dragged out of the window into one of its own. Let go of one outside the
 window and it stays where it was. On Wayland the drag stops at the window's edge instead: the
 docking library would otherwise turn a drag that leaves the window into a window of its own.
+
+A pull request whose panels you arranged before the Notes panel was added gets it as the
+last of the tabs in GitHub's place. The rest stay as you left them.
 
 The button at the far left of the strip, a window with its side pane, hides the list to give
 the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps.
@@ -91,7 +95,7 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 - **The keys bring a panel to the front.** With the list in focus, `g` shows the selected row
   with its GitHub panel in front, `c` with its Claude panel in front (and the keyboard in it:
   the terminal of the session it showed you last, or the offer to start or connect a session),
-  and `d` with its details in front.
+  `d` with its details in front, and `n` with your notes in front (and the keyboard in them).
   Moving up and down the list with `j` and `k` does not change what is on the right; `Enter`
   does, with the panel you were last in at the front.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
@@ -129,8 +133,8 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   F5 or Ctrl+R, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
   wherever you have wandered from it. **Open in browser** hands the page to your usual
   browser. The keys are the panel's only while you are not typing in a terminal, where every
-  key is Claude Code's, or reading the details. Ctrl+W closes the pull request from anywhere
-  but a terminal.
+  key is Claude Code's, or in your notes, or reading the details. Ctrl+W closes the pull
+  request from anywhere but a terminal.
 - **The address can be typed in**, as in Chrome. Click it, or press Ctrl+L, and all of it is
   selected, ready to type over. Enter goes to what you typed (`https://` is added if you left
   it off), and Escape puts back the page's own address. Only web pages are opened from it:
@@ -144,7 +148,7 @@ waits. This matters most for Claude, whose page resumes the review's session in 
 - **Zoom is remembered.** Ctrl with `+` or `-` (or Ctrl and the mouse wheel) zooms the side
   you last clicked in, and Ctrl+0 puts it back. A pinch on a touchpad zooms the side it is
   over the same way, rather than magnifying the page until its next load. The list has one
-  zoom, and the GitHub panels, the terminals and the details each share another. All are
+  zoom, and the GitHub panels, the terminals, the details and the notes each share another. All are
   saved as you change them and are there the next time you open the window.
 - **It serves itself, and only while it is open.** The window runs the web app on a thread
   of its own, and quitting stops it, and any reading Claude is doing, which picks up again
@@ -178,13 +182,42 @@ It has to be a window of its own because GitHub does not allow its pages to be s
 inside another page. In this window each GitHub panel is a browser view of its own, with
 GitHub as its whole page, so that rule does not apply.
 
+### Your notes
+
+A pull request's **Notes** panel is a box for whatever you want to remember as you review it:
+questions for the author, things to check, a comment half worded. Plain text or Markdown, as
+you like: it is kept as you typed it, not drawn as Markdown.
+
+- **It saves as you type**, a moment after you stop, and again whenever you click away or
+  switch to another tab or pull request. Ctrl+S saves at once. The line over the box says
+  **Saving…** or **Saved**. Closing the pull request (Ctrl+W), or the window, saves anything
+  not yet saved first.
+- **It is a file of yours.** Each pull request's notes are `pr-<number>-my-notes.md` in the
+  folder Claude's notes for it go in, `<notes_dir>/<repository>/`; the panel says where under
+  the box. Open it in your own editor if you like, or keep it in git with the rest of your
+  notes folder. Notes you empty are no file at all.
+- **Sensitive pull requests' notes stay on this machine**, in `sensitive_notes_dir` (by default
+  `notes/` in `data_dir`), as Claude's notes for them do. While sensitive pull requests are
+  masked, their notes are not shown. A pull request that becomes sensitive has its notes moved
+  there; one that stops being sensitive leaves them there. Without `notes_dir`, every pull
+  request's notes go there, and setting `notes_dir` later leaves those where they are.
+- **Claude can read them, and is told not to change them.** Every review's prompt ends by
+  saying where your notes are, so you can say "see my notes" in its terminal: see
+  [Your notes in a review](claude.md#your-notes-in-a-review).
+- **Nothing written elsewhere is written over.** If the file changes while the panel has it
+  open (in your editor, by Claude, or from another machine your notes folder is shared with),
+  the panel shows the change when you next come back to it. If you had typed in the meantime,
+  it stops saving and asks: **Save mine over them**, or **Load the saved notes**, which puts
+  your version on the clipboard first.
+
 ## In a browser
 
 `review-docket serve` is the same list as a web page. A browser has no panels to put beside
-it, so the three views arrive differently. A row's title opens its details in a panel over
+it, so the views arrive differently. A row's title opens its details in a panel over
 the list. Each row has a **GitHub** link, and every GitHub link loads into one separate
 window, which opens to the right of the list and is reused from one pull request to the
-next. A review's terminal gets a second window of the same kind. Hold Ctrl (Cmd on a Mac)
+next. A review's terminal gets a second window of the same kind, and `n` opens your notes on
+the selected row in a third. Hold Ctrl (Cmd on a Mac)
 as you click to get a browser tab instead.
 
 The search box narrows the list as you type. It only looks through the local cache, so
@@ -200,7 +233,7 @@ show names.
 In either, `j` and `k` move between pull requests, `Enter` opens the selected one, `g`
 shows it on GitHub, `c` shows its Claude review (or, with none, the ways to start one: its
 Claude panel in the desktop window, the Review button's list in a browser),
-`d` shows its details, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
+`d` shows its details, `n` shows your notes on it, `p` pins it, `s` snoozes it (or wakes a snoozed one), `m` opens
 the list of lanes to move it to, `@` opens the list of mentions, `h` opens History, and `/`
 jumps to the search box. In a browser `Esc` closes the details panel. Press `?` for the full
 list on screen.

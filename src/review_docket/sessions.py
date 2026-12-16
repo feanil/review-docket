@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import checkout as checkouts
-from . import claude, db, pending
+from . import claude, db, notes, pending
 from .config import EFFORTS, MODEL_NAME, Config, Environment, Profile
 from .github import GitHubClient, GitHubError, find_token
 
@@ -487,6 +487,13 @@ class PullRequest:
     is_sensitive: bool
 
 
+# Said after every review's prompt. Your notes are in the folder Claude keeps its own in, named as it is asked to name
+# them; without this it could take them for its own, and write over them.
+YOUR_NOTES = """\
+I keep my own notes on this pull request in {notes_file}, if I have written any.
+Read them when they help, but never change that file: it is mine."""
+
+
 def review_file(notes_dir: Path, repo: str, number: int) -> Path:
     """Where a review is written for the app to post: beside the notes for the same pull request."""
     return notes_dir / repo.split("/")[-1] / f"pr-{number}-review.json"
@@ -754,7 +761,8 @@ class SessionManager:
         notes_dir, tree = ready
 
         prompt = render_prompt(
-            profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha, environments=environments
+            profile, pr, checkout=tree.path, notes_dir=notes_dir, head_sha=tree.head_sha, environments=environments,
+            notes_file=notes.notes_file(config, pr.repo, pr.number, sensitive=pr.is_sensitive),
         )
         if tree.note:
             prompt += f"\n\nNote: {tree.note}\n"
@@ -1283,9 +1291,15 @@ def _in_background(work, *args) -> None:
 
 def render_prompt(
     profile: Profile, pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str,
-    environments: Sequence[Environment] = (),
+    environments: Sequence[Environment] = (), notes_file: Path | None = None,
 ) -> str:
-    """Fill in a profile's prompt for one pull request, and after it what each environment given it says."""
+    """Fill in a profile's prompt for one pull request, and after it what each environment given it says.
+
+    Before what the environments say comes where your own notes on the pull request are, which Claude may read and
+    must leave alone: they are in its notes folder, with a name like those it is asked to give its own. `notes_file`
+    says where they are, if not where they would be in `notes_dir`.
+    """
+    notes_file = notes_file or notes_dir / pr.repo.split("/")[-1] / f"pr-{pr.number}{notes.SUFFIX}"
     owner, _, repo_name = pr.repo.partition("/")
     fields = dict(
         url=pr.url,
@@ -1301,12 +1315,14 @@ def render_prompt(
         checkout=checkout,
         notes_dir=notes_dir,
         review_file=review_file(notes_dir, pr.repo, pr.number),
+        notes_file=notes_file,
     )
     prompt = profile.prompt.format(**fields).rstrip()
     if len(profile.skills) == 1:
         prompt += f"\n\nUse the {profile.skills[0]} skill for this."
     elif profile.skills:
         prompt += "\n\nUse these skills for this: " + ", ".join(profile.skills) + "."
+    prompt += "\n\n" + YOUR_NOTES.format(**fields)
     for environment in environments:
         if environment.prompt:
             prompt += "\n\n" + environment.prompt.format(**fields).rstrip()

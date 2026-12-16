@@ -570,3 +570,68 @@ def wait_until(condition, seconds: float = 5) -> bool:
             return True
         time.sleep(0.01)
     return condition()
+
+
+# ------------------------------------------------------ a pull request's notes
+
+FETCH = {"X-Requested-With": "fetch", "Accept": "application/json"}
+
+
+def test_a_pull_requests_notes_page_saves_what_you_type_to_a_file(site):
+    client, config, _ = site
+    page = client.get("/pr/PR1/notes")
+    assert page.status_code == 200
+    assert "Notes on openedx/openedx-core#1" in page.text and 'id="notes-text"' in page.text
+    assert 'data-version=""' in page.text
+
+    saved = client.post("/pr/PR1/notes", data={"text": "Ask about <the parser>\r\nand tests", "base": ""}, headers=FETCH)
+    assert saved.status_code == 200
+    version = saved.json()["version"]
+    path = config.data_dir / "notes" / "openedx-core" / "pr-1-my-notes.md"       # no notes_dir: kept on this machine
+    assert path.read_text() == "Ask about <the parser>\nand tests"
+
+    assert client.get("/pr/PR1/notes", headers=FETCH).json() == {"text": "Ask about <the parser>\nand tests", "version": version}
+    html = client.get("/pr/PR1/notes").text
+    assert "Ask about &lt;the parser&gt;\nand tests</textarea>" in html and f'data-version="{version}"' in html
+    assert "<the parser>" not in html
+
+
+def test_notes_changed_somewhere_else_are_not_written_over(site):
+    client, config, _ = site
+    first = client.post("/pr/PR2/notes", data={"text": "Mine", "base": ""}, headers=FETCH).json()["version"]
+    path = config.data_dir / "notes" / "openedx-core" / "pr-2-my-notes.md"
+    path.write_text("Changed in my editor")
+    refused = client.post("/pr/PR2/notes", data={"text": "Mine, more", "base": first}, headers=FETCH)
+    assert refused.status_code == 409 and refused.json()["changed"] is True
+    assert path.read_text() == "Changed in my editor"
+    over = client.post("/pr/PR2/notes", data={"text": "Mine, more", "base": refused.json()["version"]}, headers=FETCH)
+    assert over.status_code == 200 and path.read_text() == "Mine, more"
+
+
+def test_long_notes_are_saved_whole(site):
+    """Forms are read only so far; notes are not cut short."""
+    client, config, _ = site
+    text = "A line of notes on the parser.\n" * 2000
+    assert client.post("/pr/PR1/notes", data={"text": text, "base": ""}, headers=FETCH).status_code == 200
+    assert (config.data_dir / "notes" / "openedx-core" / "pr-1-my-notes.md").read_text() == text
+
+
+def test_a_sensitive_pull_requests_notes_are_hidden_while_masked(site):
+    client, config, _ = site
+    client.post("/sensitive", content="show=1", headers={"X-Requested-With": "fetch"})
+    assert client.post("/pr/PR4/notes", data={"text": "The flaw is in the tokenizer", "base": ""}, headers=FETCH).status_code == 200
+    assert "The flaw is in the tokenizer" in client.get("/pr/PR4/notes").text
+
+    client.post("/sensitive", content="show=0", headers={"X-Requested-With": "fetch"})
+    html = client.get("/pr/PR4/notes").text
+    assert "tokenizer" not in html and "ghsa" not in html and 'id="notes-text"' not in html
+    assert "hidden while sensitive pull requests are masked" in html
+    assert client.get("/pr/PR4/notes", headers=FETCH).json() == {"hidden": True}
+
+
+def test_notes_are_only_for_pull_requests_on_your_list_and_only_from_this_app(site):
+    client, _, _ = site
+    assert client.get("/pr/NOPE/notes").status_code == 404
+    assert client.post("/pr/NOPE/notes", data={"text": "x", "base": ""}, headers=FETCH).status_code == 404
+    other = client.post("/pr/PR1/notes", data={"text": "x", "base": ""}, headers={"Origin": "https://example.com"})
+    assert other.status_code == 403

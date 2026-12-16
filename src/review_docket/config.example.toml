@@ -145,12 +145,14 @@ allowed_tools = []           # e.g. ["Bash(git *)", "Bash(gh pr view *)"]
 # Stop the first pass if it has cost this much. Leave out for no limit.
 # max_budget_usd = 10
 # What Claude is asked to do. The app fills in {url}, {repo}, {owner}, {repo_name},
-# {number}, {title}, {author}, {base}, {head}, {head_sha}, {checkout}, {notes_dir}
-# and {review_file}. {title}, {author} and {head} are written by the pull request's
-# author; leave them out unless you want a stranger's words in your instructions.
+# {number}, {title}, {author}, {base}, {head}, {head_sha}, {checkout}, {notes_dir},
+# {review_file} and {notes_file}. {title}, {author} and {head} are written by the pull
+# request's author; leave them out unless you want a stranger's words in your instructions.
 # {review_file} is where the app looks for the review to post as a pending review
 # ({notes_dir}/{repo_name}/pr-{number}-review.json). A prompt that never asks for
-# that file gets nothing posted. Write a literal brace as {{ or }}.
+# that file gets nothing posted. {notes_file} is your own notes from the pull request's
+# Notes tab ({notes_dir}/{repo_name}/pr-{number}-my-notes.md); every prompt ends with a
+# line saying Claude may read them but not change them. Write a literal brace as {{ or }}.
 prompt = """
 Review pull request {url}.
 

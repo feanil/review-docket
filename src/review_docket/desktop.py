@@ -8,8 +8,8 @@ a frame inside the list, so GitHub's rule does not come into it.
 When the window opens, the pull request that was beside the list when it last closed
 is there again, with the panel that was in front, if it is still on the list. If not,
 the list has the window to itself until a pull request is chosen. Every pull request
-you open then has three panels of its own beside the list: its page on GitHub, its
-Claude review, and its details. They are tabs, all in one place to begin with, drawn by
+you open then has four panels of its own beside the list: its page on GitHub, its
+Claude review, its details, and your notes on it. They are tabs, all in one place to begin with, drawn by
 the Advanced Docking System (ADS, through PySide6-QtAds): a tab can be dragged out of
 its row and dropped beside, above or below another panel, or onto another place as one
 of its tabs, and the dividers between the places set their sizes. No panel can be
@@ -30,7 +30,9 @@ to start one, or to connect a Claude Code session you already have. A pull reque
 have several sessions: the panel's page lists them, to switch to another, and starts or
 connects another in dialogs of its own. Each session has one pane, whichever pull
 request shows it: one on several pull requests goes with the one on show. A Details
-panel shows this app's own page about the pull request.
+panel shows this app's own page about the pull request, and a Notes panel the page you
+write your own notes on it in (see notes.py). That page saves as you type; before its pane
+is closed, or the window, the window has it save anything it has not yet saved, and waits.
 
 When a GitHub panel's page sends GitHub a change to a pull request, such as a review,
 a comment or a merge, the window has the server fetch that pull request again a moment
@@ -62,6 +64,7 @@ import PySide6QtAds as ads
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
+    QEventLoop,
     QObject,
     QPointF,
     QRect,
@@ -135,6 +138,9 @@ ARRANGEMENT = re.compile(r"[A-Za-z0-9+/]{1,20000}={0,2}")      # ADS's record of
 SIZES = re.compile(r"<Sizes>[^<]*</Sizes>")                     # the sizes of the places, in that record
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 START = "claude-start:"    # a pull request's Claude pane while it has no review: start one, or connect a session
+# Has a Notes page save what it has not yet saved, and says whether it did: see notes.js.
+FLUSH = "window.reviewDocketFlush ? window.reviewDocketFlush() : true"
+FLUSH_WAIT = 3_000         # milliseconds: the longest the window waits on Notes pages to save as it closes
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
 # How often, in milliseconds, the window asks whether any Claude session has changed, as the list does: while one is
 # at work, and while none is. A change has the strip ask again, for the mark on the Claude tab.
@@ -200,9 +206,9 @@ BAR_WATCH = """(() => {
 })();"""
 CSS_RGB = re.compile(r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)")
 # A pull request's panels, in the order of their tabs to begin with, and what each is called. Every pull
-# request has all three, as tabs of one place at first, with the first in front. One with no Claude review
+# request has all four, as tabs of one place at first, with the first in front. One with no Claude review
 # to show has a Claude panel that offers to start one, or to connect a session.
-PANELS = {"github": "GitHub", "claude": "Claude", "details": "Details"}
+PANELS = {"github": "GitHub", "claude": "Claude", "details": "Details", "notes": "Notes"}
 FIRST_PANEL = next(iter(PANELS))
 # Two of the panels, as tabs, went by other names for their first day. The zoom that day's window wrote down still counts.
 ONCE_CALLED = {"history": "details", "review": "claude"}
@@ -219,6 +225,7 @@ BLANK = {
     "list": {"light": "#eef1f5", "dark": "#1a1f26"},
     "github": {"light": "#ffffff", "dark": "#0d1117"},
     "details": {"light": "#eef1f5", "dark": "#1a1f26"},
+    "notes": {"light": "#eef1f5", "dark": "#1a1f26"},
 }
 # A terminal is dark or light by the app's setting, whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
@@ -790,12 +797,14 @@ class DocketWindow(QMainWindow):
         self.remember = True               # turned off for a self-check, which sets a layout of its own
         self._kept = self._read_state()
         # How far each kind of view is zoomed. The GitHub panes share one size, the terminals another,
-        # and the details a third: a size suits your eyes, not one page.
+        # the details a third and the notes a fourth: a size suits your eyes, not one page.
         kept_zoom = self._kept.get("zoom")
         kept_zoom = {ONCE_CALLED.get(side, side): zoom for side, zoom in kept_zoom.items()} if isinstance(kept_zoom, dict) else {}
         self.zoom = {side: _a_zoom(kept_zoom.get(side)) for side in SIDES}
         if "details" not in kept_zoom:
             self.zoom["details"] = self.zoom["list"]       # both are this app's own pages: they start alike
+        if "notes" not in kept_zoom:
+            self.zoom["notes"] = self.zoom["details"]      # and so are the notes
         # How each pull request's panels were last arranged, least recently shown first. One left as
         # they all start, tabs of one place with GitHub in front, needs no remembering.
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
@@ -848,6 +857,8 @@ class DocketWindow(QMainWindow):
         self.row: str | None = None
         self.stacks = {panel: QStackedWidget() for panel in PANELS}
         self.blanks = {panel: QWidget() for panel in PANELS}
+        # Notes panes taken out of the window that are saving what they have not yet saved, by id: see _discard.
+        self._going: dict[int, QWebEngineView] = {}
         for panel, stack in self.stacks.items():
             stack.addWidget(self.blanks[panel])
 
@@ -944,7 +955,7 @@ class DocketWindow(QMainWindow):
         return view if isinstance(view, QWebEngineView) else None
 
     def side(self) -> str:
-        """The kind of page in front: 'github', 'claude' for a terminal, 'details', or 'list' with nothing beside the list."""
+        """The kind of page in front: 'github', 'claude' for a terminal, 'details', 'notes', or 'list' with nothing beside the list."""
         return self.view().property("side") or "github"
 
     def tab(self) -> str | None:
@@ -976,6 +987,8 @@ class DocketWindow(QMainWindow):
             return f"{START}{row}", f"{self.base}/pr/{place}/claude"
         if panel == "details":
             return f"details:{row}", f"{self.base}/pr/{place}"
+        if panel == "notes":
+            return f"notes:{row}", f"{self.base}/pr/{place}/notes"
         # The app's own way to the pull request: it sends the pane on to GitHub.
         return f"github:{row}", f"{self.base}/pr/{place}/github"
 
@@ -1140,6 +1153,7 @@ class DocketWindow(QMainWindow):
                 kept = self.arrangement_of(self.row) if self.row is not None else ""
                 if not (kept and self.dock_manager.restoreState(QByteArray.fromBase64(kept.encode()))):
                     self.dock_manager.restoreState(self._first_arrangement)
+                self._place_missing()
                 self._arranged_for = self.row
             # An arrangement written down while panels could be turned off can have one closed. It comes
             # back where it was.
@@ -1206,6 +1220,21 @@ class DocketWindow(QMainWindow):
         self.resize(width, self.height())
         if frame.left() + width + border > room.right() + 1:
             self.move(max(room.left(), room.right() + 1 - width - border), frame.top())
+
+    def _place_missing(self) -> None:
+        """Put back in the window any panel that the arrangement just put back leaves out, as the last tab of GitHub's place.
+
+        An arrangement written down before a panel was added does not have it, and ADS leaves such a panel out of
+        the window, to float on its own the moment it is shown.
+        """
+        home = self.docks[FIRST_PANEL].dockAreaWidget()
+        for dock in self.docks.values():
+            if dock.dockAreaWidget() is not None:
+                continue
+            if home is None:
+                home = self.dock_manager.addDockWidget(ads.DockWidgetArea.CenterDockWidgetArea, dock)
+            else:
+                self.dock_manager.addDockWidgetTabToArea(dock, home)
 
     def _fill(self) -> None:
         """Have each panel hold its pane of what is on show, made now for one you can see that has none yet.
@@ -1684,7 +1713,19 @@ class DocketWindow(QMainWindow):
         if typing_there:
             self.view().setFocus()
         self.stacks[view.property("panel")].removeWidget(view)
-        _discard(view)
+        if view.property("side") != "notes":
+            _discard(view)
+            return
+        # Notes are saved a moment after you stop typing. What has not been saved yet is saved now, and then the
+        # pane goes; if its page does not answer, it goes a little later all the same.
+        self._going[id(view)] = view
+
+        def gone(_saved=None) -> None:
+            if self._going.pop(id(view), None) is not None:
+                _discard(view)
+
+        view.page().runJavaScript(FLUSH, gone)
+        QTimer.singleShot(FLUSH_WAIT, gone)
 
     def _show_last(self) -> None:
         """Show what was shown most recently, or put the panels away when nothing is left."""
@@ -2174,7 +2215,7 @@ class DocketWindow(QMainWindow):
         self.reset_tabs.setIconSize(QSize(18, 18))
         self.reset_tabs.setAccessibleName("Reset tabs")
         self.reset_tabs.setToolTip(
-            "Reset tabs: put this pull request's GitHub, Claude and Details back as tabs of one place, GitHub in front"
+            "Reset tabs: put this pull request's GitHub, Claude, Details and Notes back as tabs of one place, GitHub in front"
         )
         self.reset_tabs.setStatusTip(self.reset_tabs.toolTip())
         self.reset_tabs.clicked.connect(self.reset_arrangement)
@@ -2411,8 +2452,8 @@ class DocketWindow(QMainWindow):
         """Give the strip its keys only where they cannot be meant for the page you are in.
 
         In a terminal every key is Claude Code's: Ctrl+W, F5, Ctrl+R and the Alt arrows included.
-        The details are one page of this app, with nothing to go back to or reload; there
-        Ctrl+W still closes the pull request. Ctrl+F and Ctrl+L are the GitHub panel's only while
+        The details and the notes are each one page of this app, with nothing to go back to or
+        reload; there Ctrl+W still closes the pull request. Ctrl+F and Ctrl+L are the GitHub panel's only while
         the keyboard is in it: its page, its address, or its find box. The strip's buttons work
         whatever has the keyboard.
         """
@@ -2421,7 +2462,8 @@ class DocketWindow(QMainWindow):
         for panel, slot in self.slots.items():
             if focused is not None and slot.isAncestorOf(focused):
                 side = self.stacks[panel].currentWidget().property("side")
-        in_terminal, in_details = side == "claude", side == "details"      # the details, or a Claude panel with no review
+        in_terminal = side == "claude"
+        in_details = side in ("details", "notes")      # the details or the notes, or a Claude panel with no review
         for action, keys in self._keys:
             if action in self._panel_keys:
                 off = side != "github"
@@ -2591,9 +2633,32 @@ class DocketWindow(QMainWindow):
         self._kept = state
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._save_notes()
         self._capture()
         self._save_state(layout=True)
         super().closeEvent(event)
+
+    def _save_notes(self) -> None:
+        """Have every Notes page save what it has not yet saved, and wait until they all have, or FLUSH_WAIT at most."""
+        pages = [view.page() for view in self.panes.values() if view.property("side") == "notes"]
+        if not pages:
+            return
+        waiting = QEventLoop()
+        left = [len(pages)]
+
+        def answered(_saved) -> None:
+            left[0] -= 1
+            if left[0] == 0:
+                waiting.quit()
+
+        enough = QTimer(waiting)
+        enough.setSingleShot(True)
+        enough.timeout.connect(waiting.quit)
+        for page in pages:
+            page.runJavaScript(FLUSH, answered)
+        if left[0]:
+            enough.start(FLUSH_WAIT)
+            waiting.exec()
 
     def release(self) -> None:
         """Let go of every page before the browser profile they belong to. Qt insists on that order."""
@@ -2608,11 +2673,12 @@ class DocketWindow(QMainWindow):
         self._pulse.stop()
         self._released = True
         self._reopening = None            # should the server answer about last time's pull request now, nothing opens
-        for view in (self.list, *self.panes.values()):
+        for view in (self.list, *self.panes.values(), *self._going.values()):
             page = view.page()
             view.setPage(None)
             page.deleteLater()
         self.panes.clear()
+        self._going.clear()
         self.current = self.row = None
         # Carry the deletions out now, not whenever the event loop next turns: by then the profile may be gone.
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

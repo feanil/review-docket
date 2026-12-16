@@ -1011,7 +1011,20 @@ def test_a_row_shows_the_session_that_matters_most(world):
 def test_prompt_placeholders_are_filled_and_stray_braces_survive(tmp_path):
     config = parse_config({"profiles": {"x": {"prompt": "PR {number} of {owner}/{repo_name} by {author} onto {base}: {{keep}} {head_sha}"}}}, tmp_path)
     prompt = render_prompt(config.sessions.profiles[0], PR, checkout=tmp_path, notes_dir=tmp_path, head_sha="abc")
-    assert prompt == "PR 7 of acme/widgets by alice onto main: {keep} abc\n"
+    assert prompt.startswith("PR 7 of acme/widgets by alice onto main: {keep} abc\n\n")
+
+
+def test_every_prompt_says_your_notes_are_yours_to_keep(world, tmp_path):
+    config = parse_config({"profiles": {"x": {"prompt": "Look at {url}. Mine are at {notes_file}."}}}, tmp_path)
+    prompt = render_prompt(config.sessions.profiles[0], PR, checkout=tmp_path, notes_dir=Path("/notes"), head_sha="abc")
+    assert prompt.startswith("Look at https://github.com/acme/widgets/pull/7. Mine are at /notes/widgets/pr-7-my-notes.md.\n\n")
+    assert prompt.endswith(
+        "I keep my own notes on this pull request in /notes/widgets/pr-7-my-notes.md, if I have written any.\n"
+        "Read them when they help, but never change that file: it is mine.\n"
+    )
+
+    world.manager.start(PR)                       # where the Notes tab keeps them: beside Claude's own notes
+    assert f"notes on this pull request in {world.config.sessions.notes_dir / 'widgets' / 'pr-7-my-notes.md'}," in world.launched[0]["prompt"]
 
 
 # ------------------------------------------------------ the pending review
