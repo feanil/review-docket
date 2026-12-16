@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 
@@ -431,6 +432,12 @@ def test_a_pull_requests_details_are_a_page_that_can_stand_as_a_tab(site):
     # In a browser it is an ordinary page, with a way back to the list. The window puts that bar away.
     bar = html.split('<header class="bar">')[1].split("</header>")[0]
     assert "Back to all pull requests" in bar and "Review Docket" not in bar
+
+
+def test_the_filters_on_the_left_come_in_their_order(site):
+    client, _, _ = site
+    rail = client.get("/").text.split('id="filters"')[1].split("</nav>")[0]
+    assert re.findall(r"<h2>([^<]+)</h2>", rail) == ["Your part", "Epics", "Repositories", "People", "Labels", "Types"]
 
 
 def test_the_page_carries_the_list_of_keyboard_shortcuts(site):

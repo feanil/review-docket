@@ -17,12 +17,12 @@
       {% endfor %}
     </ul>
 
-    {# The type of change each title starts with, as a conventional commit's does: "feat:", "fix:" and the rest. #}
-    {{ facet_list("Types", "type", board.facets.type, filters.kind, link) }}
     {{ facet_list("Epics", "epic", board.facets.epic, filters.epic, link) }}
     {{ facet_list("Repositories", "repo", board.facets.repo, filters.repo, link) }}
-    {{ facet_list("Labels", "label", board.facets.label, filters.label, link) }}
     {{ facet_list("People", "author", board.facets.author, filters.author, link) }}
+    {{ facet_list("Labels", "label", board.facets.label, filters.label, link) }}
+    {# The type of change each title starts with, as a conventional commit's does: "feat:", "fix:" and the rest. #}
+    {{ facet_list("Types", "type", board.facets.type, filters.kind, link) }}
 
     <p class="keys-hint"><button type="button" class="quiet" data-keys title="Or press ?">Keyboard shortcuts</button></p>
   </nav>
