@@ -901,16 +901,46 @@ a.history-title:hover { text-decoration: underline; }
 .notes-ref { font-size: 1rem; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
 .notes-state { flex: none; color: var(--ink-3); font-size: 0.93rem; }
 .notes-state.is-bad { color: var(--red); }
-.notes-text {
-  flex: 1; min-height: 8rem; width: 100%; resize: none;
-  padding: 0.75rem 0.9rem;
-  background: var(--surface); color: var(--ink);
-  border: 1px solid var(--rule); border-radius: 6px;
+.notes-field { position: relative; flex: 1; min-height: 8rem; }
+/* The box you type in, and the copy of its text behind it in color, are laid out alike to the pixel: the same
+   place, font, padding, border and wrapping, and room kept for a scroll bar in both, whether one shows or not.
+   Anything that set them apart would put the colored words out of step with where you type. */
+.notes-text, .notes-paint {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  padding: 0.75rem 0.9rem; border: 1px solid transparent; border-radius: 6px;
   font: 0.95rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4;
+  letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+  overflow-y: auto; scrollbar-gutter: stable;
 }
+.notes-text { resize: none; background: var(--surface); color: var(--ink); border-color: var(--rule); }
 .notes-text::placeholder { color: var(--ink-3); }
 /* A box you type in always shows that it has the keyboard: its border, not a ring around the page's edge. */
 .notes-text:focus-visible { outline: none; border-color: var(--iris); box-shadow: 0 0 0 1px var(--iris); }
+/* The copy is drawn by the page's script, which marks the field once it has: until then the box shows its own text. */
+.notes-paint { overflow: hidden; pointer-events: none; color: var(--ink); background: var(--surface); visibility: hidden; }
+.notes-field.is-painted .notes-paint { visibility: visible; }
+.notes-field.is-painted .notes-text { background: transparent; color: transparent; caret-color: var(--ink); }
+.notes-field.is-painted .notes-text::selection { color: transparent; background: color-mix(in srgb, var(--iris) 30%, transparent); }
+/* Where the system sets every color, the box's text cannot be see-through: it shows its own, and the copy goes. */
+@media (forced-colors: active) {
+  .notes-field.is-painted .notes-paint { visibility: hidden; }
+  .notes-field.is-painted .notes-text { color: CanvasText; background: Canvas; }
+}
+/* Markdown's parts, in the copy. Only color and lines drawn over or through the words, never anything that
+   changes how wide a character is or where it sits: weight, slant, size, spacing, padding or borders. A heading
+   or strong words are made heavier with a shadow, which takes no room. */
+.md-mark { color: var(--ink-3); }
+.md-heading { color: var(--iris); text-shadow: 0.35px 0 currentColor; }
+.md-strong { text-shadow: 0.35px 0 currentColor; }
+.md-em { color: var(--ink-2); }
+.md-strike { color: var(--ink-3); text-decoration: line-through; }
+.md-code { color: var(--green); background: color-mix(in srgb, var(--green) 11%, transparent); border-radius: 3px; }
+.md-block { color: var(--green); }
+.md-quote { color: var(--ink-2); }
+.md-link { color: var(--purple); }
+.md-url { color: var(--purple); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
+.md-ref { color: var(--amber); }
+.md-done { color: var(--green); }
 .notes-where { overflow-wrap: anywhere; }
 .notes-changed {
   padding: 0.6rem 0.8rem; color: var(--ink);

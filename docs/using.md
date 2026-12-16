@@ -186,7 +186,13 @@ GitHub as its whole page, so that rule does not apply.
 
 A pull request's **Notes** panel is a box for whatever you want to remember as you review it:
 questions for the author, things to check, a comment half worded. Plain text or Markdown, as
-you like: it is kept as you typed it, not drawn as Markdown.
+you like: it is kept as you typed it.
+
+- **Markdown is colored as you type**, not drawn: headings, code and code blocks, links and
+  web addresses, quotes, list markers and ticked `- [x]` boxes, and the `@names` and `#123`
+  references a review is full of. The marks themselves (`#`, `**`, `>`) are dimmed. Only
+  colors change, never a character's size or place, so what you see is exactly what is in
+  the file. Code in a block is one color, whatever its language.
 
 - **It saves as you type**, a moment after you stop, and again whenever you click away or
   switch to another tab or pull request. Ctrl+S saves at once. The line over the box says

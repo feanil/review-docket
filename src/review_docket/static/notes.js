@@ -110,6 +110,131 @@
     }
   };
 
+  // ------------------------------------------------- Markdown, in color
+
+  // The box's own text is see-through. Behind it is the same text drawn again, with Markdown's parts in color.
+  // Only colors and lines that take no room tell them apart (see app.css): anything that changed how wide a
+  // character is would put the colored words out of step with where you type. The copy is built of text
+  // nodes, never markup, so nothing typed can become part of the page.
+  const field = document.getElementById("notes-field");
+  const paint = document.getElementById("notes-paint");
+  // The parts of a line, outside code blocks, in the order they are looked for where two could start at once.
+  const INLINE = new RegExp([
+    /(?<code>`[^`\n]+`)/,
+    /(?<link>\[[^\]\n]+\]\([^)\s]+\))/,
+    /(?<url>\bhttps?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])/,
+    /(?<strong>\*\*[^*\n]+\*\*|(?<![\w_])__[^_\n]+__(?![\w_]))/,
+    /(?<strike>~~[^~\n]+~~)/,
+    /(?<em>(?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*])|(?<![\w_])_[^_\s](?:[^_\n]*[^_\s])?_(?![\w_]))/,
+    // @someone or @org/team, and #123 or owner/repo#123: who and what a review is about.
+    /(?<ref>(?<![\w@#/.-])(?:@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9._-]+)?|(?:[\w.-]+\/[\w.-]+)?#\d+\b))/,
+  ].map((part) => part.source).join("|"), "g");
+  const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+  const HEADING = /^( {0,3}#{1,6})((?:[ \t].*)?)$/;
+  const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+  const QUOTE = /^((?:[ \t]*>[ \t]?)+)(.*)$/;
+  const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(?:(\[[ xX]\])(?=[ \t]|$))?(.*)$/;
+
+  function span(kind, ...parts) {
+    const made = document.createElement("span");
+    made.className = kind;
+    made.append(...parts.filter((part) => part !== ""));
+    return made;
+  }
+
+  // A line's words, with each part found in them in its color.
+  function words(text) {
+    const parts = [];
+    let at = 0;
+    for (const found of text.matchAll(INLINE)) {
+      parts.push(text.slice(at, found.index), part(found));
+      at = found.index + found[0].length;
+    }
+    parts.push(text.slice(at));
+    return parts.filter((piece) => piece !== "");
+  }
+
+  function part(found) {
+    const [whole] = found;
+    const { code, link, url, strong, strike, em } = found.groups;
+    if (code || url) return span(code ? "md-code" : "md-url", whole);
+    if (link) {
+      const [, label, target] = whole.match(/^\[(.*)\]\((.*)\)$/);
+      return span("md-link", span("md-mark", "["), label, span("md-mark", "]("), span("md-url", target), span("md-mark", ")"));
+    }
+    const edge = strong || strike ? 2 : em ? 1 : 0;
+    if (!edge) return span("md-ref", whole);
+    const kind = strong ? "md-strong" : strike ? "md-strike" : "md-em";
+    return span(kind, span("md-mark", whole.slice(0, edge)), whole.slice(edge, -edge), span("md-mark", whole.slice(-edge)));
+  }
+
+  // The whole of the notes, line by line, as the copy behind the box.
+  function painted(text) {
+    const drawn = document.createDocumentFragment();
+    let fence = null;          // the run of backticks or tildes that opened the code block we are in
+    text.split("\n").forEach((line, index) => {
+      if (index) drawn.append("\n");
+      const marks = line.match(FENCE);
+      if (fence) {
+        drawn.append(span("md-block", line));
+        if (marks && marks[1][0] === fence[0] && marks[1].length >= fence.length && !marks[2].trim()) fence = null;
+        return;
+      }
+      if (marks && !(marks[1][0] === "`" && marks[2].includes("`"))) {
+        fence = marks[1];
+        drawn.append(span("md-block", line));
+        return;
+      }
+      const heading = line.match(HEADING);
+      if (heading) {
+        drawn.append(span("md-mark", heading[1]), span("md-heading", heading[2]));
+        return;
+      }
+      if (RULE.test(line)) {
+        drawn.append(span("md-mark", line));
+        return;
+      }
+      const quote = line.match(QUOTE);
+      if (quote) {
+        drawn.append(span("md-mark", quote[1]), span("md-quote", ...words(quote[2])));
+        return;
+      }
+      const item = line.match(ITEM);
+      if (item) {
+        const [, indent, bullet, gap, box, rest] = item;
+        drawn.append(indent, span("md-mark", bullet), gap);
+        if (box) drawn.append(span(/x/i.test(box) ? "md-done" : "md-mark", box));
+        drawn.append(...words(rest));
+        return;
+      }
+      drawn.append(...words(line));
+    });
+    return drawn;
+  }
+
+  // Draw the copy now. A last line break needs something after it, or the copy is a line shorter than the box.
+  function paintNow() {
+    const text = box.value;
+    paint.replaceChildren(painted(text.endsWith("\n") ? `${text} ` : text));
+    follow();
+  }
+
+  // Draw it before the next frame: typing faster than that draws it once.
+  let paintQueued = false;
+  function repaint() {
+    if (paintQueued) return;
+    paintQueued = true;
+    requestAnimationFrame(() => {
+      paintQueued = false;
+      paintNow();
+    });
+  }
+
+  function follow() {
+    paint.scrollTop = box.scrollTop;
+    paint.scrollLeft = box.scrollLeft;
+  }
+
   // ------------------------------------------- changed somewhere else
 
   function changedElsewhere(now) {
@@ -147,6 +272,7 @@
     version = fresh.version;
     box.setSelectionRange(Math.min(start, box.value.length), Math.min(end, box.value.length));
     box.scrollTop = top;
+    paintNow();
   }
 
   document.getElementById("notes-keep").addEventListener("click", () => {
@@ -190,10 +316,13 @@
   // ------------------------------------------------------------ events
 
   box.addEventListener("input", () => {
+    repaint();
     if (stuck) return;
     show("Saving…");
     soon();
   });
+  box.addEventListener("scroll", follow);
+  new ResizeObserver(follow).observe(box);       // a narrower box wraps both alike, but can scroll it
   box.addEventListener("blur", () => save());
   box.addEventListener("focus", lookAgain);
   box.addEventListener("keydown", (event) => {
@@ -211,8 +340,11 @@
     if (stuck && unsaved()) event.preventDefault();      // what you typed was not saved: the browser asks first
   });
 
-  // Ready to write in, at the end, where new notes usually go.
+  // Ready to write in, at the end, where new notes usually go, with the copy drawn behind it.
+  paintNow();
+  field.classList.add("is-painted");
   box.focus({ preventScroll: true });
   box.setSelectionRange(box.value.length, box.value.length);
   box.scrollTop = box.scrollHeight;
+  follow();
 })();

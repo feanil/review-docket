@@ -28,7 +28,8 @@ def test_every_function_the_script_calls_is_defined_in_it():
     """An edit once deleted the functions that follow a sync, and nothing noticed until the page was used."""
     assert calls_not_defined(SCRIPT) == set()
     assert calls_not_defined(PANEL_SCRIPT) == set()
-    assert calls_not_defined(NOTES_SCRIPT) == {"confirm"}          # the browser's own question, asked before losing words
+    # The browser's own question, asked before losing words, and its next frame, which the notes' colors wait for.
+    assert calls_not_defined(NOTES_SCRIPT) == {"confirm", "requestAnimationFrame"}
 
 
 PANEL_SCRIPT = (STATIC / "claude-panel.js").read_text()
@@ -408,3 +409,50 @@ def test_a_save_says_what_it_was_written_over_and_stops_when_the_notes_changed_e
     load = NOTES_SCRIPT.split('getElementById("notes-load").addEventListener("click"')[1].split("\n  });\n")[0]
     assert load.index("navigator.clipboard.writeText(box.value)") < load.index("take(fresh)")
     assert "confirm(" in load
+
+
+STYLES = (STATIC / "app.css").read_text()
+
+
+def rules(selector_start: str) -> dict[str, str]:
+    """The stylesheet's rules whose selectors start with `selector_start`, by selector."""
+    return {
+        selector.strip(): body
+        for selector, body in re.findall(r"(?m)^([^\s/@{}][^{}]*)\{([^{}]*)\}", STYLES)
+        if selector.strip().startswith(selector_start)
+    }
+
+
+def rule(selector: str) -> str:
+    """The body of the stylesheet's rule for exactly `selector`, or nothing."""
+    return rules(selector).get(selector, "")
+
+
+def test_the_notes_are_colored_by_a_copy_behind_the_box_made_of_text_alone():
+    assert "innerHTML" not in NOTES_SCRIPT and "insertAdjacentHTML" not in NOTES_SCRIPT     # nothing typed becomes markup
+    assert "made.append(" in NOTES_SCRIPT and "paint.replaceChildren(" in NOTES_SCRIPT
+    # The box's own text goes see-through only once the copy is drawn: without the script, it shows as it is.
+    start = NOTES_SCRIPT.split("// Ready to write in")[1]
+    assert start.index("paintNow();") < start.index('field.classList.add("is-painted");')
+    assert rule(".notes-text") and "transparent" not in rule(".notes-text")
+    assert "color: transparent" in rule(".notes-field.is-painted .notes-text")
+    # Typing, scrolling and notes loaded from the file all redraw it, or keep it in step.
+    assert 'box.addEventListener("scroll", follow);' in NOTES_SCRIPT
+    events = NOTES_SCRIPT.split("// ------------------------------------------------------------ events")[1]
+    assert "repaint();" in events.split('box.addEventListener("input"')[1].split("});")[0]
+    assert "paintNow();" in NOTES_SCRIPT.split("function take(fresh) {")[1].split("\n  }\n")[0]
+
+
+def test_the_box_and_its_copy_are_laid_out_alike_and_the_colors_take_no_room():
+    shared = rule(".notes-text, .notes-paint")
+    for setting in ("position: absolute", "padding:", "border:", "font:", "tab-size:", "white-space: pre-wrap",
+                    "overflow-wrap:", "scrollbar-gutter: stable", "letter-spacing:"):
+        assert setting in shared, setting
+    for selector in ('.notes-text', '.notes-paint', '.notes-field.is-painted .notes-text'):
+        for setting in ("padding", "border-width", "font", "white-space", "letter-spacing"):
+            assert f"{setting}:" not in rule(selector), (selector, setting)
+    colors = rules(".md-")
+    assert {".md-heading", ".md-code", ".md-url", ".md-ref", ".md-mark"} <= set(colors)
+    for selector, body in colors.items():
+        for setting in ("font", "padding", "margin", "border:", "border-width", "letter-spacing", "word-spacing", "display"):
+            assert f"{setting}" not in body.replace("border-radius", ""), (selector, setting)

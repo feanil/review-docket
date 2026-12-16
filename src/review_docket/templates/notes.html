@@ -23,9 +23,14 @@
     </p>
   </div>
   <label class="visually-hidden" for="notes-text">Your notes on {{ ref }}</label>
-  {# The line break after the opening tag is the one a browser drops, so notes that start with one keep it. #}
-  <textarea id="notes-text" class="notes-text" placeholder="Jot down whatever you want to remember about this pull request. Markdown or plain text: it is saved as you type." autocomplete="off">
+  {# The page's script draws the notes again behind the box, with Markdown's parts in color, and makes the box's
+     own text see-through over them. Without the script, the box shows its text as it is. #}
+  <div class="notes-field" id="notes-field">
+    <pre class="notes-paint" id="notes-paint" aria-hidden="true"></pre>
+    {# The line break after the opening tag is the one a browser drops, so notes that start with one keep it. #}
+    <textarea id="notes-text" class="notes-text" placeholder="Jot down whatever you want to remember about this pull request. Markdown or plain text: it is saved as you type." autocomplete="off">
 {{ notes.text }}</textarea>
+  </div>
   <p class="notes-where fine">Kept in <code>{{ where }}</code></p>
   {% else %}
   <p>Notes on a sensitive pull request are hidden while sensitive pull requests are masked.</p>
