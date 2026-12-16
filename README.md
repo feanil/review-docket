@@ -117,8 +117,9 @@ redraws the list only when a sync or a reading brings something new, or when you
 it, and otherwise at most every ten minutes to bring its ages up to date. So a short
 `sync_minutes` does not keep moving the list under you. In the desktop window, a pull
 request you review, comment on or merge in its GitHub panel is fetched again on its own a
-few seconds later. Opening the desktop window stops a `serve` on the same port, since the
-window runs its own.
+few seconds later. Only one Review Docket serves over a data folder at a time: opening the
+desktop window stops a `serve` over the same data, since the window runs its own, and a
+second `serve` says which one is serving and stops.
 
 ## Documentation
 

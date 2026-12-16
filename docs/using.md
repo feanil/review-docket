@@ -155,11 +155,13 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   in a later pass. Claude sessions carry on: a review whose first pass is still running, and
   a session in a terminal, mid-turn or waiting for you. The window takes them up again the
   next time it opens.
-- **It takes over from `serve`.** A Review Docket already serving on the window's port, such
-  as a `review-docket serve` left running, is asked to stop, and the window serves in its
-  place. Two servers over the same data would each sync, have Claude read, and watch the
-  reviews. If the one on the port cannot be asked (a Review Docket from before this was
-  added), or something else has the port, the window says so and does not open.
+- **It takes over from `serve`.** A `review-docket serve` left running over the same data,
+  on the window's port or any other, is asked to stop, and the window serves in its place.
+  Two servers over the same data would each sync, have Claude read, and watch the reviews,
+  and two a version apart would each take the other's readings for out of date and have
+  Claude read every pull request again on every sync. If the one serving cannot be asked
+  (a Review Docket from before this was added), or something else has the port, the window
+  says so and does not open.
 - **No white flash.** A panel that has not drawn its page yet is the colour that page is
   about to be (dark when your desktop is dark), and a thin line under the GitHub strip
   fills as its page loads.
@@ -218,7 +220,9 @@ you like: it is kept as you typed it.
 
 ## In a browser
 
-`review-docket serve` is the same list as a web page. A browser has no panels to put beside
+`review-docket serve` is the same list as a web page. Only one Review Docket serves over a
+data folder at a time: a second `serve` over the same one says which is already serving and
+stops. A browser has no panels to put beside
 it, so the views arrive differently. A row's title opens its details in a panel over
 the list. Each row has a **GitHub** link, and every GitHub link loads into one separate
 window, which opens to the right of the list and is reused from one pull request to the

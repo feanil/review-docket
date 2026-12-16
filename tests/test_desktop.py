@@ -2510,6 +2510,82 @@ def test_only_one_window_may_hold_the_browser_profile(tmp_path, fake_window, mon
     again.close()
 
 
+# --------------------------------------------- one server for each data folder
+
+
+def test_only_one_server_may_use_a_data_folder(tmp_path):
+    """Two would each sync and have Claude read, and a pair a prompt version apart read everything, every sync."""
+    config = parse_config({}, base_dir=tmp_path)
+    first = cli.hold_data_lock(config, 8643)
+    with pytest.raises(cli.DataInUse) as caught:
+        cli.hold_data_lock(config, 8642)
+    assert caught.value.port == 8643                      # where the holder serves, for the window to ask it to stop
+    assert "already using" in str(caught.value) and "http://127.0.0.1:8643" in str(caught.value)
+
+    first.close()                                   # the first server has gone
+    again = cli.hold_data_lock(config, 8642)
+    again.close()
+    # Another configuration's data folder is another matter.
+    other = cli.hold_data_lock(parse_config({"paths": {"data_dir": "other", "state_dir": "state"}}, base_dir=tmp_path), 1)
+    other.close()
+
+
+def test_a_second_serve_over_the_same_data_will_not_start(tmp_path, monkeypatch, capsys):
+    config = parse_config({}, base_dir=tmp_path)
+    held = cli.hold_data_lock(config, 8642)
+    monkeypatch.setattr("review_docket.web.create_app", lambda *args, **kwargs: pytest.fail("it must not serve"))
+    try:
+        assert cli.run_serve(config, port=free_port(), background_sync=True) == 1
+    finally:
+        held.close()
+    said = capsys.readouterr().err
+    assert "Another Review Docket is already using" in said and "http://127.0.0.1:8642" in said
+
+
+def test_the_window_asks_a_serve_on_another_port_to_make_way(tmp_path, monkeypatch, fake_window, standalone):
+    """A preview server left running on 8643 kept the data folder while the window served on 8642."""
+    config = parse_config({}, base_dir=tmp_path)
+    elsewhere = standalone()
+    held = cli.hold_data_lock(config, elsewhere)
+    asked = []
+
+    def stops(port, wait=20.0):
+        asked.append(port)
+        held.close()                                # as the serve lets go when it ends
+        return None
+
+    started = []
+    monkeypatch.setattr(cli, "ask_to_quit", stops)
+    monkeypatch.setattr(cli, "serve_in_background", fake_server(started))
+    port = free_port()
+    assert cli.run_app(config, port=port, background_sync=True) == 0
+    assert asked == [elsewhere] and [server.port for server in started] == [port]
+    assert fake_window.complaints == []
+
+
+def test_the_window_will_not_open_over_data_it_cannot_have(tmp_path, monkeypatch, fake_window):
+    config = parse_config({}, base_dir=tmp_path)
+    monkeypatch.setattr(cli, "serve_in_background", lambda *args: pytest.fail("it must not start a second server"))
+    held = cli.hold_data_lock(config, free_port())          # nothing answers there to be asked to stop
+    try:
+        assert cli.run_app(config, port=free_port(), background_sync=True) == 1
+    finally:
+        held.close()
+    assert fake_window == [] and "already using" in fake_window.complaints[0]
+
+
+def test_a_self_check_asks_no_server_to_make_way_for_it(tmp_path, monkeypatch, fake_window, standalone, capsys):
+    config = parse_config({}, base_dir=tmp_path)
+    held = cli.hold_data_lock(config, standalone())
+    monkeypatch.setattr(cli, "ask_to_quit", lambda *args, **kwargs: pytest.fail("a check must stop nothing"))
+    monkeypatch.setattr(cli, "serve_in_background", lambda *args: pytest.fail("it must not start a second server"))
+    try:
+        assert cli.run_app(config, port=free_port(), background_sync=True, check=str(tmp_path / "window.png")) == 1
+    finally:
+        held.close()
+    assert fake_window == [] and "already using" in capsys.readouterr().err
+
+
 @needs_qt
 def test_an_empty_view_is_the_colour_its_page_will_be_not_white(qt, tmp_path, monkeypatch):
     from review_docket import desktop

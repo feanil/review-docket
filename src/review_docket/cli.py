@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sqlite3
 import sys
@@ -25,6 +26,8 @@ from .sync import Syncer
 from .views import GROUPINGS, ROLES, Filters, PrView, build_board, build_detail, short_age
 
 TITLE_WIDTH = 64
+SERVER_LOCK = "server.lock"     # in data_dir: held by the one process that serves the app over it
+LOCK_WAIT = 20.0                # how long to wait for a server asked to stop to let go of it
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -194,16 +197,24 @@ def run_serve(config: Config, *, port: int | None, background_sync: bool) -> int
 
     port = port or config.server.port
     server = None
+    try:
+        lock = hold_data_lock(config, port)
+    except DataInUse as held:
+        print(f"error: {held}", file=sys.stderr)
+        return 1
 
     def make_way() -> None:
         print("The desktop window is opening and runs a server of its own, so this one is stopping.", file=sys.stderr)
         server.should_exit = True
 
     print(f"Serving on http://127.0.0.1:{port}  (Ctrl+C to stop)")
-    # Loopback only: the cache can hold sensitive pull requests.
-    app = create_app(config, background_sync=background_sync, on_quit=make_way)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=5))
-    server.run()
+    try:
+        # Loopback only: the cache can hold sensitive pull requests.
+        app = create_app(config, background_sync=background_sync, on_quit=make_way)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=5))
+        server.run()
+    finally:
+        lock.close()
     return 0
 
 
@@ -406,7 +417,12 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
         print(f"The Review Docket that was serving at {base} has stopped. The window runs its own now.")
     elif already == "other":
         return _cannot_open(desktop, f"Something else is using port {port}. Stop it, or choose another port with --port.", check)
+    lock = None
     if not joined:
+        # One asked to stop just now lets go of the data folder as it ends, a moment after its port.
+        lock, problem = claim_data_for_window(config, port, check=bool(check), wait=LOCK_WAIT if already else 0.0)
+        if problem:
+            return _cannot_open(desktop, problem, check)
         server = serve_in_background(config, port, background_sync)
     try:
         return desktop.run(
@@ -416,6 +432,8 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
     finally:
         if server is not None:
             server.stop()
+        if lock is not None:
+            lock.close()
 
 
 def _cannot_open(desktop, problem: str, check: str | None) -> int:
@@ -466,6 +484,81 @@ def hold_window_lock(config: Config):
         handle.close()
         return False
     return handle
+
+
+class DataInUse(Exception):
+    """Another process serves the app over this data folder. `port` is where it said it serves, if it said."""
+
+    def __init__(self, data_dir: Path, port: int | None) -> None:
+        self.port = port
+        where = f", serving at http://127.0.0.1:{port}" if port else ""
+        super().__init__(
+            f"Another Review Docket is already using {data_dir}{where}. Two would each sync with GitHub and have "
+            "Claude read the same pull requests, and one a version apart takes the other's readings for out of date "
+            "and reads them all again. Stop that one first, or give this one a data folder of its own with --config."
+        )
+
+
+def hold_data_lock(config: Config, port: int, wait: float = 0.0):
+    """Claim the data folder for this process's server, and write down the port it serves on, for the desktop window
+    to find. Returns the lock to keep hold of, which lasts as long as the file stays open. Raises DataInUse if another
+    process has it after `wait` seconds.
+
+    Two servers over the same data would each sync, have Claude read and watch the reviews. A preview server left
+    running from before a change to Claude's prompt once read every pull request again on every sync, all afternoon,
+    because the window's server, with the new prompt, wrote readings that the preview took for stale, and back.
+    """
+    import fcntl
+
+    path = config.data_dir / SERVER_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+", encoding="utf-8")       # not "w": that would wipe the port the holder wrote down
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                handle.seek(0)
+                said = handle.read()
+                handle.close()
+                raise DataInUse(config.data_dir, _port_in(said)) from None
+            time.sleep(0.1)
+    handle.seek(0)
+    handle.truncate()
+    handle.write(json.dumps({"port": port, "pid": os.getpid()}))
+    handle.flush()
+    return handle
+
+
+def _port_in(text: str) -> int | None:
+    try:
+        port = json.loads(text).get("port")
+    except (ValueError, AttributeError):
+        return None
+    return port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None
+
+
+def claim_data_for_window(config: Config, port: int, *, check: bool, wait: float = 0.0):
+    """Claim the data folder for the window's own server. Returns the lock and None, or None and why it cannot be had.
+
+    A `review-docket serve` that has it is asked to make way, on whatever port it serves, as one on the window's own
+    port is. A self-check asks nothing of anyone: it must never stop the app someone is using.
+    """
+    try:
+        return hold_data_lock(config, port, wait), None
+    except DataInUse as held:
+        if check or held.port is None or held.port == port or who_is_serving(held.port) != "docket":
+            return None, str(held)
+        problem = ask_to_quit(held.port)
+        if problem:
+            return None, problem
+        print(f"The Review Docket that was serving at http://127.0.0.1:{held.port} has stopped. The window runs its own now.")
+    try:
+        return hold_data_lock(config, port, LOCK_WAIT), None
+    except DataInUse as held:
+        return None, str(held)
 
 
 def who_is_serving(port: int) -> str | None:
