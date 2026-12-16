@@ -456,3 +456,14 @@ def test_the_box_and_its_copy_are_laid_out_alike_and_the_colors_take_no_room():
     for selector, body in colors.items():
         for setting in ("font", "padding", "margin", "border:", "border-width", "letter-spacing", "word-spacing", "display"):
             assert f"{setting}" not in body.replace("border-radius", ""), (selector, setting)
+
+
+def test_quotes_on_the_details_wrap_at_the_width_of_the_words_around_them():
+    """A quote with a long address once spread every quote in its list past the box, and the page with it.
+
+    Both lists are grids, whose column grows to the longest word in it. Only `anywhere` breaks such a word when
+    the column is sized: `break-word` breaks it only once the column has grown.
+    """
+    for selector in (".evidence", ".reading"):
+        assert "display: grid" in rule(selector), selector
+        assert "overflow-wrap: anywhere" in rule(selector), selector

@@ -532,9 +532,11 @@ button[disabled] { opacity: 0.55; cursor: progress; }
 .standing { margin-top: 1rem; padding: 0.8rem 0 0.9rem; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
 .standing-lane { display: flex; align-items: center; gap: 0.55rem; font-weight: 700; font-size: 1.1rem; }
 .standing-reason { margin-top: 0.2rem; max-width: 70ch; }
-.evidence { margin: 0.45rem 0 0; padding-left: 1.1rem; color: var(--ink-2); display: grid; gap: 0.2rem; max-width: 70ch; }
+/* Quotes and Claude's reasons can hold a long address with nowhere to break. A grid's column grows to the longest
+   word it holds, and every line in it with the column, so these break such a word at the edge instead. */
+.evidence { margin: 0.45rem 0 0; padding-left: 1.1rem; color: var(--ink-2); display: grid; gap: 0.2rem; max-width: 70ch; overflow-wrap: anywhere; }
 .standing-notes { margin-top: 0.5rem; display: flex; gap: 0.4rem; flex-wrap: wrap; }
-.reading { margin-top: 0.8rem; padding: 0.1rem 0 0.2rem 0.8rem; border-left: 2px dotted var(--ink-3); display: grid; gap: 0.3rem; max-width: 72ch; }
+.reading { margin-top: 0.8rem; padding: 0.1rem 0 0.2rem 0.8rem; border-left: 2px dotted var(--ink-3); display: grid; gap: 0.3rem; max-width: 72ch; overflow-wrap: anywhere; }
 .reading h2 { font-size: 0.93rem; font-weight: 700; margin: 0; color: var(--ink-2); }
 .reading .evidence { margin: 0; }
 .reading .fine { margin-top: 0; }
