@@ -4,8 +4,8 @@
     {
       "name": "review-docket",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "review-docket", "serve", "--port", "8642"],
-      "port": 8642
+      "runtimeArgs": ["run", "python", "-m", "tests.demo_server", "--port", "8651"],
+      "port": 8651
     }
   ]
 }

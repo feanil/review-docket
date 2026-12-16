@@ -1,0 +1,165 @@
+"""Serve Review Docket over made-up pull requests, for trying a change in a browser.
+
+    uv run python -m tests.demo_server [--port 8651] [--home FOLDER]
+
+Everything it reads and writes is in a folder of its own: a new temporary one each time,
+removed when it stops, or --home to keep one between runs. It never reads your
+configuration, never calls GitHub, and never runs Claude: readings and review sessions are
+both off. So it is safe to leave running. `review-docket serve` is
+not: it uses your own data, syncs with GitHub and has Claude read in the background, and
+two of those over one data folder fight (see cli.hold_data_lock). .claude/launch.json
+starts this one for previews.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DEMO_PORT = 8651
+CORE = "openedx/openedx-core"
+PLATFORM = "openedx/openedx-platform"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tests.demo_server", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT") or DEMO_PORT))
+    parser.add_argument("--home", type=Path, help="keep the demo's files here between runs (default: a new temporary folder)")
+    args = parser.parse_args(argv)
+    home = (args.home or Path(tempfile.mkdtemp(prefix="review-docket-demo-"))).resolve()
+    try:
+        return serve(home, args.port)
+    finally:
+        if args.home is None:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def serve(home: Path, port: int) -> int:
+    home.mkdir(parents=True, exist_ok=True)
+    # Before anything looks for a configuration or a data folder: nothing of yours is read or written.
+    os.environ["XDG_CONFIG_HOME"] = str(home / "xdg-config")
+    os.environ["XDG_DATA_HOME"] = str(home / "xdg-data")
+    os.environ.pop("REVIEW_DOCKET_CONFIG", None)
+
+    from review_docket import cli
+    from review_docket.config import parse_config
+
+    config = parse_config(
+        {
+            "paths": {"data_dir": "data", "state_dir": "state"},
+            "server": {"sync_minutes": 0},       # and no [sessions] notes_dir: a review would run Claude for real
+            "ai": {"enabled": False},
+        },
+        base_dir=home,
+    )
+    if not config.cache_db_path.exists():
+        seed(config)
+    print(f"Demo data in {home}")
+    return cli.run_serve(config, port=port, background_sync=False)
+
+
+def seed(config, now: datetime | None = None) -> None:
+    """Fill the demo's cache with a sync of made-up pull requests, one or more in each lane."""
+    from review_docket import db
+    from review_docket.sync import Syncer
+
+    from .fakes import FakeGitHub, pr_node
+
+    now = now or datetime.now(timezone.utc)
+
+    def ago(days: float = 0, hours: float = 0) -> str:
+        return (now - timedelta(days=days, hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    me = {"__typename": "User", "login": "me"}
+    github = FakeGitHub(viewer="me")
+    github.add_pr(
+        pr_node("D1", CORE, 101, title="feat: add a cache for content libraries", author={"login": "alice"},
+                createdAt=ago(1), updatedAt=ago(1), reviewRequests={"nodes": [{"requestedReviewer": me}]},
+                body="Adds a small cache in front of the library lookups.\n\nCloses #90."),
+        "review-requested:@me",
+    )
+    github.add_pr(
+        pr_node(
+            "D2", CORE, 102, title="fix: parse dates in the importer", author={"login": "bob"},
+            createdAt=ago(6), updatedAt=ago(hours=3),
+            viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": ago(4), "reviewCommit": {"oid": "old"}},
+            latestOpinionatedReviews={"nodes": [{"author": me, "reviewState": "CHANGES_REQUESTED", "submittedAt": ago(4)}]},
+            timelineItems={"totalCount": 3, "nodes": [
+                _review("E1", "me", ago(4), "CHANGES_REQUESTED", "A few things inline."),
+                _commit("E2", ago(hours=5), "Use the tokenizer", "bob"),
+                _comment("E3", "bob", ago(hours=3), "Addressed everything, ready for another look."),
+            ]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node(
+            "D3", PLATFORM, 2001, title="refactor: move grading signals into their own app", author={"login": "carol"},
+            createdAt=ago(9), updatedAt=ago(2),
+            # Reviewed at the head commit: nothing pushed since, so it is the author's turn.
+            viewerLatestReview={"reviewState": "CHANGES_REQUESTED", "submittedAt": ago(2), "reviewCommit": {"oid": "sha-2001"}},
+            latestOpinionatedReviews={"nodes": [{"author": me, "reviewState": "CHANGES_REQUESTED", "submittedAt": ago(2)}]},
+            timelineItems={"totalCount": 1, "nodes": [_review("E4", "me", ago(2), "CHANGES_REQUESTED", "The tests need a look.")]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node(
+            "D7", PLATFORM, 2003, title="fix: keep the course outline in order after a move", author={"login": "frank"},
+            createdAt=ago(5), updatedAt=ago(1), reviewDecision="REVIEW_REQUIRED",       # the repository wants two approvals
+            viewerLatestReview={"reviewState": "APPROVED", "submittedAt": ago(1), "reviewCommit": {"oid": "sha-2003"}},
+            latestOpinionatedReviews={"nodes": [{"author": me, "reviewState": "APPROVED", "submittedAt": ago(1)}]},
+            timelineItems={"totalCount": 1, "nodes": [_review("E6", "me", ago(1), "APPROVED")]},
+        ),
+        "reviewed-by:@me",
+    )
+    github.add_pr(
+        pr_node(
+            "D4", CORE, 103, title="docs: explain how to run the importer", author={"login": "me"}, viewerDidAuthor=True,
+            createdAt=ago(3), updatedAt=ago(1), reviewDecision="APPROVED",
+            latestOpinionatedReviews={"nodes": [{"author": {"__typename": "User", "login": "dana"}, "reviewState": "APPROVED",
+                                                 "submittedAt": ago(1)}]},
+            timelineItems={"totalCount": 1, "nodes": [_review("E5", "dana", ago(1), "APPROVED", "Looks good.")]},
+        ),
+        "author:@me",
+    )
+    github.add_pr(
+        pr_node("D5", PLATFORM, 2002, title="feat: let staff export grades as CSV", author={"login": "erin"},
+                createdAt=ago(70), updatedAt=ago(45), reviewRequests={"nodes": [{"requestedReviewer": me}]}),
+        "review-requested:@me",
+    )
+    github.add_pr(
+        pr_node("D6", CORE, 104, title="chore: upgrade the test requirements", author={"login": "me"}, viewerDidAuthor=True,
+                isDraft=True, createdAt=ago(2), updatedAt=ago(hours=8)),
+        "author:@me",
+    )
+    conn = db.connect(config.cache_db_path)
+    try:
+        Syncer(config, conn, github).run()
+    finally:
+        conn.close()
+
+
+def _comment(event_id: str, who: str, at: str, body: str) -> dict:
+    return {"__typename": "IssueComment", "id": event_id, "author": {"__typename": "User", "login": who},
+            "createdAt": at, "url": f"https://github.com/{CORE}/pull/102#c-{event_id}", "body": body}
+
+
+def _review(event_id: str, who: str, at: str, state: str, body: str = "") -> dict:
+    return {"__typename": "PullRequestReview", "id": event_id, "author": {"__typename": "User", "login": who},
+            "reviewState": state, "submittedAt": at, "createdAt": at, "url": f"https://github.com/{CORE}/pull/102#r-{event_id}",
+            "body": body, "reviewCommit": {"oid": "old"}, "comments": {"totalCount": 0}}
+
+
+def _commit(event_id: str, at: str, message: str, who: str) -> dict:
+    return {"__typename": "PullRequestCommit", "id": event_id,
+            "prCommit": {"oid": event_id, "committedDate": at, "messageHeadline": message, "author": {"name": who, "user": {"login": who}}}}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

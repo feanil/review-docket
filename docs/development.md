@@ -5,6 +5,19 @@ uv run pytest
 uv run ruff check src tests icons
 ```
 
+To try a change in a browser, run the demo server, which `.claude/launch.json` starts for
+previews:
+
+```bash
+uv run python -m tests.demo_server --port 8651
+```
+
+It serves made-up pull requests, one or more in each lane, from a temporary folder of its
+own that it removes when it stops (`--home` keeps one). It never reads your configuration,
+calls GitHub or runs Claude. `review-docket serve` is not a stand-in for it: that uses your
+own data, syncs and has Claude read in the background, and holds your data folder, so it
+will not start while the desktop window is open.
+
 The tests point `XDG_CONFIG_HOME` and `XDG_DATA_HOME` at temporary folders
 (`tests/conftest.py`), so they never read your configuration or write to your data. The
 desktop window's tests are skipped unless the `desktop` extra is installed
