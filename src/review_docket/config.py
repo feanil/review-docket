@@ -130,6 +130,8 @@ class Profile:
     skills: tuple[str, ...] = ()
     allowed_tools: tuple[str, ...] = ()
     max_budget_usd: float | None = None
+    # More folders the session may work on, beside the pull request's checkout: given as files, as the checkout is.
+    add_dirs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,9 @@ class SessionsConfig:
     notes_dir: Path | None = None            # None: starting reviews is off until it is set
     sensitive_notes_dir: Path | None = None
     checkouts_dir: Path | None = None
+    # Repositories whose pull requests are checked out in a folder of their own, as (repository, folder) with the
+    # repository in lowercase. A pull request goes in <folder>/pr-<number>, in place of checkouts_dir/<repo>/pr-<number>.
+    checkouts_by_repo: tuple[tuple[str, Path], ...] = ()
     clone_url: str = "https://github.com/{repo}.git"
     default_profile: str = "review"
     max_running: int = 3
@@ -161,6 +166,11 @@ class SessionsConfig:
     def profile(self, name: str | None) -> Profile | None:
         wanted = name or self.default_profile
         return next((profile for profile in self.profiles if profile.name == wanted), None)
+
+    def checkouts_for(self, repo: str) -> Path | None:
+        """The folder this repository's pull requests are checked out in, if it has one of its own."""
+        wanted = repo.lower()
+        return next((folder for name, folder in self.checkouts_by_repo if name == wanted), None)
 
 
 @dataclass(frozen=True)
@@ -475,6 +485,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
             "notes_dir": str,
             "sensitive_notes_dir": str,
             "checkouts_dir": str,
+            "checkouts_by_repo": dict,
             "clone_url": str,
             "default_profile": str,
             "max_running": int,
@@ -501,6 +512,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         for shared, name in ((notes_dir, "notes_dir"), (state_dir, "state_dir")):
             if shared is not None and _is_within(checkouts_dir, shared):
                 raise ConfigError(f"[sessions] checkouts_dir must not be inside {name}")
+    checkouts_by_repo = _checkouts_by_repo(section.get("checkouts_by_repo", {}), base_dir, notes_dir, state_dir)
 
     clone_url = section.get("clone_url", SessionsConfig.clone_url)
     if "{repo}" not in clone_url:
@@ -515,7 +527,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
     for model in models:
         _check_model(model, "[sessions] models")
 
-    profiles = _profiles(raw)
+    profiles = _profiles(raw, base_dir)
     default_profile = section.get("default_profile") or profiles[0].name
     if default_profile not in {profile.name for profile in profiles}:
         raise ConfigError(f"[sessions] default_profile names {default_profile!r}, which is not a profile")
@@ -525,6 +537,7 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
         notes_dir=notes_dir,
         sensitive_notes_dir=sensitive_notes_dir,
         checkouts_dir=checkouts_dir,
+        checkouts_by_repo=checkouts_by_repo,
         clone_url=clone_url,
         default_profile=default_profile,
         max_running=section.get("max_running", SessionsConfig.max_running),
@@ -536,7 +549,32 @@ def _sessions(raw: dict, base_dir: Path, data_dir: Path, state_dir: Path) -> Ses
     )
 
 
-def _profiles(raw: dict) -> tuple[Profile, ...]:
+def _checkouts_by_repo(
+    table: dict, base_dir: Path, notes_dir: Path | None, state_dir: Path
+) -> tuple[tuple[str, Path], ...]:
+    """Read [sessions.checkouts_by_repo]: a folder for each repository whose pull requests are checked out apart."""
+    where = "[sessions.checkouts_by_repo]"
+    found: dict[str, Path] = {}
+    for repo, value in table.items():
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            raise ConfigError(f"{where} names repositories as 'owner/repo', not {repo!r}")
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"{where} gives {repo} a folder: a path, as a string")
+        if repo.lower() in found:
+            raise ConfigError(f"{where} names {repo} twice")
+        folder = _resolve(value, base_dir)
+        for shared, name in ((notes_dir, "notes_dir"), (state_dir, "state_dir")):
+            if shared is not None and _is_within(folder, shared):
+                raise ConfigError(f"{where} folder for {repo} must not be inside {name}")
+        # Each pull request is pr-<number> in its folder, so two repositories in one folder would collide.
+        other = next((name for name, taken in found.items() if taken == folder), None)
+        if other is not None:
+            raise ConfigError(f"{where} gives {other} and {repo} the same folder; each needs its own")
+        found[repo.lower()] = folder
+    return tuple(found.items())
+
+
+def _profiles(raw: dict, base_dir: Path) -> tuple[Profile, ...]:
     tables = raw.get("profiles", {})
     if not isinstance(tables, dict):
         raise ConfigError("[profiles] must be a table of tables, as in [profiles.review]")
@@ -551,6 +589,7 @@ def _profiles(raw: dict) -> tuple[Profile, ...]:
         "skills": list,
         "allowed_tools": list,
         "max_budget_usd": (int, float),
+        "add_dirs": list,
     }
     profiles = []
     for name in tables:
@@ -570,6 +609,8 @@ def _profiles(raw: dict) -> tuple[Profile, ...]:
         if not prompt.strip():
             raise ConfigError(f"[{where}] prompt must not be empty")
         _check_prompt(prompt, where)
+        if any(not folder.strip() for folder in values.get("add_dirs", ())):
+            raise ConfigError(f"[{where}] add_dirs must not name an empty path")
         profiles.append(
             Profile(
                 name=name,
@@ -581,6 +622,7 @@ def _profiles(raw: dict) -> tuple[Profile, ...]:
                 skills=tuple(values.get("skills", ())),
                 allowed_tools=tuple(values.get("allowed_tools", ())),
                 max_budget_usd=float(budget) if budget is not None else None,
+                add_dirs=tuple(dict.fromkeys(_resolve(folder, base_dir) for folder in values.get("add_dirs", ()))),
             )
         )
     return tuple(profiles)

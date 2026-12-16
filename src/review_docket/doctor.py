@@ -80,6 +80,8 @@ def diagnose(explicit: str | None = None, machine: Machine | None = None) -> lis
     if config is not None:
         findings += _folders(config)
     findings += _git(config, machine)
+    if config is not None:
+        findings += _repo_checkouts(config, machine)
     findings += _github(config, machine)
     findings += _claude(config, machine)
     findings.append(_desktop(machine))
@@ -163,6 +165,62 @@ def _folder(topic: str, path: Path, setting: str) -> Finding:
             f"Set {setting} to a folder you can write to.",
         )
     return Finding(OK, topic, f"{_shown(path)} (made when first needed)")
+
+
+def _repo_checkouts(config: Config, machine: Machine) -> list[Finding]:
+    """The folders that repositories' pull requests are checked out in apart from the rest.
+
+    Such a folder is often inside a clone of yours, where a development environment can
+    see it. Unless that clone ignores the folder, the pull requests' files show there as
+    untracked, ready to be committed into your own branch by mistake.
+    """
+    findings = []
+    git = machine.which("git")
+    for repo, folder in config.sessions.checkouts_by_repo:
+        setting = f'"{repo}" under [sessions.checkouts_by_repo]'
+        found = _folder("Checkouts", folder, setting)
+        if found.status != OK:
+            findings.append(Finding(found.status, found.topic, f"{repo}: {found.said}", found.fix))
+            continue
+        clone = _clone_around(machine, git, folder) if git else None
+        if clone is not None and not _ignores(machine, git, clone, folder / "pr-1"):
+            inside = folder.relative_to(clone).as_posix()
+            findings.append(Finding(
+                WARN, "Checkouts",
+                f"{repo}: {_shown(folder)} is inside your clone at {_shown(clone)}, which does not ignore it, so"
+                " pull requests checked out there would show in that clone as files of your own to commit.",
+                f"Add /{inside}/ to {_shown(clone / '.git' / 'info' / 'exclude')}.",
+            ))
+            continue
+        findings.append(Finding(OK, "Checkouts", f"{repo}: {found.said}"))
+    return findings
+
+
+def _clone_around(machine: Machine, git: str, folder: Path) -> Path | None:
+    """The top of the git working tree that `folder` is in, or would be in once made. None if it is in none."""
+    there = next((path for path in (folder, *folder.parents) if path.is_dir()), None)
+    if there is None:
+        return None
+    try:
+        done = machine.run([git, "-C", str(there), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    top = (done.stdout or "").strip()
+    if done.returncode != 0 or not top:
+        return None
+    # git names the top with symbolic links resolved; give it back as the configuration spells it.
+    return next((path for path in (there, *there.parents) if path.resolve() == Path(top).resolve()), None)
+
+
+def _ignores(machine: Machine, git: str, clone: Path, path: Path) -> bool:
+    """Whether the clone ignores `path`. When git cannot say, it is taken to, so as not to warn for nothing."""
+    try:
+        done = machine.run([git, "-C", str(clone), "check-ignore", "--quiet", "--", str(path)],
+                           capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return done.returncode != 1
 
 
 # ------------------------------------------------------------------ tools

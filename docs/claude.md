@@ -424,6 +424,71 @@ its model and effort. For one review with another model and effort, choose **Oth
 effort…** and then both of them: it is your default profile's review, its prompt, skills and
 permissions, with the model and effort you chose.
 
+### Using your own clones and development environment
+
+A review sees two folders: your notes folder, where it starts, and its pull request's
+checkout. Two settings let it see more:
+
+- **`add_dirs` on a profile** names more folders for its sessions to work on, such as the
+  one your clones are in. They are given the way the checkout is: Claude can read, change
+  and run what is in them, and Claude Code loads nothing from them, no skills, hooks or
+  settings. A terminal that carries the session on has them too, while they are there. A
+  review does not start if one of them is missing.
+- **`checkouts_by_repo` under `[sessions]`** gives a repository's checkouts a folder of their
+  own, with each pull request in `pr-<number>` inside it. Put it where a development
+  environment can see it. The checkout is still made from the app's own clone, and the
+  clone of yours that holds the folder is not touched. That clone must ignore the folder,
+  though, or the pull request's files show there as yours to commit. `review-docket doctor`
+  checks that it does.
+
+A pull request checked out before its repository had a folder of its own stays where it
+was, because git checks a branch out in one place at a time, and the session is told so.
+Delete the old checkout, and the next review makes a new one in the folder.
+
+For example, a Tutor development environment's LMS and CMS containers mount your
+openedx-platform clone at `/openedx/edx-platform`, and openedx-platform's `.gitignore`
+already ignores `.claude/`. With the clone in `~/src/edx-platform`:
+
+```toml
+[sessions]
+notes_dir = "~/reviews"
+checkouts_by_repo = { "openedx/openedx-platform" = "~/src/edx-platform/.claude/review-docket" }
+
+[profiles.tutor]
+label = "Review with Tutor"
+add_dirs = ["~/src"]
+allowed_tools = ["Bash(docker ps *)", "Bash(docker exec *)"]
+prompt = """..."""      # the default prompt, with the paragraph below added
+```
+
+```text
+A Tutor development environment is running here. Its LMS and CMS containers,
+tutor_dev-lms-1 and tutor_dev-cms-1, mount my openedx-platform clone at
+/openedx/edx-platform, so this pull request's code is at
+/openedx/edx-platform/.claude/review-docket/pr-{number} inside them. To try it
+against the courses loaded there, run it from that folder, as in
+docker exec -w /openedx/edx-platform/.claude/review-docket/pr-{number} tutor_dev-lms-1 ...:
+its tests, a Django shell, or Django's test Client with force_login, which sends
+requests through the pull request's views. The servers at local.openedx.io run my
+clone's code, not the pull request's. Do not run migrations: the database is the
+one I work with. Change nothing under ~/src but this checkout.
+```
+
+The default prompt is in [`config.example.toml`](../src/review_docket/config.example.toml).
+Each review then has a folder of its own in the containers, so reviews of different pull
+requests can use the environment at once. Some things to know about it:
+
+- **Choose it by hand, and only for code you would run yourself.** Do not make it the
+  default profile. Running a pull request in Tutor runs its author's code in containers that
+  can write to your clone, `.git/hooks` included, and a hook put there runs on your machine
+  the next time you use git in that clone.
+- **The running servers still run your clone.** Requests to the LMS and Studio at
+  `local.openedx.io` go through your clone's code. Django's test Client, run from the pull
+  request's folder, goes through the pull request's code, against the same courses.
+- **What the pull request needs installed is not installed.** One that changes requirements
+  or adds entry points, such as a new XBlock, needs those in the containers before its code
+  runs as it will once merged.
+
 ### Cost
 
 The first pass reports its exact cost when it ends, as Claude Code computes it. While it
@@ -455,8 +520,8 @@ that reaches that amount.
 - **Checkouts are never overwritten.** A checkout with uncommitted changes or commits of
   its own is left where it is, and the review is told so.
 - **Checkouts take space.** Each one is a full working tree (about 150 MB for
-  openedx-platform). Delete folders under `checkouts/` in `data_dir` when you are done with them;
-  they are made again when needed.
+  openedx-platform). Delete folders under `checkouts/` in `data_dir`, or in a repository's own
+  folder from `checkouts_by_repo`, when you are done with them; they are made again when needed.
 - **Sessions belong to one machine.** The notes folder can be shared between machines; the
   list of sessions cannot.
 - **Removing a session from the list** only forgets it here. The Claude session, its

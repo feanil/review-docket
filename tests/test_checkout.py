@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 
 import pytest
@@ -42,7 +43,7 @@ def upstream(tmp_path):
         git(work, "push", "--quiet", "--force", str(served), "feature:refs/pull/7/head")
         return git(work, "rev-parse", "HEAD")
 
-    def check_out(number=7, base="main"):
+    def check_out(number=7, base="main", checkout_dir=None):
         return prepare(
             repos_dir=tmp_path / "repos",
             checkouts_dir=tmp_path / "checkouts",
@@ -50,6 +51,7 @@ def upstream(tmp_path):
             repo="acme/widgets",
             number=number,
             base_ref=base,
+            checkout_dir=checkout_dir,
         )
 
     return check_out, push, git(work, "rev-parse", "HEAD")
@@ -117,6 +119,38 @@ def test_keeps_untracked_files_when_it_moves(upstream):
     result = check_out()
     assert result.head_sha == newer
     assert (result.path / "notes.txt").read_text() == "keep me\n"
+
+
+def test_a_repository_with_a_folder_of_its_own_is_checked_out_there(upstream, tmp_path):
+    check_out, push, head = upstream
+    mounted = tmp_path / "my-clone" / ".claude" / "review-docket"
+    result = check_out(checkout_dir=mounted)
+    assert (result.path, result.head_sha, result.note) == (mounted / "pr-7", head, "")
+    assert git(result.path, "rev-parse", "--abbrev-ref", "HEAD") == "pr-7"
+    assert not (tmp_path / "checkouts").exists()
+    newer = push("More", "print('three')\n")
+    assert check_out(checkout_dir=mounted).head_sha == newer
+
+
+def test_a_pull_request_checked_out_before_its_folder_was_set_stays_where_it_is(upstream, tmp_path):
+    """git lets a branch be checked out in one working tree at a time, so the old one is used until it is gone."""
+    check_out, push, _ = upstream
+    old = check_out().path
+    mounted = tmp_path / "my-clone" / "reviews"
+    newer = push("More", "print('three')\n")
+    result = check_out(checkout_dir=mounted)
+    assert (result.path, result.head_sha) == (old, newer)              # still kept up to date
+    assert f"already checked out at {old}" in result.note and str(mounted) in result.note
+
+    (old / "app.py").write_text("print('my experiment')\n")
+    push("Again", "print('four')\n")
+    kept = check_out(checkout_dir=mounted)
+    assert kept.path == old and "already checked out" in kept.note and "uncommitted changes" in kept.note
+
+    shutil.rmtree(old)
+    moved = check_out(checkout_dir=mounted)
+    assert (moved.path, moved.note) == (mounted / "pr-7", "")
+    assert (moved.path / "app.py").read_text() == "print('four')\n"
 
 
 def test_reports_a_pull_request_that_does_not_exist(upstream):

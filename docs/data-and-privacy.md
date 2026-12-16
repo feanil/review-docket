@@ -15,6 +15,10 @@ The configuration file is `~/.config/review-docket/config.toml`, or wherever `--
 When `XDG_DATA_HOME` is set, the two defaults are under `$XDG_DATA_HOME/review-docket/`
 instead.
 
+Pull request checkouts can be moved out of `data_dir`: all of them with `checkouts_dir`
+under `[sessions]`, or one repository's with `checkouts_by_repo`. Wherever they go, the app
+never sends them anywhere.
+
 A Claude session in a terminal is held by a small process of its own, which keeps running
 when the app closes (see [Carrying a review on](claude.md#carrying-a-review-on)). It keeps
 the latest megabyte of what Claude printed there in memory, never on disk, and listens on a

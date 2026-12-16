@@ -7,6 +7,13 @@ uses, so even a very large repository is quick to set up.
 
 A working tree that someone has changed is never overwritten: it is left where it
 is, and the caller is told so.
+
+A repository can be given a folder of its own for its working trees, such as one
+inside a clone of yours that a development environment mounts, so that the
+environment can run the pull request's code. The working tree is still made from
+the app's own clone, and the clone it sits inside is not touched. git lets a
+branch be checked out in one working tree at a time, so a pull request already
+checked out elsewhere, from before the folder was set, stays where it is.
 """
 
 from __future__ import annotations
@@ -43,15 +50,20 @@ def prepare(
     repo: str,
     number: int,
     base_ref: str,
+    checkout_dir: Path | None = None,
 ) -> Checkout:
-    """Make sure pull request `number` of `repo` is checked out, at its newest commit if that is safe."""
+    """Make sure pull request `number` of `repo` is checked out, at its newest commit if that is safe.
+
+    It goes in `checkouts_dir`/<owner>/<name>/pr-<number>, or in `checkout_dir`/pr-<number>
+    when the repository has a folder of its own.
+    """
     if not REPO_NAME.fullmatch(repo) or ".." in repo:
         raise CheckoutError(f"{repo!r} is not a repository name this app will check out.")
     if not BRANCH_NAME.fullmatch(base_ref or "") or ".." in base_ref:
         raise CheckoutError(f"The pull request targets a branch with an unusual name ({base_ref!r}).")
     owner, name = repo.split("/")
     clone = repos_dir / owner / f"{name}.git"
-    tree = checkouts_dir / owner / name / f"pr-{number}"
+    tree = (checkout_dir or checkouts_dir / owner / name) / f"pr-{number}"
     branch = f"pr-{number}"
     remote_head = f"refs/remotes/origin/pr/{number}"
 
@@ -73,6 +85,14 @@ def prepare(
         raise CheckoutError(f"GitHub has no commits for {repo}#{number}.")
 
     _git(clone, "worktree", "prune")
+    elsewhere = None if (tree / ".git").exists() else _checked_out_at(clone, branch)
+    moved = ""
+    if elsewhere is not None:
+        moved = (
+            f"The pull request was already checked out at {elsewhere}, so that checkout is used,"
+            f" not a new one in {tree.parent}. A new one is made there once that folder is gone."
+        )
+        tree = elsewhere
     if not (tree / ".git").exists():
         if tree.exists() and any(tree.iterdir()):
             raise CheckoutError(f"{tree} exists but is not a checkout this app made. Move it aside and try again.")
@@ -83,14 +103,30 @@ def prepare(
 
     current = _rev(tree, "HEAD")
     if current == newest:
-        return Checkout(tree, newest)
+        return Checkout(tree, newest, moved)
     if _git(tree, "status", "--porcelain", "--untracked-files=no").strip():
-        return Checkout(tree, current or "", "The checkout has uncommitted changes, so it was left at the commit it was on.")
+        left = "The checkout has uncommitted changes, so it was left at the commit it was on."
+        return Checkout(tree, current or "", _joined(moved, left))
     if current != _rev(clone, placed_ref):
-        return Checkout(tree, current or "", "The checkout has commits of its own, so it was left where it was.")
+        return Checkout(tree, current or "", _joined(moved, "The checkout has commits of its own, so it was left where it was."))
     _git(tree, "reset", "--hard", newest, timeout=FETCH_TIMEOUT)
     _git(clone, "update-ref", placed_ref, newest)
-    return Checkout(tree, newest)
+    return Checkout(tree, newest, moved)
+
+
+def _checked_out_at(clone: Path, branch: str) -> Path | None:
+    """The working tree of `clone` that has `branch` checked out, if one does and it is still there."""
+    listed = _git(clone, "worktree", "list", "--porcelain")
+    for block in listed.split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+        if fields.get("branch") == f"refs/heads/{branch}" and fields.get("worktree"):
+            tree = Path(fields["worktree"])
+            return tree if (tree / ".git").exists() else None
+    return None
+
+
+def _joined(*notes: str) -> str:
+    return " ".join(note for note in notes if note)
 
 
 def _create_clone(clone: Path, url: str) -> None:

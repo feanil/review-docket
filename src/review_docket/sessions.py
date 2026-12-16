@@ -588,6 +588,9 @@ class SessionManager:
             raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
         if not pr.base_ref:
             raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
+        missing = next((folder for folder in chosen.add_dirs if not folder.is_dir()), None)
+        if missing is not None:
+            raise SessionError(f"The {chosen.label} profile's add_dirs names {missing}, which is not a folder.")
 
         with self._lock:
             active = self.store.in_states(*ACTIVE_STATES)
@@ -711,6 +714,7 @@ class SessionManager:
                 repo=pr.repo,
                 number=pr.number,
                 base_ref=pr.base_ref,
+                checkout_dir=config.sessions.checkouts_for(pr.repo),
             )
         if self._stop_was_asked(session.id):
             self.store.update(session.id, state="stopped", finished_at=self._now())
@@ -739,7 +743,7 @@ class SessionManager:
             model=session.model,
             effort=session.effort,
             permission_mode=session.permission_mode,
-            work_dirs=(tree.path,),
+            work_dirs=(tree.path, *profile.add_dirs),
             allowed_tools=profile.allowed_tools,
             max_budget_usd=profile.max_budget_usd,
         )
@@ -855,8 +859,9 @@ class SessionManager:
         """The command that carries a session on in a terminal, and the folder to run it in.
 
         It runs where the first pass ran, with the same model, effort and permissions,
-        and with the checkout's files to work on if the checkout is still there. A blank
-        session that Claude Code has no record of yet is begun, not resumed.
+        and with the checkout's files to work on if the checkout is still there, and those
+        of the folders its profile adds. A blank session that Claude Code has no record of
+        yet is begun, not resumed.
         """
         session = self._openable(session_id)
         known = self._find_transcript(session.id) is not None
@@ -867,7 +872,9 @@ class SessionManager:
             raise SessionError(f"The folder this session ran in, {cwd}, is no longer there.")
         profile = None if session.found_in or session.profile == BLANK else self.config.sessions.profile(session.profile)
         checkout = Path(session.checkout) if session.checkout else None
-        work_dirs = (checkout,) if checkout is not None and checkout.is_dir() else ()
+        work_dirs = tuple(
+            folder for folder in (checkout, *(profile.add_dirs if profile else ())) if folder is not None and folder.is_dir()
+        )
         if not known:
             command = claude.new_command(
                 self.config.sessions.claude, session_id=session.id, name=session.name,

@@ -127,6 +127,33 @@ def test_reviews_that_are_off_are_said_to_be_off_and_need_nothing(env, configure
     assert found["git"].status == NOTE and found["Claude Code"].status == NOTE
 
 
+def test_a_repositorys_checkout_folder_inside_a_clone_must_be_ignored_there(env, configure, tmp_path):
+    clone = tmp_path / "my-clone"
+    clone.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(clone)], check=True)
+    (clone / ".gitignore").write_text(".claude/\n")
+    configure(
+        "[sessions.checkouts_by_repo]\n"
+        f'"acme/ignored" = "{clone / ".claude" / "review-docket"}"\n'
+        f'"acme/seen" = "{clone / "reviews"}"\n'
+        f'"acme/apart" = "{tmp_path / "elsewhere"}"\n'
+    )
+    fake = runner()
+
+    def run(command, **options):
+        if command[1] == "-C":               # what doctor asks git about the clone: let the real git answer
+            return subprocess.run(command, **options)
+        return fake(command, **options)
+
+    checkouts = [finding for finding in diagnose(machine=a_machine(env, which=lambda name: name, run=run))
+                 if finding.topic == "Checkouts"]
+    ignored, seen, apart = checkouts
+    assert ignored.status == OK and ignored.said.startswith("acme/ignored: ")
+    assert seen.status == WARN and "does not ignore it" in seen.said
+    assert seen.fix == f"Add /reviews/ to {clone / '.git' / 'info' / 'exclude'}."
+    assert apart.status == OK and apart.said.endswith("(made when first needed)")
+
+
 def test_with_no_token_it_says_how_to_sign_in(env, configure):
     configure()
     found = by_topic(diagnose(machine=a_machine(env, which=on_path("gh"))))

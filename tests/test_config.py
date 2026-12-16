@@ -111,6 +111,30 @@ def test_profiles_carry_their_own_model_effort_and_skills(tmp_path):
     assert config.sessions.profile("missing") is None
 
 
+def test_a_repository_can_have_a_checkout_folder_of_its_own(tmp_path, xdg_dirs):
+    config = parse_config(
+        {"sessions": {"checkouts_by_repo": {
+            "OpenEdX/openedx-platform": "~/Projects/edx-platform/.claude/review-docket",
+            "acme/widgets": "widgets-checkouts",
+        }}},
+        base_dir=tmp_path,
+    )
+    assert config.sessions.checkouts_for("openedx/openedx-platform") == Path.home() / "Projects/edx-platform/.claude/review-docket"
+    assert config.sessions.checkouts_for("ACME/Widgets") == tmp_path / "widgets-checkouts"
+    assert config.sessions.checkouts_for("acme/gadgets") is None
+    assert parse_config({}, base_dir=tmp_path).sessions.checkouts_by_repo == ()
+
+
+def test_a_profile_can_give_its_sessions_more_folders(tmp_path, xdg_dirs):
+    config = parse_config(
+        {"profiles": {"tutor": {"add_dirs": ["~/Projects/openedx", "shared", "~/Projects/openedx"]}, "plain": {}}},
+        base_dir=tmp_path,
+    )
+    tutor, plain = config.sessions.profiles
+    assert tutor.add_dirs == (Path.home() / "Projects/openedx", tmp_path / "shared")
+    assert plain.add_dirs == ()
+
+
 def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     config = parse_config({"prices": {"claude-next-9": {"input": 3, "output": 15, "cache_read": 0.3}}}, base_dir=tmp_path)
     model, price = config.sessions.prices[0]
@@ -137,6 +161,16 @@ def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     ({"paths": {"state_dir": "state"}, "sessions": {"notes_dir": "n", "sensitive_notes_dir": "state/private"}},
      "must be apart from state_dir"),
     ({"sessions": {"notes_dir": "n", "checkouts_dir": "n/code"}}, "checkouts_dir must not be inside notes_dir"),
+    ({"sessions": {"checkouts_by_repo": "elsewhere"}}, "checkouts_by_repo must be a dict"),
+    ({"sessions": {"checkouts_by_repo": {"widgets": "w"}}}, "as 'owner/repo', not 'widgets'"),
+    ({"sessions": {"checkouts_by_repo": {"acme/widgets": 3}}}, "gives acme/widgets a folder"),
+    ({"sessions": {"checkouts_by_repo": {"acme/widgets": " "}}}, "gives acme/widgets a folder"),
+    ({"sessions": {"checkouts_by_repo": {"acme/widgets": "a", "Acme/Widgets": "b"}}}, "names Acme/Widgets twice"),
+    ({"sessions": {"checkouts_by_repo": {"acme/widgets": "w", "acme/gadgets": "w"}}}, "the same folder"),
+    ({"sessions": {"notes_dir": "n", "checkouts_by_repo": {"acme/widgets": "n/w"}}}, "must not be inside notes_dir"),
+    ({"paths": {"state_dir": "s"}, "sessions": {"checkouts_by_repo": {"acme/widgets": "s/w"}}}, "must not be inside state_dir"),
+    ({"profiles": {"x": {"add_dirs": "~/code"}}}, "add_dirs must be a list"),
+    ({"profiles": {"x": {"add_dirs": ["~/code", ""]}}}, "add_dirs must not name an empty path"),
     ({"prices": {"claude-x": {"input": 1}}}, "needs output"),
     ({"prices": {"claude-x": {"input": -1, "output": 1}}}, "cannot be negative"),
 ])

@@ -66,6 +66,7 @@ class World:
         self.checkout_error = None
         self.checkout_note = ""
         self.launch_error = None
+        self.prepared_in = []        # the checkout_dir each checkout was asked for
         self.known_to_desktop = set()
         self.handed_over = []
         self.focused = []
@@ -106,10 +107,11 @@ class World:
         os.utime(path, (at, at))
         return path
 
-    def prepare(self, *, repos_dir, checkouts_dir, clone_url, repo, number, base_ref):
+    def prepare(self, *, repos_dir, checkouts_dir, clone_url, repo, number, base_ref, checkout_dir=None):
+        self.prepared_in.append(checkout_dir)
         if self.checkout_error:
             raise CheckoutError(self.checkout_error)
-        return Checkout(checkouts_dir / repo / f"pr-{number}", "abc123", self.checkout_note)
+        return Checkout((checkout_dir or checkouts_dir / repo) / f"pr-{number}", "abc123", self.checkout_note)
 
     def launch(self, command, *, cwd, prompt_path, log_path, error_path):
         if self.launch_error:
@@ -182,6 +184,52 @@ def test_start_checks_out_the_code_and_runs_claude_beside_the_notes(world):
     assert (world.config.sessions.notes_dir / "widgets").is_dir()
     recorded = world.get(session.id)
     assert (recorded.head_sha, recorded.pid, recorded.profile_label) == ("abc123", 5000, "Full review")
+
+
+def test_a_repository_with_a_folder_of_its_own_is_checked_out_there(tmp_path):
+    mounted = tmp_path / "my-clone" / ".claude" / "review-docket"
+    world = World(tmp_path, sessions={"checkouts_by_repo": {"acme/widgets": str(mounted)}})
+    session = world.manager.start(PR)
+    assert world.prepared_in == [mounted]
+    assert world.get(session.id).checkout == str(mounted / "pr-7")
+    world.manager.start_blank(SECRET)                    # another repository: the usual place
+    assert world.prepared_in[-1] is None
+
+
+def test_a_profile_gives_its_sessions_more_folders_to_work_on(tmp_path):
+    mine = tmp_path / "Projects"
+    mine.mkdir()
+    world = World(tmp_path, profiles={"tutor": {"label": "With Tutor", "add_dirs": [str(mine)]}, "plain": {}})
+    session = world.manager.start(PR, profile="tutor")
+    command = world.launched[0]["command"]
+    checkout = str(world.config.checkouts_dir / "acme/widgets/pr-7")
+    # Given as files, as the checkout is: never with --add-dir, which would load what is in them.
+    assert "--add-dir" not in command
+    assert json.loads(command[command.index("--settings") + 1]) == {
+        "permissions": {"additionalDirectories": [checkout, str(mine)]}
+    }
+
+    # The terminal that carries it on keeps them, while they are there.
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    Path(checkout).mkdir(parents=True)
+    command, _ = world.manager.terminal_command(session.id)
+    assert json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"] == [checkout, str(mine)]
+    mine.rmdir()
+    command, _ = world.manager.terminal_command(session.id)
+    assert json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"] == [checkout]
+
+    # A review with another profile gets only its checkout.
+    world.manager.start(SECRET, profile="plain")
+    command = world.launched[1]["command"]
+    assert len(json.loads(command[command.index("--settings") + 1])["permissions"]["additionalDirectories"]) == 1
+
+
+def test_a_profile_whose_added_folder_is_missing_starts_nothing(tmp_path):
+    world = World(tmp_path, profiles={"tutor": {"label": "With Tutor", "add_dirs": ["no-such-folder"]}})
+    with pytest.raises(SessionError, match=r"With Tutor profile's add_dirs names .*no-such-folder, which is not a folder"):
+        world.manager.start(PR)
+    assert world.manager.store.in_states("preparing", "running") == [] and world.prepared_in == []
 
 
 def test_model_and_effort_can_be_chosen_for_one_review(world):

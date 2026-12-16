@@ -101,6 +101,15 @@ sync_minutes = 10
 # The app makes its own clones; it never touches a clone you work in.
 # checkouts_dir = "~/.local/share/review-docket/local/checkouts"
 
+# A folder of its own for a repository's checkouts, each pull request in pr-<number>
+# inside it. Put it inside a clone of yours that a development environment mounts, and
+# the environment can run the pull request's code: Tutor, for one, mounts your
+# openedx-platform clone at /openedx/edx-platform. The checkouts are still made from the
+# app's own clone. Your clone must ignore the folder, as openedx-platform ignores .claude/;
+# `review-docket doctor` checks. Running a pull request's code there runs its author's
+# code, with your clone in its reach. docs/claude.md has an example.
+# checkouts_by_repo = { "openedx/openedx-platform" = "~/src/edx-platform/.claude/review-docket" }
+
 # The terminal a session is carried on in, beside the list: "dark" or "light". Claude Code
 # colors its text for one or the other (its own /theme setting), so match it.
 # terminal_theme = "dark"
@@ -133,6 +142,10 @@ permission_mode = "auto"
 skills = []                  # e.g. ["my-plugin:my-review-style"]
 # Tools to allow without asking, on top of the permission mode.
 allowed_tools = []           # e.g. ["Bash(git *)", "Bash(gh pr view *)"]
+# More folders the session may work on, beside the checkout, such as your own clones.
+# Like the checkout, they are given as files to read, change and run, and nothing in them
+# (skills, hooks, settings) is loaded.
+add_dirs = []                # e.g. ["~/src"]
 # Stop the first pass if it has cost this much. Leave out for no limit.
 # max_budget_usd = 10
 # What Claude is asked to do. The app fills in {url}, {repo}, {owner}, {repo_name},
