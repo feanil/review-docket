@@ -364,6 +364,26 @@ def test_a_review_that_was_not_posted_says_why_and_offers_to_post_it(site):
     assert client.post(f"/session/{session.id}/post", headers={"Origin": "https://evil.example"}).status_code == 403
 
 
+def test_a_stuck_session_has_a_button_in_the_bar_to_set_it_back_to_idle(site):
+    client, world = site
+    client.post("/pr/PR2/session", headers=FETCH)
+    session = only_session(world)
+    world.finish(session.id)
+    assert "data-clear" not in bar(client, "PR2", session.id)
+
+    world.manager.store.update(session.id, later_state="quiet", later_at="2030-01-01T12:30:00.000Z")
+    html = bar(client, "PR2", session.id)
+    assert "Stuck?" in html
+    assert f'class="not-stuck" data-clear="{session.id}"' in html.split('<details class="session-menu">')[0]
+    assert client.post(f"/session/{session.id}/clear", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post(f"/session/{session.id}/clear", headers=FETCH).status_code == 204
+    html = bar(client, "PR2", session.id)
+    assert "Stuck?" not in html and "data-clear" not in html
+    assert "You set it back to idle." in session_menu(html)
+    assert client.post("/session/not-a-session/clear", headers=FETCH).status_code == 404
+    assert client.post("/session/00000000-0000-0000-0000-000000000000/clear", headers=FETCH).status_code == 409
+
+
 def test_why_a_sensitive_review_was_not_posted_is_hidden_while_masked(site):
     client, world = site
     client.post("/pr/PR4/session", headers=FETCH)

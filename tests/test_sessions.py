@@ -962,6 +962,69 @@ def test_a_session_that_goes_silent_mid_task_asks_to_be_checked(world, tmp_path)
     assert "approval" in view.sentence
 
 
+def test_a_stuck_session_can_be_set_back_to_idle_until_claude_writes_again(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    transcript.write_text(transcript_line("assistant", "2030-01-01T13:00:00.000Z", stop="tool_use", tool=True))
+    world.now = "2030-01-01T13:10:00Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Stuck?"
+
+    world.manager.clear_stuck(session.id)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("open", "Idle", False)
+    assert view.sentence == "Claude was mid-task when it last wrote, 10m ago. You set it back to idle."
+    # It stays so while nothing is written, here or in a reading begun afresh, as when the app starts again.
+    world.now = "2030-01-01T14:00:00Z"
+    world.manager.tick(transcripts=True)
+    world.manager._later.clear()
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Idle"
+
+    with transcript.open("a") as handle:
+        handle.write(transcript_line("user", "2030-01-01T14:00:01.000Z", words="Go on."))
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).kind == "working"
+    world.now = "2030-01-01T14:10:00Z"
+    world.manager.tick(transcripts=True)
+    assert world.view(session.id).label == "Stuck?"
+
+
+def test_only_a_stuck_session_is_set_back_to_idle(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    transcript.write_text(transcript_line("assistant", "2030-01-01T13:00:00.000Z", stop="tool_use", tool=True))
+    world.now = "2030-01-01T13:00:30Z"
+    world.manager.tick(transcripts=True)
+    world.manager.clear_stuck(session.id)          # Claude is at work: there is nothing to clear
+    assert world.view(session.id).kind == "working"
+    with pytest.raises(SessionError):
+        world.manager.clear_stuck("00000000-0000-0000-0000-000000000000")
+
+
+def test_a_session_compacted_after_its_turn_is_idle_not_stuck(world, tmp_path):
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    transcript = tmp_path / "transcript.jsonl"
+    world.transcripts[session.id] = transcript
+    transcript.write_text(transcript_line("assistant", "2030-01-01T13:00:00.000Z", stop="end_turn"))
+    world.now = "2030-01-01T13:00:30Z"
+    world.manager.tick(transcripts=True)
+    world.manager.note_seen(session.id)
+    assert world.view(session.id).label == "Idle"
+    summary = json.loads(transcript_line("user", "2030-01-01T14:00:00.000Z", words="This session is being continued..."))
+    with transcript.open("a") as handle:
+        handle.write(json.dumps({**summary, "isCompactSummary": True, "isVisibleInTranscriptOnly": True}) + "\n")
+    world.now = "2030-01-01T14:10:00Z"
+    world.manager.tick(transcripts=True)
+    view = world.view(session.id)
+    assert (view.kind, view.label, view.needs_you) == ("open", "Idle", False)
+
+
 def test_unpriced_models_are_counted_in_tokens_not_guessed(world, tmp_path):
     session = world.manager.start(PR)
     world.finish(session.id, cost=1.0)

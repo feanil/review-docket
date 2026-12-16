@@ -293,6 +293,16 @@
     if (done) await refresh(menu);
   }
 
+  // Set the session on show back to Idle: you know it is not stuck. If that cannot be done, its menu opens to say why.
+  async function clearStuck(button) {
+    const menu = button.parentElement.querySelector(".session-menu");
+    button.disabled = true;
+    const done = await ask(`/session/${encodeURIComponent(button.dataset.clear)}/clear`, new URLSearchParams(), menu);
+    button.disabled = false;
+    if (done) await refresh();
+    else if (menu) menu.open = true;
+  }
+
   // Take the session on show off this pull request's list. The panel goes on to the session the pull request's
   // tab shows now, or to the page that starts one, if it has none left.
   async function removeHere(button) {
@@ -335,6 +345,11 @@
     }
     if (button?.dataset.remove) {
       removeHere(button);
+      return;
+    }
+    if (button?.dataset.clear) {
+      closeMenus();
+      clearStuck(button);
       return;
     }
     if (button) {

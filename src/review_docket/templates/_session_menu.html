@@ -1,10 +1,12 @@
-{# The session on show in a pull request's Claude panel: what it has cost so far, and a ⋯ menu that says the rest of
+{# The session on show in a pull request's Claude panel: while it reads Stuck?, a way to say it is not; what it has
+   cost so far; and a ⋯ menu that says the rest of
    what is known of it (where it stands, how it was set up, its cost worked out, why it failed or its review was not
    posted, what Claude said at the end of its first pass) above what can be done with it now and then. Drawn again
    with the list of sessions, as both change. What names a sensitive pull request is hidden while those are masked. #}
 {% set current = picker.current %}
 <div id="session-extras" class="session-extras">
 {% if current %}
+  {% if current.kind == "quiet" %}<button type="button" class="not-stuck" data-clear="{{ current.id }}" title="{{ current.sentence }} If you know it is not, set it back to Idle. It shows Working again as soon as Claude writes.">Not stuck</button>{% endif %}
   {% if current.cost %}<span class="term-cost" title="{{ current.cost_detail }}">{{ current.cost }}</span>{% endif %}
   <details class="session-menu">
     <summary title="More about this session, and what can be done with it" aria-label="More about this session">⋯</summary>

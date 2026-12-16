@@ -96,6 +96,24 @@ def test_an_interrupted_turn_is_waiting_not_working():
     assert reading.last_kind == "ended"
 
 
+def test_compacting_a_session_is_no_new_turn():
+    """Claude Code compacts a session that sits idle, and writes the summary as a message of yours. Nothing answers it."""
+    reading = Reading()
+    reading.feed(assistant("m1", [text("Done.")], stop="end_turn", at="2030-01-01T10:00:00.000Z"))
+    reading.feed(json.dumps({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted",
+                             "timestamp": "2030-01-01T10:55:00.000Z"}))
+    reading.feed(user("This session is being continued from a previous conversation...", at="2030-01-01T10:55:00.000Z",
+                      isCompactSummary=True, isVisibleInTranscriptOnly=True))
+    assert (reading.last_kind, reading.last_at) == ("ended", "2030-01-01T10:00:00.000Z")
+
+
+def test_compacting_a_session_leaves_a_question_unanswered():
+    reading = Reading()
+    reading.feed(assistant("m1", [{**tool("AskUserQuestion"), "id": "toolu_1"}], stop="tool_use"))
+    reading.feed(user("This session is being continued from a previous conversation...", isCompactSummary=True))
+    assert reading.asking and reading.last_kind == "tool"
+
+
 def asked(message_id, name="AskUserQuestion", tool_id="toolu_1", **given):
     return assistant(message_id, [{**tool(name, **given), "id": tool_id}], stop="tool_use")
 

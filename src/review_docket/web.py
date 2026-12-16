@@ -895,6 +895,11 @@ def create_app(
         """Put the review a session drafted on GitHub, as a pending review that only you can see."""
         return session_action(request, session_id, sessions.post_draft)
 
+    @app.post("/session/{session_id}/clear")
+    def clear_stuck(request: Request, session_id: str):
+        """Set a session that reads as Stuck? back to Idle. It stays so until Claude next writes in it."""
+        return session_action(request, session_id, sessions.clear_stuck)
+
     @app.get("/sessions/status")
     def sessions_status():
         version, moving = sessions_version()

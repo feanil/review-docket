@@ -354,7 +354,10 @@ class Reading:
             return
         at = at or seen_at
         message = entry.get("message")
-        if not isinstance(message, dict) or entry.get("isMeta"):
+        # Claude Code's own notes are no turn of yours or Claude's. Nor is the summary it writes when it compacts a
+        # session: written as yours, after a turn has ended (or while you were away), it would read as a new prompt
+        # that Claude never answers, and so as a session gone quiet mid-task.
+        if not isinstance(message, dict) or entry.get("isMeta") or entry.get("isCompactSummary"):
             return
         sidechain = bool(entry.get("isSidechain") or entry.get("parent_tool_use_id"))
         content = message.get("content")

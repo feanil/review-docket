@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     run_turns         INTEGER,
     run_summary       TEXT,                  -- how the first pass ended, in Claude's words
     opened_at         TEXT,                  -- when it was first opened, in a terminal here or in the desktop app
-    later_state       TEXT,                  -- once the session continues elsewhere: 'working', 'quiet' (working, but silent), 'asking' (waiting on your answer), or 'waiting' (its turn over)
+    later_state       TEXT,                  -- once the session continues elsewhere: 'working', 'quiet' (working, but silent), 'asking' (waiting on your answer), 'waiting' (its turn over), or 'cleared' (quiet, but you said it was not stuck)
     later_at          TEXT,
     later_cost_usd    REAL,                  -- an estimate, for turns after the first pass
     later_tokens      INTEGER NOT NULL DEFAULT 0,
@@ -939,6 +939,17 @@ class SessionManager:
         if session is not None and not session.opened_at:
             self.store.update(session_id, opened_at=self._now())
 
+    def clear_stuck(self, session_id: str) -> None:
+        """Set a session that reads as stuck back to idle, because you know it is not: it finished, or it was closed.
+
+        It stays idle until Claude next writes in it. One that is not stuck now is left as it is.
+        """
+        session = self.store.get(session_id)
+        if session is None:
+            raise SessionError("That session is not in the list any more.")
+        if session.later_state == "quiet":
+            self.store.update(session_id, later_state="cleared", seen_at=self._now())
+
     def note_seen(self, session_id: str) -> None:
         """Record that you have looked at a session: whatever Claude has finished in it so far, you have seen.
 
@@ -1213,6 +1224,8 @@ class SessionManager:
             return
         if state == "working" and reading.last_at and _parse(reading.last_at) < _parse(self._now()) - QUIET_AFTER:
             state = "quiet"     # mid-task, but silent: perhaps waiting for an approval
+            if session.later_state == "cleared" and reading.last_at == session.later_at:
+                state = "cleared"   # you said it was not stuck, and Claude has written nothing in it since
         if not changed and state == session.later_state:
             return
         estimate = claude.estimate_cost(_with_open(reading), self.config.sessions.prices)
@@ -1506,6 +1519,11 @@ def _standing(session: Session, now: datetime, age) -> tuple[str, str, str]:
             "quiet", "Stuck?",
             f"Claude was mid-task but has written nothing for {age(session.later_at, now)}. "
             "It may be waiting for your approval.",
+        )
+    if session.later_state == "cleared":
+        return (
+            "open", IDLE,
+            f"Claude was mid-task when it last wrote, {age(session.later_at, now)} ago. You set it back to idle.",
         )
     if session.later_state == "working":
         return "working", "Working", "Claude is working in this session."

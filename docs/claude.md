@@ -127,9 +127,9 @@ to, and submit or discard.
 | Review ready | The first pass finished, and you have not looked at it yet. |
 | Working | You carried the session on, and Claude is mid-turn. |
 | Input needed | Claude asked you something and is waiting for your answer: a question, a plan to approve, or, in the Claude desktop app, a turn it ended saying its work cannot go on until you answer. A turn that ends on an offer, such as "Commit this?", is not one. |
-| Stuck? | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. |
+| Stuck? | Claude was mid-task but has written nothing for three minutes. It may be waiting for an approval. If you know it is not (it finished, or you closed it), **Not stuck** in the Claude panel's bar sets it back to Idle until Claude next writes. Claude Code compacting a session while it sits idle does not count as Claude writing. |
 | Finished | You carried the session on, and Claude has finished a turn you have not looked at since. A turn taken in the Claude desktop app never shows this: the desktop app marks what you have not read there itself. |
-| Idle | The session is there to carry on, nothing is going on in it, and there is nothing new to look at: you have looked at what Claude last finished, it is a blank session, or it is a session of yours from elsewhere. Point at it to see which. |
+| Idle | The session is there to carry on, nothing is going on in it, and there is nothing new to look at: you have looked at what Claude last finished, it is a blank session, it is a session of yours from elsewhere, or you said one that read Stuck? was not. Point at it to see which. |
 | Stopped, Failed | Nothing is waiting. Click a failed one for why. |
 
 Review ready, Input needed and Finished are in your theme's highlight color, and count
@@ -237,7 +237,10 @@ use slash commands and skills.
 A pull request can have as many Claude sessions as you like: reviews started here, blank
 sessions, sessions GitHub names, and sessions you connect. Its Claude panel shows one at a
 time. The bar over the terminal is one line: the list of them, as wide as the line allows,
-then what the session on show has cost, and its ⋯ menu.
+then what the session on show has cost, and its ⋯ menu. While the session on show reads
+Stuck?, a **Not stuck** button comes before the cost: rest the pointer on it for how long
+Claude has been silent, and click it to set the session back to Idle. It shows Working again
+as soon as Claude writes in it.
 
 - **The list's button names the session on show**, and how many sessions the pull request
   has. Choose it for the list of them, newest first, each with what it is, when it was last

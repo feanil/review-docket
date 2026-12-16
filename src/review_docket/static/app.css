@@ -787,6 +787,9 @@ a.history-title:hover { text-decoration: underline; }
 .term-acts:not(:has(button:not([hidden]))) { display: none; }
 .session-extras { display: flex; align-items: center; gap: 0.75rem; }
 .term-cost { color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
+/* For a session that reads Stuck? when you know it is not: edged in the amber of the word it clears. */
+.not-stuck { flex: none; font-size: 0.93rem; white-space: nowrap; border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+.not-stuck:hover { border-color: var(--amber); }
 .term-state { flex: none; color: var(--ink-3); font-size: 0.93rem; white-space: nowrap; }
 .term-state:empty { display: none; }
 /* Claude at work on a first pass: the pulsing dot the list shows for the same thing. */
