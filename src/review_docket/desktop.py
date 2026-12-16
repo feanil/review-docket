@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -106,6 +107,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyle,
     QToolBar,
     QToolButton,
     QToolTip,
@@ -134,6 +136,31 @@ SIZES = re.compile(r"<Sizes>[^<]*</Sizes>")                     # the sizes of t
 OTHER = "(other)"          # the pane for anything that is not one pull request's own
 START = "claude-start:"    # a pull request's Claude pane while it has no review: start one, or connect a session
 STATUS_EVERY = 30_000      # how often, in milliseconds, the strip asks again where the pull request on show stands
+# How often, in milliseconds, the window asks whether any Claude session has changed, as the list does: while one is
+# at work, and while none is. A change has the strip ask again, for the mark on the Claude tab.
+SESSIONS_EVERY = {True: 3_000, False: 15_000}
+# The mark before the Claude tab's name, by what the session on the pull request's row is doing, as the row's own
+# kinds name it. It takes the row's ration of color: a session at work pulses in the tab's own words' color, and
+# only one waiting on you takes the list's iris. One stuck is amber, as a ring; one that failed is red. Any other
+# kind, idle or stopped, has no mark.
+MARKS = {
+    "preparing": "busy", "running": "busy", "working": "busy",
+    "ready": "for_you", "asking": "for_you", "done": "for_you",
+    "quiet": "stuck",
+    "failed": "failed",
+}
+# The list's own colors for them (app.css: --iris, --amber and --red), light and dark.
+MARK_COLORS = {
+    "for_you": {"light": "#4338ca", "dark": "#aca7ff"},
+    "stuck": {"light": "#8a5a00", "dark": "#e0b458"},
+    "failed": {"light": "#b4322a", "dark": "#f0877e"},
+}
+MARK_SHARE = 7 / 16        # how wide the mark is, as a share of a tab's icon: 7 pixels of 16, as the list's dot
+TAB_PADDING = 14           # pixels of padding before a tab's name
+BEHIND = 0.68              # how strong the name of a tab behind another is, against one in front
+# The pulse of a session at work: as the list's, a fade to a quarter and back in 1.6 seconds, in this many steps.
+PULSE_STEPS = 16
+PULSE_STEP = 100           # milliseconds
 STRIP_LEAST = 24           # the strip is never shorter than this, however far the list is zoomed out
 # A pull request a GitHub panel changed is fetched again once its page has sent GitHub nothing more for this many
 # milliseconds, for GitHub to have done what it was asked and for one thing you do that sends several to count once.
@@ -847,6 +874,21 @@ class DocketWindow(QMainWindow):
         self._status_soon.setInterval(STATUS_EVERY)
         self._status_soon.timeout.connect(self._ask_status)
         self._status_soon.start()
+        # What the session on the row of the pull request on show is doing, as the server last said it: its kind,
+        # and its words. None with no session, or nothing on show. The Claude tab's mark says it.
+        self.claude: dict | None = None
+        self._marked: str | None = None                # the mark the tab has: one of MARKS' values, or None
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(PULSE_STEP)
+        self._pulse.timeout.connect(self._step_pulse)
+        self._pulse_step = 0
+        # The server's count of changes to Claude sessions, last time it was asked: when it moves, the strip asks again.
+        self._sessions_seen: str | None = None
+        self._released = False             # set once the window has let go of its pages: nothing is asked after that
+        self._sessions_soon = QTimer(self)
+        self._sessions_soon.setSingleShot(True)
+        self._sessions_soon.timeout.connect(self._ask_sessions)
+        self._sessions_soon.start(0)
         # The pull requests a GitHub panel has sent GitHub a change to, as (repository, number), for the server to
         # fetch again once the panels have been quiet a moment: see heard_change.
         self._changed: set[tuple[str, int]] = set()
@@ -1682,6 +1724,7 @@ class DocketWindow(QMainWindow):
             "review": self.review.get(self.row) if self.row else None,
         }
         self.list.page().runJavaScript(f"window.reviewDocketPanes && window.reviewDocketPanes({json.dumps(state)})")
+        self._mark_claude()                       # whether the Claude panel is in view changes whether its tab pulses
 
     def heard_change(self, address: str) -> None:
         """Note that a GitHub panel's page, at `address`, has sent GitHub a change, to have its pull request fetched again.
@@ -1900,6 +1943,77 @@ class DocketWindow(QMainWindow):
         watching = said("watching")
         self.watching.setVisible(bool(watching))
         self.watching.setToolTip(f"Watching. {watching}" if watching else "")
+        claude = (status or {}).get("claude")
+        self.claude = (
+            {name: claude.get(name) if isinstance(claude.get(name), str) else "" for name in ("kind", "label", "sentence")}
+            if isinstance(claude, dict) else None
+        )
+        self._mark_claude()
+
+    def _mark_claude(self) -> None:
+        """Mark the Claude tab with what the session on the row of the pull request on show is doing, and say it
+        in the row's words when the pointer rests on the tab.
+
+        A session at work pulses only while the Claude panel is out of sight: in view, its terminal shows as
+        much itself. Any other mark stays in view as well. One that waits on you goes once you have looked at
+        the session, as the row's does.
+        """
+        claude = self.claude or {}
+        marked = MARKS.get(claude.get("kind", ""))
+        if marked == "busy" and "claude" in self.visible():
+            marked = None
+        if marked != "busy":
+            self._pulse.stop()
+        elif marked != self._marked:
+            self._pulse_step = 0
+            self._pulse.start()
+        self._marked = marked
+        self._draw_mark()
+        label, sentence = claude.get("label", ""), claude.get("sentence", "")
+        joined = " " if label.endswith(("?", "!", ".")) else ". "
+        self.docks["claude"].setTabToolTip(joined.join(filter(None, (label, sentence))))
+
+    def _draw_mark(self) -> None:
+        """Give the Claude tab its mark as it is now, at this step of its pulse if it has one. No mark is an empty
+        square, which keeps the tab as wide as one with a mark: the tabs beside it do not move as it comes and goes."""
+        words = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        words.setAlphaF(BEHIND)                       # as the name of a tab behind another: a pulse is only ever on one
+        strength = 1.0
+        if self._marked == "busy":
+            strength = 0.625 + 0.375 * math.cos(2 * math.pi * self._pulse_step / PULSE_STEPS)
+        self.docks["claude"].setIcon(_mark(self._marked, words, _is_dark(), strength))
+
+    def _step_pulse(self) -> None:
+        self._pulse_step = (self._pulse_step + 1) % PULSE_STEPS
+        self._draw_mark()
+
+    def _ask_sessions(self) -> None:
+        """Ask the server whether any Claude session has changed. The answer comes to _sessions_came."""
+        request = QNetworkRequest(QUrl(f"{self.base}/sessions/status"))
+        request.setTransferTimeout(10_000)
+        reply = self.network.get(request)
+        reply.finished.connect(lambda: self._sessions_came(reply))
+
+    def _sessions_came(self, reply: QNetworkReply) -> None:
+        """Have the strip ask again where the pull request on show stands if a session has changed since last time:
+        the mark on its Claude tab may say something else now. Then ask again later, sooner while a session is at
+        work. A server that cannot say is asked again in a while."""
+        reply.deleteLater()
+        if self._released:
+            return
+        moving = False
+        said = None
+        if reply.error() == QNetworkReply.NetworkError.NoError:
+            try:
+                said = json.loads(bytes(reply.readAll().data()).decode("utf-8"))
+            except ValueError:
+                said = None
+        if isinstance(said, dict) and isinstance(said.get("version"), str):
+            moving = said.get("moving") is True
+            if self._sessions_seen is not None and said["version"] != self._sessions_seen and self.row is not None:
+                self._ask_status()
+            self._sessions_seen = said["version"]
+        self._sessions_soon.start(SESSIONS_EVERY[moving])
 
     def _loading(self, view: QWebEngineView, percent: int) -> None:
         """Note how far a pane has got with loading, and show it if that pane is the one in the GitHub panel."""
@@ -2096,6 +2210,7 @@ class DocketWindow(QMainWindow):
             tab = dock.tabWidget()
             tab.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)     # its menu is for floating and closing
             tab.installEventFilter(self.keep_inside)
+            tab.setProperty("marked", panel == "claude")          # it has room before its name for a mark: see _mark_claude
             centre = ads.DockWidgetArea.CenterDockWidgetArea
             if first_place is None:
                 first_place = self.dock_manager.addDockWidget(centre, dock)
@@ -2126,24 +2241,32 @@ class DocketWindow(QMainWindow):
         theme's "light" colour, which in a dark theme is all but the background; here they are
         the words' own colour, a little faded. This is laid over ADS's style sheet, and laid over
         again whenever ADS loads it anew.
+
+        The Claude tab's mark is drawn at the right of a square as big as a tab's icon, next to the
+        name. That tab gives up as much of its padding as is empty to the left of the mark, so the
+        mark starts where the other tabs' names do. Its mark is drawn again here, in the new colors.
         """
         palette = QApplication.palette()
         words = palette.color(QPalette.ColorRole.WindowText)
         around = palette.color(QPalette.ColorRole.Window)
         front = around.lighter(135) if around.lightness() < 128 else around.darker(106)
         size = round(QApplication.font().pointSizeF() * 1.12, 1)
+        icon = QApplication.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
+        marked = max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)
         own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
         self.dock_manager.setStyleSheet(
             own
             + OWN_STYLE
-            + "ads--CDockWidgetTab { min-height: 30px; padding: 0 6px 0 14px;"
+            + f"ads--CDockWidgetTab {{ min-height: 30px; padding: 0 6px 0 {TAB_PADDING}px;"
             " border-style: solid; border-color: palette(dark); border-width: 0 1px 2px 0; border-bottom-color: transparent; }"
+            + f' ads--CDockWidgetTab[marked="true"] {{ padding-left: {marked}px; }}'
             + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: palette(highlight); }}'
             # No padding on the name itself: ADS sizes it by its words alone, and padding would cut them off.
             + f" ads--CDockWidgetTab QLabel {{ font-size: {size}pt; font-weight: 600;"
-            f" color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.68); }}"
+            f" color: rgba({words.red()}, {words.green()}, {words.blue()}, {BEHIND}); }}"
             + ' ads--CDockWidgetTab[activeTab="true"] QLabel { color: palette(window-text); }'
         )
+        self._draw_mark()
 
     def _github_panel(self) -> QWidget:
         """The GitHub panel: a strip for getting about GitHub over its stack of panes.
@@ -2481,6 +2604,9 @@ class DocketWindow(QMainWindow):
         self._save_soon.stop()
         self._taking_back.stop()
         self._status_soon.stop()
+        self._sessions_soon.stop()
+        self._pulse.stop()
+        self._released = True
         self._reopening = None            # should the server answer about last time's pull request now, nothing opens
         for view in (self.list, *self.panes.values()):
             page = view.page()
@@ -2626,6 +2752,34 @@ def _binoculars(colour: QColor) -> QIcon:
     painter.drawPolyline(QPolygonF([QPointF(14.4, 8.7), QPointF(12.9, 2.75), QPointF(10.4, 2.75), QPointF(9, 8.6)]))
     painter.drawLine(QPointF(6.3, 5.75), QPointF(9.7, 5.75))
     painter.end()
+    return QIcon(picture)
+
+
+def _mark(marked: str | None, words: QColor, dark: bool, strength: float = 1.0) -> QIcon:
+    """The Claude tab's mark, as the list's row draws it before its words: a dot, or for a session that may be stuck,
+    a ring. It is drawn at the right of a square as big as a tab's icon, by the name, `strength` strong. A session
+    at work is in the tab's words' color, and the others in the list's own colors. With no mark, the square is empty.
+    """
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    if marked is not None:
+        color = QColor(words) if marked == "busy" else QColor(MARK_COLORS[marked]["dark" if dark else "light"])
+        radius = side * MARK_SHARE / 2
+        middle = QPointF(side - radius, side / 2)
+        painter = QPainter(picture)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(strength)
+        if marked == "stuck":
+            ring = side * 1.5 / 16                     # 1.5 pixels of 16
+            painter.setPen(QPen(color, ring))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(middle, radius - ring / 2, radius - ring / 2)
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawEllipse(middle, radius, radius)
+        painter.end()
     return QIcon(picture)
 
 

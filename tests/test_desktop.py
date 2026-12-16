@@ -3056,6 +3056,112 @@ def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, 
         window.release()
 
 
+def mark_at(window):
+    """The middle of the Claude tab's mark, as its icon draws it: on a square 64 across, at the right."""
+    return window.docks["claude"].icon().pixmap(64, 64).toImage().pixelColor(50, 32)
+
+
+@needs_qt
+def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_path):
+    from PySide6.QtGui import QColor
+
+    from review_docket.desktop import MARK_COLORS, PULSE_STEPS, _is_dark
+
+    window = a_shown_window(qt, tmp_path)
+    tab = window.docks["claude"].tabWidget()
+
+    def marked(kind, label="", sentence=""):
+        window._show_status({"reason": "r", "said": "s", "claude": {"kind": kind, "label": label, "sentence": sentence}})
+        qt.processEvents()
+        return window._marked
+
+    try:
+        window._status_soon.stop()
+        window.show_row("PR1")
+        qt.processEvents()
+        # No session: an empty square where the mark goes, so the tab is as wide either way, and nothing to say.
+        assert window._marked is None and mark_at(window).alpha() == 0 and tab.toolTip() == ""
+        plain = tab.width(), window.docks["details"].tabWidget().x()
+        # Waiting on you: the list's iris, and the row's words when the pointer rests on the tab.
+        assert marked("asking", "Input needed", "Claude asked you something 4m ago, and is waiting for your answer.") == "for_you"
+        assert mark_at(window) == QColor(MARK_COLORS["for_you"]["dark" if _is_dark() else "light"])
+        assert tab.toolTip() == "Input needed. Claude asked you something 4m ago, and is waiting for your answer."
+        assert (tab.width(), window.docks["details"].tabWidget().x()) == plain
+        for kind, mark in (("ready", "for_you"), ("done", "for_you"), ("failed", "failed"), ("open", None), ("stopped", None), ("what", None)):
+            assert marked(kind, "Words") == mark, kind
+        # A label that ends in its own question mark needs no full stop after it.
+        assert marked("quiet", "Stuck?", "Claude was mid-task.") == "stuck" and tab.toolTip() == "Stuck? Claude was mid-task."
+
+        # At work, it pulses: strong, fading to a quarter, and back. Not while you can see the Claude panel, whose
+        # terminal shows as much; its words are still there for the pointer.
+        assert marked("working", "Working", "Claude is working in this session.") == "busy" and window._pulse.isActive()
+        strong = mark_at(window).alpha()
+        for _ in range(PULSE_STEPS // 2):
+            window._step_pulse()
+        assert 0 < mark_at(window).alpha() < strong * 0.3
+        window.show_row("PR1", "claude")
+        qt.processEvents()
+        assert window._marked is None and not window._pulse.isActive() and mark_at(window).alpha() == 0
+        assert tab.toolTip() == "Working. Claude is working in this session."
+        window.show_row("PR1", "github")
+        qt.processEvents()
+        assert window._marked == "busy" and window._pulse.isActive() and mark_at(window).alpha() == strong
+
+        # No session, or words that make no sense: no mark. Nor once the pull request is put away.
+        window._show_status({"reason": "r", "said": "s", "claude": None})
+        assert window._marked is None and not window._pulse.isActive() and tab.toolTip() == ""
+        window._show_status({"claude": {"kind": 7, "label": ["x"], "sentence": None}})
+        assert window._marked is None and tab.toolTip() == ""
+        marked("asking", "Input needed", "Claude asked you something.")
+        window.close_row()
+        assert window.claude is None and window._marked is None and tab.toolTip() == ""
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_a_change_to_a_claude_session_has_the_strip_ask_again_and_sooner_while_one_is_at_work(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+    from review_docket.desktop import DocketWindow
+
+    monkeypatch.setattr(desktop, "SESSIONS_EVERY", {True: 40, False: 60_000})
+    standing = {"tracked": True, "lane": "your_turn", "lane_title": "Your turn", "reason": "r", "times": "", "said": "", "review": ""}
+    answers = {
+        "/sessions/status": {"version": "1.4", "moving": True},
+        "/pr/PR1/status": {**standing, "claude": {"kind": "running", "label": "Reviewing", "sentence": "Claude started."}},
+    }
+    asked = []
+
+    class Handler(Answer):
+        def do_GET(self):  # noqa: N802 (http.server's naming)
+            asked.append(self.path)
+            self.body = json.dumps(answers.get(self.path, {})).encode()
+            super().do_GET()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    window = DocketWindow(f"http://127.0.0.1:{server.server_address[1]}", tmp_path)
+    try:
+        window._status_soon.stop()                       # only a change to a session asks again here
+        window.show_row("PR1")
+        assert wait_for(lambda: window._marked == "busy")
+        # Asked again and again while a session is at work, the server says nothing has changed: nor does the strip ask.
+        answers["/pr/PR1/status"] = {**standing, "claude": {"kind": "ready", "label": "Review ready", "sentence": "Done."}}
+        before = asked.count("/sessions/status")
+        assert wait_for(lambda: asked.count("/sessions/status") >= before + 3)
+        assert asked.count("/pr/PR1/status") == 1 and window._marked == "busy"
+        # Something changed: the strip asks, and the tab is marked anew. With nothing at work, it waits longer to ask again.
+        answers["/sessions/status"] = {"version": "1.5", "moving": False}
+        assert wait_for(lambda: window._marked == "for_you") and window.docks["claude"].tabWidget().toolTip() == "Review ready. Done."
+        assert wait_for(lambda: window._sessions_soon.interval() == 60_000)
+    finally:
+        window.release()
+        server.shutdown()
+        server.server_close()
+    assert not window._sessions_soon.isActive() and not window._pulse.isActive()
+
+
 @needs_qt
 def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_with_the_list_put_away(qt, tmp_path, listening):
     from review_docket.desktop import DocketWindow

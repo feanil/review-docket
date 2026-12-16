@@ -344,6 +344,21 @@ def test_a_pull_requests_standing_is_there_for_the_strip_over_its_panels(site):
     assert client.get("/pr/NOPE/status").status_code == 404
 
 
+def test_what_the_rows_session_is_doing_is_there_for_the_mark_on_the_claude_tab(site):
+    client, world = site
+    assert client.get("/pr/PR2/status").json()["claude"] is None             # no session: no mark
+    client.post("/pr/PR2/session", data={"profile": "quick"}, headers=FETCH)
+    session = only_session(world)
+    # As the row says it: its kind, which the mark is drawn from, its label and its sentence, for the tab's tooltip.
+    claude = client.get("/pr/PR2/status").json()["claude"]
+    assert (claude["kind"], claude["label"]) == ("running", "Reviewing")
+    assert claude["sentence"].startswith("Claude started a first pass")
+    world.finish(session.id)
+    claude = client.get("/pr/PR2/status").json()["claude"]
+    assert (claude["kind"], claude["label"]) == ("ready", "Review ready")
+    assert claude["sentence"].startswith("Claude finished a first pass") and claude["sentence"].endswith("You have not looked at it yet.")
+
+
 def test_a_claude_panel_with_no_review_offers_to_start_one_or_a_blank_session_or_connect_one(site, tmp_path):
     from review_docket.config import parse_config
 

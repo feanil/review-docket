@@ -592,7 +592,8 @@ def create_app(
         the window learns it here even while the list, which also says, is put away. And
         its address on GitHub, which the window needs to tell a link to it from any other. The
         window shows it nowhere, so it is given even while the pull request is masked; its
-        GitHub panel goes there in any case.
+        GitHub panel goes there in any case. And what the session its row shows is doing, as
+        the row says it, for the mark on its Claude tab; null with no session.
         """
         data = load_detail(request, pr_id)
         if data is None:
@@ -600,11 +601,13 @@ def create_app(
         view = data.view
         short, said = view.times
         review = view.tab_session
+        session = view.session
         return JSONResponse({
             "tracked": True, "lane": view.lane, "lane_title": LANE_TITLES[view.lane], "reason": view.status.reason,
             "times": short, "said": said, "review": review, "github": safe_url(data.row["url"]) or "",
             # Why it is on your list, when you only watch it: the strip shows binoculars, as the row does.
             "watching": view.watching,
+            "claude": {"kind": session.kind, "label": session.label, "sentence": session.sentence} if session else None,
         })
 
     def picker(request: Request, pr_id: str, current: str) -> dict:

@@ -135,6 +135,14 @@ A dot before the label means the session is running in a terminal here now. Besi
 is what all the pull request's sessions have cost together: "$3.20" as Claude Code reported it,
 "~$3.20" where some of it is estimated. A session on several pull requests counts toward each.
 
+**In the desktop window, the Claude tab says it too,** for the session the row shows, so you can
+tell from GitHub or the details when to switch. A mark before the tab's name pulses while Claude
+is at work (Checking out, Reviewing, Working). It is a dot in the row's highlight color for
+Review ready, Input needed and Finished, an amber ring for Stuck?, and a red dot for Failed. Idle
+and Stopped have none. While you can see the Claude panel, it does not pulse, since the terminal
+shows Claude at work. Point at the tab for the row's words. The tab hears of a change within a
+few seconds while a session is at work, and within 15 seconds otherwise.
+
 ### What counts as looking
 
 Review ready and Finished say that Claude has finished something you have not seen.
