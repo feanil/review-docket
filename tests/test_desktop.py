@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+import review_docket
 from review_docket import cli, doctor
 from review_docket.config import parse_config
 
@@ -60,6 +61,9 @@ def fake_window(monkeypatch):
     )
     module.complain = opened.complaints.append
     monkeypatch.setitem(sys.modules, "review_docket.desktop", module)
+    # `from . import desktop` takes the package's attribute before sys.modules, and the Qt tests
+    # leave the real module there: without this, a test after them would open a real window.
+    monkeypatch.setattr(review_docket, "desktop", module, raising=False)
     return opened
 
 
@@ -174,6 +178,7 @@ def test_the_window_will_not_point_at_someone_elses_server(tmp_path, fake_window
 
 def test_without_the_optional_extra_it_says_how_to_get_it(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "review_docket.desktop", None)        # importing it now fails
+    monkeypatch.delattr(review_docket, "desktop", raising=False)           # even after the Qt tests (see fake_window)
     config = parse_config({}, base_dir=tmp_path)
     assert cli.run_app(config, port=free_port(), background_sync=False) == 1
     assert "uv sync --extra desktop" in capsys.readouterr().err             # the tests run from a clone
