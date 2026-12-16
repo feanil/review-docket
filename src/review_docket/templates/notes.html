@@ -28,7 +28,7 @@
   <div class="notes-field" id="notes-field">
     <pre class="notes-paint" id="notes-paint" aria-hidden="true"></pre>
     {# The line break after the opening tag is the one a browser drops, so notes that start with one keep it. #}
-    <textarea id="notes-text" class="notes-text" placeholder="Jot down whatever you want to remember about this pull request. Markdown or plain text: it is saved as you type." autocomplete="off">
+    <textarea id="notes-text" class="notes-text" autocomplete="off">
 {{ notes.text }}</textarea>
   </div>
   <p class="notes-where fine">Kept in <code>{{ where }}</code></p>

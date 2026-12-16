@@ -913,7 +913,6 @@ a.history-title:hover { text-decoration: underline; }
   overflow-y: auto; scrollbar-gutter: stable;
 }
 .notes-text { resize: none; background: var(--surface); color: var(--ink); border-color: var(--rule); }
-.notes-text::placeholder { color: var(--ink-3); }
 /* A box you type in always shows that it has the keyboard: its border, not a ring around the page's edge. */
 .notes-text:focus-visible { outline: none; border-color: var(--iris); box-shadow: 0 0 0 1px var(--iris); }
 /* The copy is drawn by the page's script, which marks the field once it has: until then the box shows its own text. */
