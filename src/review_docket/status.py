@@ -114,6 +114,9 @@ class Status:
     notes: tuple[str, ...] = ()
     was: str | None = None            # for a stalled or overridden status, the lane the rules chose
     overridden: bool = False
+    # For an overridden status: the lane it goes back to without your choice, which may be the one you chose.
+    # Unlike `was`, it is set when the two are the same.
+    rules_lane: str | None = None
     stalled_at: str | None = None     # for one stalled by time: when it had been quiet long enough
     snoozed: bool = False             # you set it aside: it stays in its lane, at the foot of it
     firm: bool = False                # rests on a plain fact, which no reading of the conversation can change
@@ -278,13 +281,15 @@ def went_quiet(status: Status, quiet_since: str | None, now: datetime, settings:
 
 
 def apply_override(status: Status, lane: str | None, set_at: str | None, now: datetime) -> Status:
-    """Apply a lane the user chose by hand. It holds until the pull request sees new activity."""
+    """Apply a lane the user chose by hand. It holds until the pull request sees new activity. Its words name the
+    lane the rules would put it in, where that is another."""
     if not lane or lane not in LANES or not set_at:
         return status
     if status.last_activity_at and status.last_activity_at > set_at:
         return status
+    elsewhere = f" from {LANE_TITLES[status.lane]}" if status.lane != lane else ""
     words = (
-        f"You moved this here {_span(set_at, now)} ago. "
+        f"You moved this here{elsewhere} {_span(set_at, now)} ago. "
         f"{'Claude reads it as' if status.read else 'The rules say'}: {_lower_first(status.reason)}"
     )
     return replace(
@@ -292,6 +297,7 @@ def apply_override(status: Status, lane: str | None, set_at: str | None, now: da
         lane=lane,
         was=status.lane if status.lane != lane else status.was,
         overridden=True,
+        rules_lane=status.lane,
         reason=words,
     )
 

@@ -495,8 +495,13 @@ def test_bot_review_on_my_pull_request_does_not_count_as_review():
 def test_override_holds_until_there_is_new_activity():
     waiting = status_of(my_review("CHANGES_REQUESTED", day(9)), **reviewed("CHANGES_REQUESTED", day(9), head_sha="old"))
     moved = apply_override(waiting, "blocked", day(10), NOW)
-    assert (moved.lane, moved.was, moved.overridden) == ("blocked", "their_turn", True)
-    assert moved.reason.startswith("You moved this here 1 day ago. The rules say: waiting on @alice")
+    assert (moved.lane, moved.was, moved.rules_lane, moved.overridden) == ("blocked", "their_turn", "their_turn", True)
+    assert moved.reason.startswith("You moved this here from Their turn 1 day ago. The rules say: waiting on @alice")
+
+    # Where the rules put it where you did, there is no other lane to name, and that is the one it goes back to.
+    same = apply_override(waiting, "their_turn", day(10), NOW)
+    assert (same.lane, same.rules_lane, same.overridden) == ("their_turn", "their_turn", True)
+    assert same.reason.startswith("You moved this here 1 day ago. The rules say: waiting on @alice")
 
     earlier = apply_override(waiting, "blocked", day(8), NOW)  # set before the last activity
     assert (earlier.lane, earlier.overridden) == ("their_turn", False)

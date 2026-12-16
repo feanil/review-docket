@@ -454,6 +454,9 @@ def test_a_row_something_else_keeps_says_so_and_stays(tmp_path):
     row = board_row(client.get("/").text, "PR7")
     assert ">Stop watching</button>" in row and "data-undo" not in row
     assert "It stays on your list: you have reviewed or commented on it." in row
+    # It leads with the struck binoculars, as in the list of mentions, whose rows on the same page are named for the
+    # same ids: the lane marker's list names its own apart.
+    assert 'id="struck-binoculars-off-lane-PR7"' in row and 'mask="url(#struck-binoculars-off-lane-PR7)"' in row
 
     client.post("/pr/PR7/track", data={"followed": "0"}, headers=FETCH)
     row = board_row(client.get("/").text, "PR7")
@@ -512,6 +515,7 @@ def test_a_review_asked_of_you_by_name_can_be_watched_instead_and_taken_back(tmp
         'data-undo="Took you off the reviewers of openedx/openedx-core#9. You watch it now."'
     ) in row
     assert '<input type="hidden" name="followed" value="1">' in row and "Watch instead of reviewing</button>" in row
+    assert "Takes you off its reviewers on GitHub" not in row        # its title says so; no note under it
     # A review asked of a team you are in has none: GitHub cannot take one person off a team's request.
     assert "watch-instead" not in board_row(page, "PR1")
 
@@ -558,3 +562,70 @@ def test_a_refused_step_back_says_why_and_changes_nothing(tmp_path):
     # Asked of a team you are in, there is no request of yours to take back; and only a tracked pull request.
     assert client.post("/pr/PR1/watch-instead", data={"watching": "1"}, headers=FETCH).status_code == 409
     assert client.post("/pr/nothing/watch-instead", data={"watching": "1"}, headers=FETCH).status_code == 404
+
+
+# ------------------------------------------------- reviewing instead of watching
+
+
+def test_a_pull_request_you_only_watch_can_be_reviewed_instead_and_taken_back(tmp_path):
+    client, config, github, started = an_app(tmp_path, followed=[(6, ())])
+    page = client.get("/").text
+    row = board_row(page, "PR6")
+    assert (
+        'action="/pr/PR6/review-instead" data-async data-syncs '
+        'data-undo="Added you to the reviewers of openedx/openedx-core#6."'
+    ) in row
+    assert '<input type="hidden" name="reviewing" value="1">' in row and "Review instead of watching</button>" in row
+    assert 'name="was"' not in row
+    # A review asked of you, by name or through a team, has none.
+    assert "review-instead" not in board_row(page, "PR1")
+
+    assert client.post("/pr/PR6/review-instead", data={"reviewing": "1"}, headers=FETCH).status_code == 204
+    assert github.review_requests == [("PR6", "U_me")] and started == [True]
+    # You still watch it by hand, until you choose Stop watching.
+    store = StateStore(config.state_dir, config.local_state_dir)
+    assert store.get(CORE, 6, sensitive=False) == PrState(followed=True)
+
+    # Undo: the same form, the other way round. GitHub takes you off its reviewers again.
+    assert client.post("/pr/PR6/review-instead", data={"reviewing": "0"}, headers=FETCH).status_code == 204
+    assert github.rest_calls == [("DELETE", "/repos/openedx/openedx-core/pulls/6/requested_reviewers", {"reviewers": ["me"]})]
+    assert store.get(CORE, 6, sensitive=False) == PrState(followed=True) and len(started) == 2
+
+
+def test_one_you_stepped_back_from_can_be_reviewed_again_and_its_undo_steps_back_again(tmp_path):
+    client, config, github, _ = an_app(tmp_path, github=asked_by_name())
+    store = StateStore(config.state_dir, config.local_state_dir)
+    client.post("/pr/PR9/watch-instead", data={"watching": "1", "followed": "1"}, headers=FETCH)
+    row = board_row(client.get("/").text, "PR9")
+    assert "/pr/PR9/review-instead" in row and '<input type="hidden" name="was" value="stepped-back">' in row
+
+    data = {"reviewing": "1", "was": "stepped-back"}
+    assert client.post("/pr/PR9/review-instead", data=data, headers=FETCH).status_code == 204
+    assert github.review_requests == [("PR9", "U_me")]
+    assert store.get(CORE, 9, sensitive=False) == PrState(followed=True)
+    row = board_row(client.get("/").text, "PR9")
+    assert 'class="watching"' not in row and "/pr/PR9/watch-instead" in row and "review-instead" not in row
+
+    # Undo: off its reviewers again, and one you stepped back from at once, before the sync brings word from GitHub.
+    assert client.post("/pr/PR9/review-instead", data={**data, "reviewing": "0"}, headers=FETCH).status_code == 204
+    assert github.rest_calls[-1] == ("DELETE", "/repos/openedx/openedx-core/pulls/9/requested_reviewers", {"reviewers": ["me"]})
+    assert store.get(CORE, 9, sensitive=False) == PrState(followed=True, stepped_back_at="2026-12-11T12:00:00Z")
+    assert 'title="Watching. You stepped back from reviewing it."' in board_row(client.get("/").text, "PR9")
+
+
+def test_a_refused_review_instead_says_why_and_changes_nothing(tmp_path):
+    github = asked_by_name()
+    github.add_pr(pr_node("PR10", CORE, 10, viewerDidAuthor=True, author={"login": "me"}), "author:@me")
+    client, config, *_ = an_app(tmp_path, github=github, followed=[(6, ())])
+    github.refuse = "Must have triage access to request reviewers"
+    response = client.post("/pr/PR6/review-instead", data={"reviewing": "1"}, headers=FETCH)
+    assert response.status_code == 409
+    assert response.text == "GitHub would not add you as a reviewer: Must have triage access to request reviewers"
+    assert StateStore(config.state_dir, config.local_state_dir).get(CORE, 6, sensitive=False) == PrState(followed=True)
+    # Not one asked of you by name already, nor your own, nor one that is not on your list.
+    github.refuse = None
+    assert client.post("/pr/PR9/review-instead", data={"reviewing": "1"}, headers=FETCH).status_code == 409
+    assert client.post("/pr/PR10/review-instead", data={"reviewing": "1"}, headers=FETCH).status_code == 409
+    assert "review-instead" not in board_row(client.get("/").text, "PR10")
+    assert client.post("/pr/nothing/review-instead", data={"reviewing": "1"}, headers=FETCH).status_code == 404
+    assert github.review_requests == []

@@ -213,8 +213,12 @@ pointer rests on it.
 title (or press `m` on the selected row). A list of the other lanes opens from it, each
 with its marker; the lane it is in is marked "where it is". Choose one and the row moves
 there. A lane you choose holds until someone next acts on the pull request, or until it has
-been quiet for `stalled_after_days` since you chose it, and while it does, the list also
-offers **Back to where the rules put it**. `Esc` closes the list.
+been quiet for `stalled_after_days` since you chose it. While it holds, the row has a
+**moved by you** tag beside its title, and its sentence names the lane the rules would put
+it in ("You moved this here from Your turn 2 days ago"). The list marks the lane it is in
+"you put it here", and offers that other lane only as the way back: **Back to Your turn**.
+If the rules put it where you did, the lane it is in is marked "you and the rules", and
+there is nothing to go back to. `Esc` closes the list.
 
 **To take off a pull request you chose to watch** (with Watch, from the list of mentions),
 choose **Stop watching** at the foot of the same list. The row goes at once, and the notice
@@ -234,6 +238,14 @@ or you review it after all. The list offers this only when your review was asked
 by name. GitHub cannot take one person off a request made to a team, so a review asked of
 a team you are in does not have it. If GitHub refuses (you may not change who reviews
 pull requests in that repository, say), the notice says why, and nothing changes.
+
+**To review a pull request you only watch**, choose **Review instead of watching** at the
+foot of the same list. It adds you to the pull request's reviewers on GitHub, as **I'll
+review** in the list of mentions does, and the sync that starts brings it back as a review
+asked of you. The notice under the top bar offers **Undo** for a few seconds, which takes
+you off its reviewers again. If you had stepped back from reviewing it, that is over. If
+you watch it by hand, you still do: **Stop watching** is in the same list. If GitHub
+refuses, the notice says why, and nothing changes.
 
 **Binoculars before a row's sentence** mean you only watch it: you are neither its author
 nor one of its reviewers, and it is on your list because you stepped back from reviewing

@@ -11,30 +11,34 @@
 
 {# A row's lane marker, as the button that moves it to another lane: it opens the list of lanes, hung from
    its left. The lane it is in is marked and not offered. A snooze is left to the snooze button. A lane you
-   chose can be handed back to the rules. A pull request you chose to watch, from the list of mentions, can be
+   chose can be handed back to the rules, by name: "Back to Your turn". That lane is not offered as one to choose,
+   since choosing it would only hold the row where the rules put it; and where the rules put it where you did,
+   there is nothing to go back to. A pull request you chose to watch, from the list of mentions, can be
    taken off it here: it goes at once, with a way to undo that, unless something else keeps it on your list. Where
    your review was asked of you by name, not of a team you are in, you can watch it instead: that takes you off its
-   reviewers on GitHub and keeps it on your list as one you watch, with a way to undo that too. "m" opens the list
-   for the selected row. #}
+   reviewers on GitHub and keeps it on your list as one you watch, with a way to undo that too. Where you only watch
+   it, you can review it instead: that adds you to its reviewers on GitHub, with a way to undo that as well. "m"
+   opens the list for the selected row. #}
 {% macro move_menu(row) -%}
 {% set here = lane_titles[row.lane] %}
+{% set rules_lane = row.status.rules_lane if row.status.overridden else None %}
 <details class="move-menu">
   <summary class="move-marker" aria-label="{{ here }}. Move to another lane" title="{{ here }}. Move to another lane (m)">{{ court(row.lane) }}</summary>
   <div class="move-choices" role="group" aria-label="Move to">
     {% for lane, title in lane_titles.items() %}
     {% if lane == row.lane %}
-    <p class="choice is-current" aria-current="true">{{ court(lane) }}<span class="choice-name">{{ title }}</span><span class="choice-how">where it is</span></p>
-    {% else %}
+    <p class="choice is-current" aria-current="true">{{ court(lane) }}<span class="choice-name">{{ title }}</span><span class="choice-how">{% if not rules_lane %}where it is{% elif rules_lane == lane %}you and the rules{% else %}you put it here{% endif %}</span></p>
+    {% elif lane != rules_lane %}
     <form method="post" action="/pr/{{ row.id }}/lane" data-async>
       <input type="hidden" name="lane" value="{{ lane }}">
       <button type="submit" class="choice">{{ court(lane) }}<span class="choice-name">{{ title }}</span></button>
     </form>
     {% endif %}
     {% endfor %}
-    {% if row.status.overridden %}
+    {% if rules_lane and rules_lane != row.lane %}
     <form method="post" action="/pr/{{ row.id }}/lane" data-async>
       <input type="hidden" name="lane" value="">
-      <button type="submit" class="choice choice-more">Back to where the rules put it</button>
+      <button type="submit" class="choice choice-more" aria-label="Back to {{ lane_titles[rules_lane] }}, the rules' lane">{{ icon("back") }}<span class="choice-name">Back to</span><span class="court court-{{ rules_lane }}" aria-hidden="true"></span><span class="choice-name">{{ lane_titles[rules_lane] }}</span><span class="choice-how">the rules' lane</span></button>
     </form>
     {% endif %}
     <p class="move-note">A lane you choose holds until someone next acts on the pull request.</p>
@@ -46,12 +50,20 @@
       {% if not row.followed %}<input type="hidden" name="followed" value="1">{% endif %}
       <button type="submit" class="choice choice-more" title="Take yourself off its reviewers on GitHub, and keep it on your list as one you watch">{{ icon("binoculars") }}Watch instead of reviewing</button>
     </form>
-    <p class="move-note">Takes you off its reviewers on GitHub. It stays on your list, under Watching.</p>
+    {% endif %}
+    {% if row.can_review %}
+    {# Its Undo sends this back with "reviewing" a "0": you are taken off its reviewers again, and where you had
+       stepped back from reviewing it, you have again. #}
+    <form method="post" action="/pr/{{ row.id }}/review-instead" data-async data-syncs data-undo="Added you to the reviewers of {{ 'a sensitive pull request' if row.hidden else row.ref }}.">
+      <input type="hidden" name="reviewing" value="1">
+      {% if row.stepped_back %}<input type="hidden" name="was" value="stepped-back">{% endif %}
+      <button type="submit" class="choice choice-more" title="Add yourself to its reviewers on GitHub, and keep it on your list as a review asked of you">{{ icon("hand") }}Review instead of watching</button>
+    </form>
     {% endif %}
     {% if row.followed %}
     <form method="post" action="/pr/{{ row.id }}/track" data-async data-syncs{% if not row.kept_by %} data-undo="Stopped watching {{ 'a sensitive pull request' if row.hidden else row.ref }}."{% endif %}>
       <input type="hidden" name="followed" value="0">
-      <button type="submit" class="choice choice-more" title="{% if row.kept_by %}Stop watching it. It stays on your list: {{ row.kept_by }}.{% else %}Take it off your list. You chose to watch it, and nothing else puts it there.{% endif %}">Stop watching</button>
+      <button type="submit" class="choice choice-more" title="{% if row.kept_by %}Stop watching it. It stays on your list: {{ row.kept_by }}.{% else %}Take it off your list. You chose to watch it, and nothing else puts it there.{% endif %}">{# The list of mentions, on the same page, names its struck pictures for the same ids. #}{{ icon("binoculars-off", "lane-" ~ row.id) }}Stop watching</button>
     </form>
     {% if row.kept_by %}<p class="move-note">It stays on your list: {{ row.kept_by }}.</p>{% endif %}
     {% endif %}
@@ -114,6 +126,9 @@
     head is where the circle begins, pointing the way back. -#}
 {%- elif name == "history" -%}
 <path d="M2.75 8A5.25 5.25 0 1 1 4.29 11.71"/><path d="M1.25 6.5 2.75 8.25 4.25 6.5M8 5v3.25l2.25 1.5"/>
+{#- An arrow that turns back on itself, for handing a lane you chose back to the rules. -#}
+{%- elif name == "back" -%}
+<path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 0 8H7"/>
 {#- A cross, to close a dialog. -#}
 {%- elif name == "close" -%}
 <path d="M4 4l8 8M12 4l-8 8"/>
@@ -285,6 +300,8 @@
   <div class="what">
     <p class="headline">
       <a class="title{% if row.hidden %} is-masked{% endif %}" href="/pr/{{ row.id }}" data-detail>{{ row.title }}</a>
+      {# A lane you chose, which holds against the rules until someone next acts on it. #}
+      {% if row.status.overridden %}{% set rules_lane = row.status.rules_lane %}<span class="tag tag-moved" title="You chose this lane. {% if rules_lane and rules_lane != row.lane %}The rules would put it in {{ lane_titles[rules_lane] }}.{% else %}The rules put it here too.{% endif %}">moved by you</span>{% endif %}
       {# What the checks are doing has a column of its own on the row, so it is not said again here. #}
       {% for note in row.status.notes if not note.startswith("checks ") %}<span class="tag{% if note == 'merge conflicts' %} tag-bad{% endif %}">{{ note }}</span>{% endfor %}
     </p>

@@ -306,7 +306,8 @@ def move_menu(html, pr_id):
 
 def test_a_rows_lane_marker_opens_the_lanes_it_can_be_moved_to(tmp_path):
     client, _, _, _ = a_turn_of_mine(tmp_path)
-    menu = move_menu(client.get("/").text, "PR1")
+    html = client.get("/").text
+    menu = move_menu(html, "PR1")
     # The marker is the button, and says what it is and what it does, with its key.
     summary = menu.split("</summary>")[0]
     assert 'aria-label="Your turn. Move to another lane"' in summary and "(m)" in summary
@@ -318,7 +319,7 @@ def test_a_rows_lane_marker_opens_the_lanes_it_can_be_moved_to(tmp_path):
     # Where it is now is marked, and not offered. Nothing to hand back to the rules: they put it there.
     assert '<p class="choice is-current" aria-current="true"><span class="court court-your_turn"' in menu
     assert "Your turn</span><span class=\"choice-how\">where it is" in menu
-    assert "Back to where the rules put it" not in menu
+    assert 'name="lane" value="">' not in menu and "Back to" not in menu and "tag-moved" not in row_of(html, "PR1")
     assert "A lane you choose holds until someone next acts on the pull request." in menu
 
 
@@ -327,18 +328,41 @@ def test_a_row_moved_from_its_marker_goes_to_that_lane_and_can_go_back_to_the_ru
     assert client.post("/pr/PR1/lane", content="lane=blocked", headers=FETCH).status_code == 204
     html = client.get("/").text
     assert "/pr/PR1" in lane(html, "blocked", "not_started") and "/pr/PR1" not in lane(html, "your_turn", "ready")
+    # The row says you chose its lane, and where the rules would put it.
+    row = row_of(html, "PR1")
+    assert '<span class="tag tag-moved" title="You chose this lane. The rules would put it in Your turn.">moved by you</span>' in row
+    assert "You moved this here from Your turn" in row
     menu = move_menu(html, "PR1")
-    assert 'aria-label="Blocked. Move to another lane"' in menu and 'value="your_turn"' in menu and 'value="blocked"' not in menu
-    assert 'name="lane" value="">' in menu and "Back to where the rules put it" in menu      # you put it there
+    assert 'aria-label="Blocked. Move to another lane"' in menu
+    assert "Blocked</span><span class=\"choice-how\">you put it here" in menu
+    # Neither where it is nor where the rules put it is offered as a lane to choose. The rules' lane is the way back.
+    assert re.findall(r'name="lane" value="([a-z_]*)"', menu) == ["ready", "their_turn", "not_started", "stalled", ""]
+    back = menu.split('name="lane" value="">')[1].split("</form>")[0]
+    assert 'aria-label="Back to Your turn, the rules\' lane"' in back and "icon-back" in back
+    assert '<span class="court court-your_turn" aria-hidden="true"></span><span class="choice-name">Your turn</span>' in back
 
     assert client.post("/pr/PR1/lane", content="lane=", headers=FETCH).status_code == 204
     html = client.get("/").text
-    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "Back to where the rules put it" not in move_menu(html, "PR1")
+    assert "/pr/PR1" in lane(html, "your_turn", "ready") and "Back to" not in move_menu(html, "PR1")
+    assert "tag-moved" not in row_of(html, "PR1")
     # A snoozed row stays in its lane, and its marker offers the others as any row's does.
     client.post("/pr/PR2/snooze", content="snoozed=1", headers=FETCH)
     menu = move_menu(client.get("/").text, "PR2")
     assert "is-current" in menu and len(re.findall(r'name="lane" value="[a-z_]+"', menu)) == 5
-    assert "Back to where the rules put it" not in menu
+    assert "Back to" not in menu
+
+
+def test_a_row_you_put_where_the_rules_put_it_has_nothing_to_go_back_to(tmp_path):
+    client, _, _, _ = a_turn_of_mine(tmp_path)
+    assert client.post("/pr/PR1/lane", content="lane=your_turn", headers=FETCH).status_code == 204
+    html = client.get("/").text
+    row = row_of(html, "PR1")
+    assert 'title="You chose this lane. The rules put it here too.">moved by you</span>' in row
+    assert "You moved this here " in row and "You moved this here from" not in row
+    menu = move_menu(html, "PR1")
+    assert "Your turn</span><span class=\"choice-how\">you and the rules" in menu
+    assert re.findall(r'name="lane" value="([a-z_]*)"', menu) == ["ready", "their_turn", "blocked", "not_started", "stalled"]
+    assert "Back to" not in menu
 
 
 # ----------------------------------------------------------------- snooze

@@ -174,6 +174,10 @@ class PrView:
     # Your review was asked of you by name, not of a team you are in: the lane marker's list offers to take you off
     # its reviewers and watch it instead.
     can_step_back: bool = False
+    # You only watch it: the lane marker's list offers to add you to its reviewers instead. `stepped_back` says you
+    # watch it because you took yourself off them, with Watch instead of reviewing.
+    can_review: bool = False
+    stepped_back: bool = False
 
     @property
     def lane(self) -> str:
@@ -377,7 +381,8 @@ def _load_views(
         hidden = bool(row["is_sensitive"]) and not show_sensitive
         choice = choices.get(f"{row['repo']}#{row['number']}".lower(), PrState())
         reasons = set(json.loads(row["tracked_because"] or "[]"))
-        if stepped_back(pr_facts, viewer, choice.stepped_back_at):
+        is_stepped_back = stepped_back(pr_facts, viewer, choice.stepped_back_at)
+        if is_stepped_back:
             reasons.discard("review_requested")    # GitHub has taken you off its reviewers; the cache learns at the next sync
         if reasons == {"followed"} and not choice.followed:
             continue          # you have just stopped tracking it by hand: it goes now, not at the next sync
@@ -430,6 +435,8 @@ def _load_views(
                 next((words for reason, words in WATCHED_BY if reason in reasons), "You are neither its author nor a reviewer.")
             ) if status.role == "watching" else "",
             can_step_back=status.role == "reviewer" and row["viewer_request"] == "direct",
+            can_review=status.role == "watching",
+            stepped_back=is_stepped_back,
         )
     return views, groups
 

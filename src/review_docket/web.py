@@ -1107,6 +1107,19 @@ def create_app(
         manager.start(again=True)
         return _done(request)
 
+    def change_my_review(pr_id: str, repo: str, number: int, *, reviewing: bool) -> None:
+        """Add yourself to a pull request's reviewers on GitHub (`reviewing`), or take yourself off them."""
+        with connect_github() as client:
+            viewer = client.query(queries.VIEWER_ID).data["viewer"]
+            if reviewing:
+                client.mutate(queries.REQUEST_MY_REVIEW, {"pr": pr_id, "me": viewer["id"]})
+            else:
+                owner, _, name = repo.partition("/")
+                client.rest(
+                    "DELETE", f"/repos/{quote(owner)}/{quote(name)}/pulls/{int(number)}/requested_reviewers",
+                    {"reviewers": [viewer["login"]]},
+                )
+
     @app.post("/pr/{pr_id}/watch-instead")
     async def watch_instead(request: Request, pr_id: str):
         """Watch instead of reviewing, from the lane marker's list on a row whose review was asked of you by name:
@@ -1137,21 +1150,8 @@ def create_app(
             )
         if not watching and not current.stepped_back_at:
             return PlainTextResponse("You have not stepped back from reviewing this one.", status_code=404)
-
-        def tell_github() -> None:
-            with connect_github() as client:
-                viewer = client.query(queries.VIEWER_ID).data["viewer"]
-                if watching:
-                    owner, _, name = row["repo"].partition("/")
-                    client.rest(
-                        "DELETE", f"/repos/{quote(owner)}/{quote(name)}/pulls/{int(row['number'])}/requested_reviewers",
-                        {"reviewers": [viewer["login"]]},
-                    )
-                else:
-                    client.mutate(queries.REQUEST_MY_REVIEW, {"pr": pr_id, "me": viewer["id"]})
-
         try:
-            await run_in_threadpool(tell_github)
+            await run_in_threadpool(change_my_review, pr_id, row["repo"], row["number"], reviewing=not watching)
         except GitHubError as error:
             what = "take you off its reviewers" if watching else "ask for your review again"
             return PlainTextResponse(f"GitHub would not {what}: {error}", status_code=409)
@@ -1162,6 +1162,49 @@ def create_app(
             # The form asks to stop tracking it by hand only where stepping back began that.
             followed = current.followed and form.get("followed") != "0"
             store.set_stepped_back(row["repo"], row["number"], sensitive=sensitive, at=None, followed=followed)
+        await run_in_threadpool(recorder.record_quietly)
+        manager.start(again=True)
+        return _done(request)
+
+    @app.post("/pr/{pr_id}/review-instead")
+    async def review_instead(request: Request, pr_id: str):
+        """Review instead of watching, from the lane marker's list on a row you only watch: add yourself to its
+        reviewers on GitHub. The sync that starts brings it back as a review asked of you. If you had stepped back
+        from reviewing it, with Watch instead of reviewing, that is over; watching it by hand is not, which Stop
+        watching ends.
+
+        Its Undo (`reviewing=0`) takes you off its reviewers again. Where the form says `was=stepped-back`, you had
+        stepped back from reviewing it, and the Undo makes it one you stepped back from again, at once.
+        """
+        form = await _form(request)
+        reviewing = form.get("reviewing") == "1"
+        conn = open_db()
+        try:
+            row = conn.execute(
+                "SELECT repo, number, is_sensitive, state, viewer_is_author, viewer_request FROM pull_requests "
+                "WHERE id = ? AND tracked = 1",
+                (pr_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None or row["state"] != "OPEN":
+            return PlainTextResponse("Only an open pull request on your list can be reviewed instead.", status_code=404)
+        if row["viewer_is_author"]:
+            return PlainTextResponse("You opened it, so you cannot be one of its reviewers.", status_code=409)
+        sensitive = bool(row["is_sensitive"])
+        current = store.get(row["repo"], row["number"], sensitive=sensitive)
+        if reviewing and row["viewer_request"] == "direct" and not current.stepped_back_at:
+            return PlainTextResponse("Your review is already asked of you.", status_code=409)
+        try:
+            await run_in_threadpool(change_my_review, pr_id, row["repo"], row["number"], reviewing=reviewing)
+        except GitHubError as error:
+            what = "add you as a reviewer" if reviewing else "take you off its reviewers"
+            return PlainTextResponse(f"GitHub would not {what}: {error}", status_code=409)
+        if reviewing and current.stepped_back_at:
+            store.set_stepped_back(row["repo"], row["number"], sensitive=sensitive, at=None, followed=current.followed)
+        elif not reviewing and form.get("was") == "stepped-back":
+            at = clock().strftime(db.TIME_FORMAT) if clock else db.utc_now()
+            store.set_stepped_back(row["repo"], row["number"], sensitive=sensitive, at=at, followed=current.followed)
         await run_in_threadpool(recorder.record_quietly)
         manager.start(again=True)
         return _done(request)
