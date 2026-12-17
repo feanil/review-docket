@@ -132,10 +132,10 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   sign out.
 - **Back, forward, reload and home** for the GitHub panel are above it (Alt+Left, Alt+Right,
   F5 or Ctrl+R, Alt+Home), with its address. **Home** takes it back to its pull request's own page,
-  wherever you have wandered from it. **Open in browser** hands the page to your usual
-  browser. The keys are the panel's only while you are not typing in a terminal, where every
-  key is Claude Code's, or in your notes, or reading the details. Ctrl+W closes the pull
-  request from anywhere but a terminal.
+  wherever you have wandered from it. **Open in browser**, the box with an arrow going out of
+  it, after the address, hands the page to your usual browser. The keys are the panel's only
+  while you are not typing in a terminal, where every key is Claude Code's, or in your notes,
+  or reading the details. Ctrl+W closes the pull request from anywhere but a terminal.
 - **The address can be typed in**, as in Chrome. Click it, or press Ctrl+L, and all of it is
   selected, ready to type over. Enter goes to what you typed (`https://` is added if you left
   it off), and Escape puts back the page's own address. Only web pages are opened from it:
@@ -219,8 +219,8 @@ on Linux; see [Setup](../README.md#setup).)
   before, opening the find box again with its words if it was closed, and ⌘E looks for what
   you picked out on the page.
 - **The GitHub panel's strip is Safari's.** Its address leaves out `https://` until you click
-  in it or press ⌘L, Open in Browser is a picture with the words in its tooltip, and a page
-  loading is a line in your accent colour along the hairline under the strip.
+  in it or press ⌘L, and a page loading is a line in your accent colour along the hairline
+  under the strip.
 - **It looks like a Mac app.** The title bar has the colour of the list's top bar, so the
   two read as one band; the buttons over GitHub are the Mac's own symbols; the dividers
   between the list and the panels are lines; and a place's tabs are drawn as Safari's, sharing

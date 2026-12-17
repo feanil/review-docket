@@ -1552,14 +1552,14 @@ def test_the_github_strip_looks_like_chromes_and_its_address_shows_a_text_cursor
 
     window = a_window(tmp_path)
     try:
-        buttons = (window.back, window.forward, window.reload, window.home)
+        buttons = (window.back, window.forward, window.reload, window.home, window.outside)
         for action in buttons:
             # Pictures of our own, a little quieter than the words, and fainter while the button cannot be used.
             assert 0 < strongest(action, QIcon.Mode.Disabled) < strongest(action, QIcon.Mode.Normal) < 255, action.text()
             assert "border-radius: 15px" in window.bar.widgetForAction(action).styleSheet()      # a circle on hover
-        # Open in browser keeps its words, in a pill as tall as the circles. Closing has a key and no button.
-        assert window.bar.widgetForAction(window.outside).text() == "Open in browser"
-        assert "padding: 5px 12px" in window.bar.widgetForAction(window.outside).styleSheet()
+        # Open in browser is a picture like the rest, with its words in its tooltip. Closing has a key and no button.
+        assert window.bar.widgetForAction(window.outside).toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert window.outside.toolTip() == "Open this page in your usual browser"
         assert window.bar.widgetForAction(window.close_action) is None and window.close_action in window.actions()
         # The desktop goes from light to dark: the pictures are drawn again, in the words' new color.
         before = [action.icon().cacheKey() for action in buttons]
@@ -2430,8 +2430,6 @@ def test_on_a_mac_a_hairline_parts_the_strip_from_the_page_and_the_loading_line_
 
 @needs_qt
 def test_on_a_mac_the_strip_is_safaris_size_and_its_address_leaves_out_https_until_you_are_in_it(qt, tmp_path, monkeypatch):
-    from PySide6.QtGui import QIcon
-
     from review_docket import desktop
 
     linux = a_window(tmp_path / "linux")
@@ -2442,7 +2440,7 @@ def test_on_a_mac_the_strip_is_safaris_size_and_its_address_leaves_out_https_unt
         assert linux.bar.iconSize().width() == 20 and "min-height: 26px" in linux.address.styleSheet()
         linux.address.show_address("https://github.com/openedx/openedx-core/pull/1")
         assert linux.address.text() == "https://github.com/openedx/openedx-core/pull/1"
-        assert linux.outside.icon().isNull()                                 # its words, as before
+        assert not linux.outside.icon().isNull()                             # a picture of our own: see _browsing
     finally:
         linux.close()
         linux.release()
@@ -2467,9 +2465,9 @@ def test_on_a_mac_the_strip_is_safaris_size_and_its_address_leaves_out_https_unt
         window.list.setFocus()
         qt.processEvents()
         assert address.text() == "github.com/openedx/openedx-core/pull/1"
-        # Open in Browser is a picture where Qt has a Mac's, and its words otherwise: in its tooltip and the File menu.
-        expected = not QIcon.fromTheme(desktop.SYMBOLS["outside"]).isNull()
-        assert (not window.outside.icon().isNull()) == expected and window.outside.text() == "Open in Browser"
+        # Open in Browser is a picture, the Mac's own where Qt has it (see _symbols), with its words in its tooltip and
+        # the File menu.
+        assert not window.outside.icon().isNull() and window.outside.text() == "Open in Browser"
     finally:
         window.close()
         window.release()

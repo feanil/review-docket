@@ -2779,13 +2779,12 @@ class DocketWindow(QMainWindow):
         return panel
 
     def _style_browsing(self) -> None:
-        """Make the GitHub panel's buttons look like Chrome's. Back, forward, reload and home are plain pictures,
-        a little quieter than the words around them and fainter on a button that cannot be used just then, each in
-        a circle that shows as the pointer comes over it. The address is a longer pill, faintly filled in, that
-        turns the color of a box to type in, ringed in the theme's highlight, while the keyboard is in it. Open in
-        browser keeps its words, in a pill as tall as the circles, faintly filled in so that it is not taken for
-        more of the address, and a step deeper under the pointer. The find box's buttons are drawn as these are.
-        Done again when the desktop goes from light to dark, for the color of its words."""
+        """Make the GitHub panel's buttons look like Chrome's. Back, forward, reload, home and open in browser are
+        plain pictures, a little quieter than the words around them and fainter on a button that cannot be used
+        just then, each in a circle that shows as the pointer comes over it. The address is a longer pill, faintly
+        filled in, that turns the color of a box to type in, ringed in the theme's highlight, while the keyboard is
+        in it. The find box's buttons are drawn as these are. Done again when the desktop goes from light to dark,
+        for the color of its words."""
         words = self.palette().color(QPalette.ColorRole.ButtonText)
         tint = f"{words.red()}, {words.green()}, {words.blue()}"
         if self.rule is not None:
@@ -2812,23 +2811,11 @@ class DocketWindow(QMainWindow):
             f"QToolButton {{ border: 0; border-radius: {round_}px; padding: {size['padding']}px; margin: 0 1px;"
             " background: transparent; }"
         )
+        # Open in browser among them: its words are its tooltip, and on a Mac its item in the File menu.
         for name, icon in _symbols(_browsing(words)).items():
             action = getattr(self, name)
             action.setIcon(icon)
             self.bar.widgetForAction(action).setStyleSheet(circle + under_pointer)
-        # On a Mac, a picture of a page going out to another app, as a Mac's toolbars have pictures, not words:
-        # the words are its tooltip, and its item in the File menu. Elsewhere, or with no such picture, the words.
-        outside = QIcon.fromTheme(SYMBOLS["outside"]) if MAC else QIcon()
-        if not outside.isNull():
-            self.outside.setIcon(outside)
-            self.bar.widgetForAction(self.outside).setStyleSheet(circle + under_pointer)
-            return
-        pill = (
-            f"QToolButton {{ border: 0; border-radius: {round_}px; padding: {size['padding']}px 12px; min-height: 20px;"
-            " margin: 0 4px 0 1px; background: transparent; }"
-            f"QToolButton:enabled {{ background: rgba({tint}, 0.05); }}"
-        )
-        self.bar.widgetForAction(self.outside).setStyleSheet(pill + under_pointer)
 
     def _refresh_bar(self) -> None:
         """Make the strip describe the GitHub panel's pane. While it holds none, there is nothing to describe."""
@@ -3341,8 +3328,10 @@ def _symbols(pictures: dict[str, QIcon]) -> dict[str, QIcon]:
 
 def _browsing(colour: QColor) -> dict[str, QIcon]:
     """The pictures for back, forward, reload and home, in the shapes Chrome gives them: an arrow each way, a
-    circle not quite closed with a head on one end, and a house. Drawn here, in the color of the words beside
-    them, because a style's own may be anything: solid triangles, a blue swirl for reload, a folder for home.
+    circle not quite closed with a head on one end, and a house. Open in browser is the usual picture for going
+    somewhere else, as a Mac's own is: a box, open at its top right, with an arrow going out of it there. Drawn
+    here, in the color of the words beside them, because a style's own may be anything: solid triangles, a blue
+    swirl for reload, a folder for home.
     """
 
     def reload(painter: QPainter) -> None:
@@ -3361,6 +3350,11 @@ def _browsing(colour: QColor) -> dict[str, QIcon]:
             [(7, 33), (32, 10), (57, 33)],                    # the roof
             [(15, 27), (15, 55), (49, 55), (49, 27)],         # the walls
             [(27, 55), (27, 40), (37, 40), (37, 55)],         # the door
+        ),
+        "outside": _lines(
+            [(28, 16), (14, 16), (14, 50), (48, 50), (48, 36)],   # the box, open at its top right
+            [(31, 33), (52, 12)],                                 # the arrow's shaft, going out through the opening
+            [(38, 12), (52, 12), (52, 26)],                       # and its head, past the box's corner
         ),
     })
 
