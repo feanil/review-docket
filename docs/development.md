@@ -45,6 +45,7 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 | `sessions.py` | The list of review sessions, and the manager that starts and watches them |
 | `pending.py` | Read the review a first pass drafted, and post it to GitHub as a pending review |
 | `usage.py` | The Claude usage meter: read Claude Code's figures, check for fresh ones, and say them |
+| `synclog.py` | The log of recent syncs, fetches and readings, the top bar's age, and the panel it opens |
 | `terminal.py` | Claude Code on a pseudo-terminal, for the terminal beside the list: starting each one's holder, and joining it |
 | `holder.py` | The process that holds a session's terminal, apart from the app, so that the session outlives it |
 | `views.py` | Shape all of that for display |

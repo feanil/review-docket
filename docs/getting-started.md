@@ -82,8 +82,8 @@ under it that says what to run.
 review-docket app
 ```
 
-The window opens on the list, and the first sync starts by itself: the top bar says
-"Syncing with GitHub…", and the list fills in when it ends. Fifty pull requests take about
+The window opens on the list, and the first sync starts by itself: the arrows of Sync now,
+on the top bar, turn, and the list fills in when it ends. Fifty pull requests take about
 half a minute. After that the app syncs every ten minutes while it is open, and only
 fetches what changed.
 

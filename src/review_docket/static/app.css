@@ -164,7 +164,7 @@ select {
 .usage-menu > .usage-open[data-level="near"] { color: var(--amber); border-color: var(--amber); }
 .usage-menu > .usage-open[data-level="at"] { color: var(--red); border-color: var(--red); }
 .usage-open .icon { width: 16px; height: 16px; }
-.usage-panel {
+.usage-panel, .sync-panel {
   position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 6;
   width: min(23rem, calc(100vw - 1.6rem)); padding: 0.75rem 0.9rem 0.65rem;
   background: var(--surface); color: var(--ink); text-align: left;
@@ -204,6 +204,45 @@ select {
   font-size: 0.72rem; font-weight: 700; line-height: 1.05rem; text-align: center;
   box-shadow: 0 0 0 2px var(--paper);
 }
+/* The list's age, before Sync now: a word or two in the bar's quiet color, and a button like the pictures beside it,
+   for the panel with the rest. Words that need you take a color: amber for a stale list, red for a failure. Sync now
+   takes it too where syncing is what to do about it, as the usage meter takes its own. */
+.sync-menu { position: relative; display: flex; }
+.sync-age {
+  list-style: none; cursor: pointer; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px;
+  color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.sync-age::-webkit-details-marker { display: none; }
+.sync-age:has(#sync-text:empty) { display: none; }
+.sync-age:hover, .sync-age:focus-visible, .sync-menu[open] > .sync-age { color: var(--ink); border-color: var(--rule); }
+.sync[data-level="stale"] .sync-age, .sync[data-level="read-stopped"] .sync-age { color: var(--amber); }
+.sync[data-level="failed"] .sync-age, .sync[data-level="read-failed"] .sync-age { color: var(--red); }
+.sync[data-level="stale"] .sync-now { color: var(--amber); border-color: var(--amber); }
+.sync[data-level="failed"] .sync-now { color: var(--red); border-color: var(--red); }
+.sync-panel { width: min(24rem, calc(100vw - 1.6rem)); }
+.sync-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.3rem; }
+.sync-title { margin: 0; font-size: 1rem; font-weight: 650; }
+.sync-body[data-tone="stale"] .sync-title { color: var(--amber); }
+.sync-body[data-tone="failed"] .sync-title { color: var(--red); }
+.sync-doing { color: var(--ink-3); font-size: 0.87rem; white-space: nowrap; }
+.sync-fact { margin: 0.15rem 0 0; overflow-wrap: anywhere; }
+.sync-fact + .sync-fact { color: var(--ink-2); font-size: 0.87rem; }
+/* A failure's reason can run long, as when GitHub answers with a page of its own: its start, and the rest on hover. */
+.sync-body[data-tone="failed"] .sync-fact:first-of-type, .sync-what {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.sync-claude { margin: 0.35rem 0 0; color: var(--ink-2); font-size: 0.87rem; overflow-wrap: anywhere; }
+.sync-claude.is-failed { color: var(--red); }
+.sync-quota { margin-top: 0.55rem; }
+.sync-log {
+  margin: 0.7rem 0 0; padding-top: 0.5rem; border-top: 1px solid var(--rule);
+  max-height: 15rem; overflow-y: auto; color: var(--ink-2); font-size: 0.87rem;
+}
+.sync-log li { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr); column-gap: 0.6rem; margin-top: 0.2rem; }
+.sync-log li:first-child { margin-top: 0; }
+.sync-when { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sync-what { overflow-wrap: anywhere; -webkit-line-clamp: 2; }
+.sync-log li.is-failed .sync-what { color: var(--red); }
 /* While a sync runs, its arrows go round. Not for anyone who has asked for less motion. */
 @keyframes turning { to { transform: rotate(360deg); } }
 .sync[data-running="true"] .sync-now .icon { animation: turning 1.1s linear infinite; }

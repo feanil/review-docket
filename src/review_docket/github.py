@@ -68,8 +68,11 @@ class GitHubClient:
             transport=transport,
         )
         self.requests = 0
+        self.received = 0                    # bytes of GitHub's answers
         self.cost = 0
         self.remaining: int | None = None
+        self.limit: int | None = None        # rate-limit points in GitHub's hour
+        self.reset_at: str | None = None     # when that hour ends
         self.warnings: list[str] = []
 
     def close(self) -> None:
@@ -95,6 +98,8 @@ class GitHubClient:
         if rate:
             self.cost += rate.get("cost", 0)
             self.remaining = rate.get("remaining")
+            self.limit = rate.get("limit", self.limit)
+            self.reset_at = rate.get("resetAt", self.reset_at)
         return QueryResult(data=data, errors=errors)
 
     def mutate(self, mutation: str, variables: dict | None = None) -> dict:
@@ -131,6 +136,7 @@ class GitHubClient:
                 if attempt == MAX_ATTEMPTS:
                     raise GitHubError(f"Could not reach GitHub: {error}") from error
             else:
+                self.received += len(response.content)
                 if response.status_code == 200:
                     return response
                 if response.status_code == 401:

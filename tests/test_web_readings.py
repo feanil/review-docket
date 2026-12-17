@@ -128,12 +128,15 @@ def test_a_sync_is_followed_by_a_reading_pass(site):
 
 
 def test_a_failed_pass_is_reported_beside_the_sync(site):
+    """The top bar says so in two words, and the panel its age opens says why."""
     client, _, _, _, analyst, _ = site
     analyst.fail_with = "Not logged in"
     client.post("/read", headers=FETCH)
     state = settle(client)
-    assert state["read_error"] == "Not logged in" and state["error"] is None
-    assert "Synced, but Claude could not read: Not logged in" in client.get("/").text
+    assert state["read_error"] == "Not logged in" and state["error"] is None and state["failed"] == "read"
+    html = client.get("/").text
+    assert '<span id="sync-text">Reading failed</span>' in html and 'data-level="read-failed"' in html
+    assert '<p class="sync-claude is-failed">Claude could not read: Not logged in.</p>' in html
     assert "Claude could not read this" in client.get("/pr/PR1").text
 
 

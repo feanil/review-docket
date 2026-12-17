@@ -29,8 +29,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import claude, db, queries
-from .ai import ReadingPass
+from . import claude, db, queries, synclog
+from .ai import PassStats, ReadingPass
 from .config import Config
 from .github import GitHubClient, GitHubError, find_token
 from .history import Recorder, build_history, listed_ids, note_reading, seen_url, spent_today
@@ -110,8 +110,12 @@ class SyncManager:
         self.finished_at: str | None = None
         self.summary: str | None = None
         self.read_error: str | None = None
+        self.over_budget = False     # the latest reading stopped because the day's readings had cost the budget
         self.read_summary: str | None = None
         self.progress: str | None = None
+        self.next_sync_at: float | None = None       # when the timer syncs next, while this app syncs in the background
+        # What the GitHub client of the latest sync or fetch sent and was answered, for the log: see _sync_with_github.
+        self._traffic: dict | None = None
         self.generation = 0          # goes up whenever a job ends, so pages can say so
         # Goes up whenever a job ends having changed what the pages show, or failed and may have, so pages
         # know to redraw. A sync that found nothing new leaves it, and the list as you have it.
@@ -121,17 +125,18 @@ class SyncManager:
         # Called when each job is done, before the pages hear of it: History looks at what the job changed.
         self.after_job = None
 
-    def start(self, *, full: bool = False, again: bool = False) -> bool:
+    def start(self, *, full: bool = False, again: bool = False, cause: str | None = None) -> bool:
         """Queue a sync unless one is already queued or running. Returns whether one was queued.
 
         `again` queues one behind a sync that is running, though not behind one already queued: what the running
-        one began with is out of date, as when you have just chosen to track a pull request.
+        one began with is out of date, as when you have just chosen to track a pull request. `cause` says what
+        started it, for the log (synclog.CAUSES): by default, a change you made if `again`, else the timer.
         """
         with self._lock:
             waiting = (*self._jobs, *((self._current,) if self._current and not again else ()))
             if any(job[0] == "sync" for job in waiting):
                 return False
-        return self._enqueue(("sync", full), behind=again)
+        return self._enqueue(("sync", full, cause or ("change" if again else "schedule")), behind=again)
 
     def refresh(self, pr_id: str) -> bool:
         """Fetch one pull request from GitHub again, now, and say whether that changed anything the pages show.
@@ -140,10 +145,21 @@ class SyncManager:
         pass can take minutes. It does wait for a sync that is running, which writes the same rows. Once
         done, it counts as a job that has ended. Whatever went wrong is raised.
         """
-        with self._github:
-            if self._stop.is_set():
-                return False
-            changed = self._run_refresh(pr_id)
+        started, clock = db.utc_now(), time.monotonic()
+        traffic = None
+        try:
+            with self._github:
+                if self._stop.is_set():
+                    return False
+                self._traffic = None
+                try:
+                    changed = self._run_refresh(pr_id)
+                finally:
+                    traffic = self._traffic
+        except Exception as error:
+            self._log("refresh", "github", started, clock, traffic, error=str(error) or error.__class__.__name__)
+            raise
+        self._log("refresh", "github", started, clock, traffic, updated=int(bool(changed)))
         if self.after_job is not None:
             self.after_job()
         with self._lock:
@@ -152,14 +168,14 @@ class SyncManager:
                 self.changes += 1
             self.last_job = "refresh"
         if changed and self.config.ai.after_sync:
-            self.start_read(only=pr_id)          # as after a sync: what changed is read again
+            self.start_read(only=pr_id, cause="after-change")      # as after a sync: what changed is read again
         return changed
 
-    def start_read(self, *, only: str | None = None, force: bool = False) -> bool:
+    def start_read(self, *, only: str | None = None, force: bool = False, cause: str = "you") -> bool:
         """Queue a reading pass: every pull request that has changed, or just one."""
         if not self.config.ai.enabled:
             return False
-        return self._enqueue(("read", only, force))
+        return self._enqueue(("read", only, force, cause))
 
     def _enqueue(self, job: tuple, *, behind: bool = False) -> bool:
         """Queue a job, unless the same one is queued already, or running (`behind` queues it after that one)."""
@@ -179,9 +195,9 @@ class SyncManager:
             changed = True
             try:
                 if job[0] == "sync":
-                    changed = self._do_sync(job[1])
+                    changed = self._do_sync(job[1], job[2])
                 else:
-                    changed = self._do_read(job[1], job[2])
+                    changed = self._do_read(job[1], job[2], job[3])
                 if self.after_job is not None:
                     self.after_job()
             finally:
@@ -197,12 +213,18 @@ class SyncManager:
             if idle:
                 return
 
-    def _do_sync(self, full: bool) -> bool:
+    def _do_sync(self, full: bool, cause: str) -> bool:
         """Sync, and say whether that changed anything. One that failed may have, partway through."""
         changed = True
+        started, clock = db.utc_now(), time.monotonic()
+        stats = traffic = None
         try:
             with self._github:
-                stats = self._run_sync(full)
+                self._traffic = None
+                try:
+                    stats = self._run_sync(full)
+                finally:
+                    traffic = self._traffic
             self.summary = stats.summary()
             changed = stats.changed
             self.error = None
@@ -210,31 +232,55 @@ class SyncManager:
             self.error = str(error) or error.__class__.__name__
         finally:
             self.finished_at = db.utc_now()
+        if stats is not None:
+            traffic = traffic or {"requests": stats.requests, "points": stats.cost, "remaining": stats.remaining}
+            self._log("sync", cause, started, clock, traffic, tracked=stats.tracked,
+                      updated=stats.fetched + stats.no_longer_tracked)
+        else:
+            self._log("sync", cause, started, clock, traffic, error=self.error)
         if self.error is None and self.config.ai.enabled and self.config.ai.after_sync:
             with self._lock:
                 if not self._stop.is_set() and not any(job[0] == "read" and job[1] is None for job in self._jobs):
-                    self._jobs.insert(0, ("read", None, False))
+                    self._jobs.insert(0, ("read", None, False, "after-sync"))
         return changed
 
-    def _do_read(self, only: str | None, force: bool) -> bool:
+    def _do_read(self, only: str | None, force: bool, cause: str) -> bool:
         """Read, and say whether that changed anything: a reading stored, or a failed one noted."""
         def progress(done: int, total: int) -> None:
             self.progress = f"{done} of {total}"
 
+        started, clock = db.utc_now(), time.monotonic()
         try:
             stats = self._run_read(only, force, progress)
-            self.read_error = stats.error
-            self.read_summary = stats.summary()
-            return bool(stats.read or stats.failed)
         except Exception as error:  # noqa: BLE001 - whatever went wrong is shown to the user
             self.read_error = str(error) or error.__class__.__name__
+            self.over_budget = False
+            self._log("read", cause, started, clock, None, error=self.read_error)
             return True
+        stats = stats or PassStats()         # a stand-in for Claude in the tests may give nothing back
+        self.read_error = stats.error
+        self.over_budget = stats.over_budget
+        self.read_summary = stats.summary()
+        # A pass that found nothing to read is most of them, one after every sync, and not worth a line.
+        if stats.read or stats.failed or stats.error:
+            self._log("read", cause, started, clock, None, error=stats.error, updated=stats.read,
+                      failed=stats.failed, cost_usd=stats.cost_usd)
+        return bool(stats.read or stats.failed)
+
+    def _log(self, job: str, cause: str, started: str, clock: float, traffic: dict | None, **figures) -> None:
+        """Add a line to the log the top bar's age opens."""
+        synclog.record(self.config.cache_db_path, synclog.Attempt(
+            job, cause, started, round(time.monotonic() - clock, 2), **(traffic or {}), **figures,
+        ))
 
     def _sync_with_github(self, full: bool) -> SyncStats:
         conn = db.connect(self.config.cache_db_path)
         try:
             with GitHubClient(find_token()) as github:
-                return Syncer(self.config, conn, github).run(full=full)
+                try:
+                    return Syncer(self.config, conn, github).run(full=full)
+                finally:
+                    self._traffic = synclog.traffic(github)
         finally:
             conn.close()
 
@@ -242,7 +288,10 @@ class SyncManager:
         conn = db.connect(self.config.cache_db_path)
         try:
             with GitHubClient(find_token()) as github:
-                return Syncer(self.config, conn, github).refresh(pr_id)
+                try:
+                    return Syncer(self.config, conn, github).refresh(pr_id)
+                finally:
+                    self._traffic = synclog.traffic(github)
         finally:
             conn.close()
 
@@ -272,6 +321,8 @@ class SyncManager:
             "error": self.error,
             "summary": self.summary,
             "read_error": self.read_error,
+            "over_budget": self.over_budget,
+            "next_sync_at": self.next_sync_at,
             "read_summary": self.read_summary,
             "generation": self.generation,
             "changes": self.changes,
@@ -285,10 +336,12 @@ class SyncManager:
 
         def loop() -> None:
             due = _is_older_than(last_sync, minutes)
+            cause = "start"
             while not self._stop.is_set():
                 if due:
-                    self.start()
-                due = True
+                    self.start(cause=cause)
+                due, cause = True, "schedule"
+                self.next_sync_at = time.time() + minutes * 60
                 self._stop.wait(minutes * 60)
 
         threading.Thread(target=loop, daemon=True, name="review-docket-sync-timer").start()
@@ -357,6 +410,14 @@ def create_app(
         usage.check_soon()
 
     manager.after_job = after_job if background_sync else recorder.record_quietly
+    # How old the list may get before the top bar says so, and whether it syncs by itself at all.
+    stale_after = synclog.stale_after(config.server.sync_minutes, background_sync)
+    scheduled = background_sync and config.server.sync_minutes > 0
+
+    def sync_view(conn, state: dict) -> synclog.SyncView:
+        """The top bar's age, and the panel it opens."""
+        return synclog.build_view(conn, state, stale_after=stale_after, scheduled=scheduled, now=clock() if clock else None)
+
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
     templates.env.globals["snooze_span"] = snooze_span(config.status.snooze_days)
@@ -428,6 +489,8 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     def board(request: Request):
         filters = filters_from(request)
+        # A redraw of the list, for the page's script, carries what else on the page it has to bring up to date.
+        partial = request.query_params.get("partial") == "1"
         conn = open_db()
         try:
             data = build_board(
@@ -436,6 +499,8 @@ def create_app(
                 in_terminal=terminals.live(), now=clock() if clock else None, used=sessions.store.used(),
             )
             mentions_new = count_new(conn, config, store, clock() if clock else None)
+            state = manager.snapshot(data.last_sync)
+            synced = None if partial else sync_view(conn, state)
         finally:
             conn.close()
 
@@ -443,8 +508,6 @@ def create_app(
             params = filters.params(**changes)
             return "/?" + urlencode(params) if params else "/"
 
-        # A redraw of the list, for the page's script, carries what else on the page it has to bring up to date.
-        partial = request.query_params.get("partial") == "1"
         return templates.TemplateResponse(
             request,
             "_board.html" if partial else "board.html",
@@ -454,7 +517,9 @@ def create_app(
                 "link": link,
                 "groupings": GROUPINGS,
                 "roles": ROLES,
-                "sync": manager.snapshot(data.last_sync),
+                "sync": state,
+                "synced": synced,
+                "stale_after": stale_after,
                 "sessions_version": sessions_version()[0],
                 "partial": partial,
                 "mentions_on": config.mentions.enabled,
@@ -1411,8 +1476,18 @@ def create_app(
     @app.post("/sync")
     async def sync(request: Request):
         form = await _form(request)
-        manager.start(full=form.get("full") == "1")
+        manager.start(full=form.get("full") == "1", cause="you")
         return sync_status()
+
+    @app.get("/sync/details", response_class=HTMLResponse)
+    def sync_details(request: Request):
+        """The panel the top bar's age opens: the last sync, GitHub's rate limit, and the attempts before."""
+        conn = open_db()
+        try:
+            synced = sync_view(conn, manager.snapshot(db.get_meta(conn, "last_sync")))
+        finally:
+            conn.close()
+        return templates.TemplateResponse(request, "_sync.html", {"synced": synced})
 
     @app.post("/refresh")
     async def refresh(request: Request):
@@ -1469,9 +1544,12 @@ def create_app(
         conn = open_db()
         try:
             last_sync = db.get_meta(conn, "last_sync")
+            state = manager.snapshot(last_sync)
+            # What the page's script needs to keep the top bar's age current as time passes: see synclog.bar.
+            state["failed"] = "sync" if synclog.sync_failed(conn) else synclog.failure(None, state)
+            state["stale_after"] = stale_after
         finally:
             conn.close()
-        state = manager.snapshot(last_sync)
         if usage.on:
             # How the meter on the list's top bar looks, which the page asks after as it asks after syncs.
             shown = build_view(usage)

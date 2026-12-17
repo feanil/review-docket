@@ -442,7 +442,7 @@
       event.preventDefault();
       if (!(await post(form))) return;
       const reading = form.action.endsWith("/read");
-      watchSync(true, reading ? "Claude is reading…" : undefined);
+      watchSync(true);
       // A page with no status line of its own says it on the button, until the details are redrawn.
       const button = form.querySelector("button");
       if (!syncBox && button) {
@@ -682,23 +682,104 @@
     if (usageMenu.open) openUsage();
   });
 
-  // Away again at a click anywhere else, as the lists hung from a row are.
+  // Away again at a click anywhere else, as the lists hung from a row are. So is the panel the list's age opens.
   document.addEventListener("click", (event) => {
     if (usageMenu?.open && !usageMenu.contains(event.target)) usageMenu.open = false;
+    if (syncMenu?.open && !syncMenu.contains(event.target)) syncMenu.open = false;
+  });
+
+  // ---------------------------------------------------- the list's age
+
+  // How old the list is, in a word, on the top bar: "now" under a minute, then "4m", "3h". It is worked out here
+  // again as time passes, as the server works it out when it draws the page (synclog.bar), and says more only when
+  // something needs you: the list has gone stale, or a sync or a reading failed. While a job runs it says no more
+  // than the age: Sync now's arrows turn. It opens a panel with the rest, drawn by the server each time it opens.
+  const syncMenu = document.getElementById("sync-details");
+  const syncPanel = document.getElementById("sync-panel");
+  const syncSaid = document.getElementById("sync-said");
+  const AGE_UNITS = [[604800, "w", "week"], [86400, "d", "day"], [3600, "h", "hour"], [60, "m", "minute"]];
+  const AGE_EVERY = 15000;          // milliseconds between redraws of the age, so that "now" turns to "1m" on time
+  let saidLevel = null;
+  let syncAsked = 0;
+
+  // A span of seconds, short and in words, as views.short_age and long_age say it: weeks only from the second.
+  function age(seconds) {
+    for (const [size, unit, word] of AGE_UNITS) {
+      if (seconds >= size * (unit === "w" ? 2 : 1)) {
+        const count = Math.floor(seconds / size);
+        return { short: `${count}${unit}`, long: `${count} ${word}${count === 1 ? "" : "s"} ago` };
+      }
+    }
+    return { short: "now", long: "just now" };
+  }
+
+  // What the bar says, how much it matters, and the same in full: as synclog.bar works it out.
+  function describeAge() {
+    const box = syncBox.dataset;
+    const last = box.last ? Date.parse(box.last) : NaN;
+    const seconds = Number.isNaN(last) ? null : Math.max((Date.now() - last) / 1000, 0);
+    const since = seconds === null ? null : age(seconds);
+    const synced = since ? `Synced ${since.long}` : "Never synced";
+    const staleAfter = Number(box.staleAfter) || 0;
+    if (box.running === "true") return [since ? since.short : "", "ok", synced];
+    if (box.failed === "sync") return ["Sync failed", "failed", "Sync failed"];
+    if (!since) return ["Never synced", "ok", synced];
+    if (staleAfter && seconds > staleAfter) return [`Last synced ${since.short} ago`, "stale", `Last ${synced.toLowerCase()}`];
+    if (box.failed === "read") return ["Reading failed", "read-failed", "Claude could not read"];
+    if (box.failed === "budget") return ["Reading stopped", "read-stopped", "Claude has stopped reading for today"];
+    return [since.short, "ok", synced];
+  }
+
+  function drawAge() {
+    if (!syncBox || !syncText) return;
+    const [words, level, label] = describeAge();
+    syncText.textContent = words;
+    syncBox.dataset.level = level;
+    const opener = syncMenu?.querySelector("summary");
+    if (opener) {
+      opener.title = label;
+      opener.setAttribute("aria-label", `${label}, details`);
+    }
+    // A screen reader hears the words as they turn to news, or back, and not the age as it goes up each minute.
+    if (syncSaid && level !== saidLevel) {
+      if (saidLevel !== null) syncSaid.textContent = level === "ok" ? "" : label;
+      saidLevel = level;
+    }
+  }
+
+  async function loadSyncPanel() {
+    const mine = ++syncAsked;
+    let html;
+    try {
+      html = await partial("/sync/details");
+    } catch {
+      return;       // the panel keeps what it showed
+    }
+    if (mine !== syncAsked || !syncPanel) return;      // asked again since; that answer is the one to show
+    // The panel is rendered by this app's own server, which escapes everything in it.
+    syncPanel.innerHTML = html;
+  }
+
+  if (syncBox) {
+    drawAge();
+    setInterval(() => { if (!document.hidden) drawAge(); }, AGE_EVERY);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) drawAge(); });
+  }
+  syncMenu?.addEventListener("toggle", () => {
+    if (syncMenu.open) loadSyncPanel();
   });
 
   // -------------------------------------------------- sync and reading
 
   // The server counts finished background jobs (a sync, or Claude reading conversations), and apart
-  // from them, the jobs that changed what the pages show. A job that ends is news for the status line.
+  // from them, the jobs that changed what the pages show. A job that ends is news for the top bar's age.
   // The page is redrawn only for one that changed something, or that you started here. Each redraw
   // throws away the keyboard's place in the list, and a sync every minute mostly finds nothing new.
   let watching = null;
-  // The counts this page was drawn at: on the list's status line, or on details that are a page of their own.
+  // The counts this page was drawn at: on the list's top bar, or on details that are a page of their own.
   const counted = syncBox || (solo ? panel.querySelector(".detail") : null);
   let generation = counted ? counted.dataset.generation : null;
   let changes = counted ? counted.dataset.changes : null;
-  const phasesSeen = new Set();      // what has run since the status line last settled
   let askedHere = false;             // a job started from this page: what it did is shown, whatever it was
   // Ages on the page, and lanes that move with time alone (Stalled, a snooze running out), are only as
   // fresh as the last redraw. So after a job, a page drawn longer ago than this is redrawn regardless.
@@ -714,7 +795,8 @@
       return;
     }
     const moved = String(state.generation) !== generation;
-    if (syncBox) describeSync(state, moved);
+    if (syncBox) describeSync(state);
+    if (syncMenu?.open) loadSyncPanel();      // what it says may have moved on: a job's progress, or its end
     if (state.usage) showUsageLevel(state.usage.level, state.usage.label);
     if (!state.running && watching) {
       clearInterval(watching);
@@ -722,7 +804,6 @@
     }
     if (moved) {
       generation = String(state.generation);
-      if (syncBox) syncBox.dataset.last = state.last_sync || "";
       const changed = String(state.changes) !== changes;
       changes = String(state.changes);
       if (changed || askedHere || Date.now() - drawnAt >= REDRAW_AFTER) {
@@ -734,33 +815,20 @@
     }
   }
 
-  // Say on the list's status line what the background work is doing, or has just done.
-  function describeSync(state, moved) {
+  // Bring the top bar's age up to date with what the server says of the background work.
+  function describeSync(state) {
     syncBox.dataset.running = String(state.running);
-    if (state.running) phasesSeen.add(state.phase);
-    if (state.running && state.phase === "read") {
-      syncText.textContent = `Claude is reading${state.progress ? ` ${state.progress}` : ""}…`;
-    } else if (state.running) {
-      syncText.textContent = "Syncing with GitHub…";
-    } else if (state.error) {
-      syncText.textContent = `Sync failed: ${state.error}`;
-    } else if (state.read_error) {
-      syncText.textContent = `Synced, but Claude could not read: ${state.read_error}`;
-    } else if (state.last_job === "refresh" && !phasesSeen.size && !watching) {
-      // Only one pull request was fetched again, which is no sync to speak of: the line says what it said.
-    } else if (moved || watching) {
-      const synced = phasesSeen.has("sync") || !phasesSeen.has("read");
-      syncText.textContent = synced && phasesSeen.has("read") ? "Synced and read just now" : synced ? "Synced just now" : "Read just now";
-      phasesSeen.clear();
-    }
+    syncBox.dataset.last = state.last_sync || "";
+    syncBox.dataset.failed = state.failed || "";
+    if (state.stale_after !== undefined) syncBox.dataset.staleAfter = String(state.stale_after);
+    drawAge();
   }
 
-  function watchSync(now, words = "Syncing with GitHub…") {
+  function watchSync(now) {
     if (now) askedHere = true;
     if (now && syncBox) {
       syncBox.dataset.running = "true";
-      syncText.textContent = words;
-      phasesSeen.add(words.startsWith("Claude") ? "read" : "sync");
+      drawAge();
     }
     if (!watching) watching = setInterval(checkSync, 2000);
   }
@@ -1181,6 +1249,11 @@
       if (usageMenu?.open) {
         usageMenu.open = false;
         usageMenu.querySelector("summary").focus();      // the keyboard goes back to the meter
+        return;
+      }
+      if (syncMenu?.open) {
+        syncMenu.open = false;
+        syncMenu.querySelector("summary").focus();       // and to the list's age
         return;
       }
       const from = document.activeElement?.closest?.(".review-menu[open], .move-menu[open]");

@@ -245,7 +245,6 @@ class Board:
     filters: Filters
     viewer: str
     last_sync: str | None
-    synced: str | None
     hidden_count: int
     show_sensitive: bool
     launch: Launch = field(default_factory=lambda: Launch(False))
@@ -314,7 +313,6 @@ def build_board(
         filters=filters,
         viewer=viewer,
         last_sync=last_sync,
-        synced=short_age(last_sync, now) if last_sync else None,
         hidden_count=sum(1 for view in everything if view.hidden),
         show_sensitive=show_sensitive,
         launch=launch_options(config),

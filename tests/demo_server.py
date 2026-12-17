@@ -184,9 +184,36 @@ def seed(config, now: datetime | None = None) -> None:
     )
     conn = db.connect(config.cache_db_path)
     try:
-        Syncer(config, conn, github).run()
+        stats = Syncer(config, conn, github).run()
     finally:
         conn.close()
+    seed_log(config, now, stats)
+
+
+def seed_log(config, now: datetime, stats) -> None:
+    """Made-up lines for the log the top bar's age opens: a morning of syncs, one that failed, a pull request fetched
+    after a change on GitHub, a reading, and last, the sync that seeded the demo."""
+    from review_docket import synclog
+    from review_docket.synclog import Attempt
+
+    def ago(minutes: float) -> str:
+        return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    hour = (now + timedelta(minutes=35)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lines = [
+        Attempt("sync", "start", ago(185), 5.8, requests=18, bytes=412_000, points=18, tracked=6, updated=6),
+        Attempt("sync", "schedule", ago(175), 1.3, requests=4, bytes=39_000, points=4, tracked=6, updated=0),
+        Attempt("sync", "schedule", ago(165), 31.2, requests=6, error="GitHub kept returning 502: Bad Gateway"),
+        Attempt("sync", "schedule", ago(155), 3.9, requests=12, bytes=188_000, points=12, tracked=6, updated=3),
+        Attempt("read", "after-sync", ago(154), 52.0, updated=3, cost_usd=0.24),
+        Attempt("sync", "you", ago(40), 4.1, requests=14, bytes=202_000, points=14, tracked=6, updated=2),
+        Attempt("refresh", "github", ago(12), 0.8, requests=1, bytes=24_000, points=1, updated=1),
+        Attempt("read", "after-change", ago(11), 14.0, updated=1, cost_usd=0.06, failed=0),
+        Attempt("sync", "start", ago(0), 2.6, requests=stats.requests, bytes=96_000, points=stats.cost,
+                remaining=4_870, quota=5_000, reset_at=hour, tracked=stats.tracked, updated=stats.fetched),
+    ]
+    for line in lines:
+        synclog.record(config.cache_db_path, line)
 
 
 def _comment(event_id: str, who: str, at: str, body: str) -> dict:

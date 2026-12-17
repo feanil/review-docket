@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from . import ai, db, doctor, history, launcher, matching
+from . import ai, db, doctor, history, launcher, matching, synclog
 from .config import Config, ConfigError, find_config_path, load_config, write_starter_config
 from .github import GitHubClient, GitHubError, find_token
 from .sessions import MATCHED, WORKED, SessionError, SessionManager, SessionStore, describe
@@ -133,8 +133,22 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_sync(config: Config, conn: sqlite3.Connection, *, full: bool) -> int:
+    started, clock = db.utc_now(), time.monotonic()
+    stats = error = None
     with GitHubClient(find_token()) as github:
-        stats = Syncer(config, conn, github, log=print).run(full=full)
+        try:
+            stats = Syncer(config, conn, github, log=print).run(full=full)
+        except Exception as failure:
+            error = str(failure) or failure.__class__.__name__
+            conn.rollback()      # what it wrote of a sync cut short, which would hold the log's write below
+            raise
+        finally:
+            # In the log the list's top bar opens, as a sync of the app's own is.
+            synclog.record(config.cache_db_path, synclog.Attempt(
+                "sync", "command", started, round(time.monotonic() - clock, 2), error=error, **synclog.traffic(github),
+                tracked=stats.tracked if stats else None,
+                updated=stats.fetched + stats.no_longer_tracked if stats else None,
+            ))
     print(
         f"Tracking {stats.tracked} open pull requests: fetched details for {stats.fetched}, "
         f"{stats.unchanged} unchanged, {stats.no_longer_tracked} no longer tracked."
@@ -647,7 +661,7 @@ def run_list(conn: sqlite3.Connection, config: Config, store: StateStore, args: 
         print("Nothing synced yet. Run `review-docket sync` first.")
         return 1
 
-    print(f"{board.shown} of {board.total} pull requests, synced {board.synced} ago.")
+    print(f"{board.shown} of {board.total} pull requests, synced {synclog.ago(board.last_sync, datetime.now(timezone.utc))}.")
     for lane in board.lanes:
         if args.lane and lane.key != args.lane:
             continue

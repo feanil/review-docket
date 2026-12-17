@@ -355,6 +355,35 @@ them to see which. They are there
 whatever the sentence says, so a lane can be scanned for them, and the rail's **Watching**,
 under "Your part", lists just those rows.
 
+## Syncing
+
+The app syncs with GitHub every ten minutes while it is open (`sync_minutes` under
+`[server]`), and the arrows on the top bar sync at once. They turn while a sync runs, and
+while Claude reads what it brought.
+
+Before them, the top bar says how old the list is, in a word: "now" for the first minute
+after a sync, then "4m", "2h". It says more only when something needs you:
+
+- **"Last synced 3h ago"**, in amber, once the list is older than two syncs' worth of time
+  (an hour, if the app does not sync by itself), as after the computer has been asleep.
+  The arrows turn amber too.
+- **"Sync failed"**, in red, with red arrows, until a sync works.
+- **"Reading failed"**, in red, when Claude could not read, or **"Reading stopped"**, in
+  amber, once the day's readings have cost their budget.
+
+While a sync runs it says only the age.
+
+Choose the age for the rest. The panel says when the last sync was and what started it, how
+many pull requests it found and fetched again, how long it took, and how much it fetched
+from GitHub. After a failure, it says why, and when the list is from. Under that is what
+Claude read after it, and how much of GitHub's hourly rate limit is left, with when it
+resets. Then the attempts before it, newest first: syncs, pull requests fetched again after
+a change on GitHub, and readings that read something or failed. The top right says what is
+under way, or when the next sync is. Esc, or a click anywhere else, puts it away.
+
+The log behind it keeps the latest 50 attempts, in the cache. It names no pull request.
+`review-docket sync` adds to it too.
+
 ## Mentions of you
 
 The lanes are for the review cycle, so they leave out much of where people ask for you: an

@@ -919,7 +919,7 @@ def test_a_session_your_description_names_leaves_the_rules_words_on_the_row(tmp_
 
 def test_sync_now_is_a_picture_with_its_name_for_the_pointer_and_screen_readers(tmp_path):
     client, _, _ = a_board(tmp_path)
-    bar = client.get("/").text.split('id="sync"')[1].split("</div>")[0]
+    bar = client.get("/").text.split('<header class="bar">')[1].split("</header>")[0]
     button = bar.split('<form method="post" action="/sync" data-sync>')[1].split("</form>")[0]
     assert '<button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">' in button
     assert '<svg class="icon icon-sync"' in button and ">Sync now<" not in button     # a picture, not words

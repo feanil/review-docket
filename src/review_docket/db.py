@@ -11,7 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"      # how every time in the cache is written, in UTC
 
 SCHEMA = """
@@ -218,6 +218,28 @@ CREATE TABLE IF NOT EXISTS mentions (
 );
 CREATE INDEX IF NOT EXISTS mentions_by_thread ON mentions (thread_id, created_at);
 
+-- The latest work done with GitHub and Claude in the background, newest last, for the panel the top bar's age
+-- opens: each sync, each pull request fetched again on its own, and each reading pass that read something. It
+-- names no pull request, so a sensitive one leaves nothing here. Only the latest few are kept (synclog.KEPT).
+CREATE TABLE IF NOT EXISTS sync_log (
+    id          INTEGER PRIMARY KEY,
+    job         TEXT NOT NULL,             -- 'sync', 'refresh' (one pull request) or 'read'
+    cause       TEXT NOT NULL,             -- what started it: see synclog.CAUSES
+    started_at  TEXT NOT NULL,
+    seconds     REAL NOT NULL,
+    error       TEXT,
+    requests    INTEGER,                   -- to GitHub, retries among them
+    bytes       INTEGER,                   -- received from GitHub
+    points      INTEGER,                   -- of GitHub's hourly rate limit, that this cost
+    remaining   INTEGER,                   -- of those points, left once it was done
+    quota       INTEGER,                   -- in GitHub's hour
+    reset_at    TEXT,                      -- when GitHub's hour ends
+    tracked     INTEGER,                   -- a sync: the pull requests on your list
+    updated     INTEGER,                   -- pull requests fetched again, or read
+    failed      INTEGER,                   -- a reading: the pull requests Claude could not read
+    cost_usd    REAL                       -- a reading: what it cost
+);
+
 -- Remembered answers to lookups that are not tied to one row, such as "which
 -- pull request owns this branch" or "is owner/repo#12 an issue or a pull request".
 CREATE TABLE IF NOT EXISTS lookups (
@@ -284,6 +306,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         # Version 5 keeps the text of an unsubmitted review. Every sync reads it, so nothing is refetched.
         _add_column(conn, "pull_requests", "viewer_pending_body", "TEXT")
     # Version 6 adds mention_threads and mentions, which the schema above creates.
+    # Version 7 adds sync_log, which the schema above creates.
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 

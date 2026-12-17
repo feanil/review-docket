@@ -1,0 +1,28 @@
+{# The panel the age on the list's top bar opens: the last sync and what came of it, how much of GitHub's hourly rate
+   limit is left, and the attempts before, newest first (synclog.build_view). Drawn with the list, and again each
+   time it opens, and while it is open, each time the page hears that a job ended. #}
+<div class="sync-body" data-tone="{{ synced.tone }}">
+  <div class="sync-head">
+    <h2 class="sync-title">{{ synced.title }}</h2>
+    {% if synced.doing %}<span class="sync-doing">{{ synced.doing }}</span>{% endif %}
+  </div>
+  {% for fact in synced.facts %}<p class="sync-fact" title="{{ fact }}">{{ fact }}</p>{% endfor %}
+  {% if synced.claude %}<p class="sync-claude{% if synced.claude.failed %} is-failed{% endif %}">{{ synced.claude.words }}</p>{% endif %}
+  {% if synced.quota %}
+  {% set quota = synced.quota %}
+  <div class="usage-limit sync-quota" data-level="{{ quota.level }}">
+    <span class="usage-name">GitHub</span>
+    <svg class="usage-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="usage-track" width="100" height="4"/><rect class="usage-fill" width="{{ quota.percent or 0 }}" height="4"/></svg>
+    <span class="usage-percent">{% if quota.percent is none %}–{% else %}{{ quota.percent }}%{% endif %}</span>
+    <span class="usage-when">{{ quota.words }}</span>
+  </div>
+  {% endif %}
+  {% if synced.earlier %}
+  <h3 class="visually-hidden">Earlier</h3>
+  <ol class="sync-log plain">
+    {% for line in synced.earlier %}
+    <li{% if line.failed %} class="is-failed"{% endif %}><span class="sync-when">{{ line.when }}</span><span class="sync-what" title="{{ line.words }}">{{ line.words }}</span></li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</div>

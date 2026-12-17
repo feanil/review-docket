@@ -7,7 +7,7 @@ GraphQL rejects a selection whose response shape depends on the member.
 
 from __future__ import annotations
 
-RATE_LIMIT = "rateLimit { cost remaining resetAt }"
+RATE_LIMIT = "rateLimit { cost limit remaining resetAt }"
 
 ISSUE_FIELDS = """
 fragment IssueFields on Issue {
