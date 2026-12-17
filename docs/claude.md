@@ -237,8 +237,8 @@ use slash commands and skills.
 - **Keys go to Claude Code.** While the terminal has the focus, every key is typed into
   it, Ctrl+W, F5 and Ctrl+R included. Shift+Enter starts a new line, Ctrl+Shift+C copies what is
   selected, and Ctrl+Shift+V pastes. Click the list to use its keys again. On a Mac, ⌘C
-  copies, ⌘V pastes, keys with Control are Claude Code's, and ⌘W still closes the pull
-  request: see [On a Mac](using.md#on-a-mac).
+  copies, ⌘V pastes, keys with Control are Claude Code's, and ⌘W still closes the
+  panels: see [On a Mac](using.md#on-a-mac).
 - **Its zoom is its own.** Ctrl with + or − while a terminal is on show sizes the
   terminals only, and is remembered like the others.
 - **Light or dark, as the desktop is.** The terminal follows the desktop from light to dark

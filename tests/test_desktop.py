@@ -452,7 +452,7 @@ def test_the_window_has_the_list_on_the_left_and_a_pull_requests_panels_on_the_r
 
 
 @needs_qt
-def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_once_none_is_left(qt, tmp_path):
+def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_by_ctrl_w(qt, tmp_path):
     window = a_window(tmp_path)
     try:
         window.resize(1000, 600)
@@ -468,26 +468,26 @@ def test_the_panels_are_put_away_until_a_pull_request_is_chosen_and_again_once_n
         window.show_row("PR1")                           # chosen in the list: the panels come, the divider where it was
         qt.processEvents()
         assert not window.beside.isHidden() and window.splitter.sizes()[0] == 400
-        window.splitter.setSizes([300, 700])             # moved, then the pull request closed
+        window.splitter.setSizes([300, 700])             # moved, then the panels put away with Ctrl+W
         qt.processEvents()
-        window.close_row()
+        window.close_action.trigger()
         qt.processEvents()
         assert window.beside.isHidden() and window.splitter.sizes()[1] == 0
         window.show_row("PR2")
         qt.processEvents()
         assert window.splitter.sizes()[0] == 300         # back where it was moved to
 
-        # With the list put away, closing the last pull request brings the list back.
+        # With the list put away, putting the panels away brings the list back.
         window.toggle_list(False)
         assert window.list.isHidden()
-        window.close_row()
+        window.close_action.trigger()
         qt.processEvents()
         assert window.beside.isHidden() and not window.list.isHidden() and window.list_toggle.isChecked()
         window.show_row("PR3")
         qt.processEvents()
         assert window.splitter.sizes()[0] == 300
         # A link followed out of the list brings the panels too, to show it.
-        window.close_row()
+        window.close_action.trigger()
         window.show_other("https://example.invalid/docs")
         assert not window.beside.isHidden() and window.current == "(other)"
     finally:
@@ -517,7 +517,7 @@ def test_the_first_pull_request_widens_a_window_left_too_narrow_for_the_divider(
         assert window.splitter.sizes() == [200, 450] and window.frameGeometry().left() == room.left()
 
         # Only the first time: a window made narrower afterwards is left so.
-        window.close_row()
+        window.put_panels_away()
         window.resize(500, 400)
         qt.processEvents()
         window.show_row("PR2")
@@ -591,20 +591,8 @@ def test_the_keyboard_starts_with_the_list_and_is_not_left_in_a_panel_that_is_pu
         window.show_row("PR1", "details")
         assert in_front(window) == ["details"] and has_keyboard(window, window.view())
 
-        # A pull request closed with Ctrl+W from inside one of its panels.
-        window.show_row("PR2")
-        window.view().setFocus()
-        window.close_row()
-        assert window.row == "PR1" and has_keyboard(window, window.view())
-        # Closed from the list, the keyboard stays with the list.
-        window.show_row("PR2")
-        window.list.setFocus()
-        window.close_row()
-        assert window.row == "PR1" and has_keyboard(window, window.list)
-        # And the last one closed from inside it: the panels are put away, and the keyboard goes to the list.
-        window.view().setFocus()
-        assert has_keyboard(window, window.view())
-        window.close_row()
+        # The panels put away with Ctrl+W from inside one of them: the keyboard goes to the list.
+        window.close_action.trigger()
         assert window.current is None and window.beside.isHidden() and has_keyboard(window, window.list)
     finally:
         window.close()
@@ -718,8 +706,8 @@ def under(window, a: str, b: str) -> bool:
     return not together(window, a, b) and second.top() >= first.bottom() and second.left() == first.left()
 
 
-def a_shown_window(qt, tmp_path):
-    window = a_window(tmp_path)
+def a_shown_window(qt, tmp_path, **options):
+    window = a_window(tmp_path, **options)
     window.resize(1600, 900)
     window.splitter.setSizes([400, 1200])
     window.show()
@@ -1353,10 +1341,6 @@ def test_a_github_panel_opens_again_on_the_page_it_was_left_on_once_its_pane_is_
         assert wait_for(lambda: first.left_on == {})
         pane.setUrl(QUrl(pull + "/commits"))
         assert wait_for(lambda: first.left_on == {"PR1": pull + "/commits"})
-        # Closed with Ctrl+W, its pane goes, and the page it was on is kept.
-        first.close_row()
-        first.show_row("PR1")
-        assert first.panes["github:PR1"].page().requestedUrl().toString() == pull + "/commits"
         # A page that is no pull request's is not one to note.
         first.show_other("https://example.invalid/docs")
         qt.processEvents()
@@ -1492,7 +1476,7 @@ def test_the_close_button_puts_the_panels_away_and_their_row_brings_them_back_as
         button = window.close_panels
         # A picture, not a word, at the very end of the strip, that says what it does when the pointer rests on it.
         assert button.text() == "" and not button.icon().pixmap(18, 18).isNull() and button.accessibleName() == "Close panels"
-        assert button.toolTip().startswith("Close panels:") and "whole window" in button.toolTip()
+        assert button.toolTip().startswith("Close panels (Ctrl+W):") and "whole window" in button.toolTip()
         strip = window.strip.layout()
         assert strip.indexOf(button) == strip.count() - 1 and strip.indexOf(window.reset_tabs) < strip.indexOf(button)
 
@@ -1678,27 +1662,6 @@ def test_twenty_pull_requests_keep_their_panes_unless_the_configuration_says_oth
 
 
 @needs_qt
-def test_closing_a_pull_request_closes_its_panes_and_falls_back_to_the_one_shown_before(qt, tmp_path):
-    window = a_window(tmp_path)
-    try:
-        window.show_row("PR1")
-        window.show_row("PR2", "details")
-        window.show_row("PR3")
-        window.close_row()
-        assert window.row == "PR2" and on_show(window) == ALL and window.tab() == "details"
-        assert list(window.panes) == ["github:PR1", "details:PR2"]
-        window.close_row()                            # its pane goes
-        assert (window.row, window.tab()) == ("PR1", "github") and list(window.panes) == ["github:PR1"]
-        window.close_row()
-        assert window.current is None and window.row is None and window.view() is window.list
-        assert window.beside.isHidden() and window.visible() == []
-        assert not window.close_action.isEnabled() and window.address.text() == ""
-        window.close_row()                            # nothing left to close; harmless
-    finally:
-        window.release()
-
-
-@needs_qt
 def test_a_pull_requests_github_panel_starts_on_github_when_the_list_says_where_it_is(qt, tmp_path):
     """Not by way of this app's own page for it, which sends it on to GitHub: the address there would show it for a
     moment. Home is still that page, which goes wherever the pull request is now."""
@@ -1770,9 +1733,9 @@ def test_the_list_asks_for_a_pull_request_without_leaving_its_page(qt, tmp_path)
         # Links in a GitHub pane that ask for a new browser tab stay in it.
         gh = window.panes["github:PR1"].page()
         assert gh.createWindow(QWebEnginePage.WebWindowType.WebBrowserTab) is gh
-        # Ctrl+W on the odd page closes it alone, and the pull request shown before it comes back.
-        window.close_row()
-        assert window.row == "PR1" and on_show(window) == ALL and "(other)" not in window.panes
+        # Ctrl+W puts the odd page away as it does a pull request's panels: it is kept, and nothing comes in its place.
+        window.close_action.trigger()
+        assert window.current is None and window.row is None and window.beside.isHidden() and "(other)" in window.panes
     finally:
         window.release()
 
@@ -1812,10 +1775,8 @@ def test_the_list_is_told_what_is_on_show_and_what_is_kept_behind_it(qt, tmp_pat
         assert last()["panels"] == ["github", "details"]
         window.show_other("https://example.invalid/docs")
         assert (last()["row"], last()["tab"], last()["panels"], last()["rows"]) == (None, None, [], ["PR1", "PR2"])
-        window.close_row()
-        window.close_row()
-        window.close_row()
-        assert last() == {"row": None, "tab": None, "panels": [], "rows": [], "terminals": [], "review": None}
+        window.close_action.trigger()                # put away, nothing closed
+        assert last() == {"row": None, "tab": None, "panels": [], "rows": ["PR1", "PR2"], "terminals": [SESSION], "review": None}
     finally:
         window.release()
 
@@ -2133,7 +2094,7 @@ def test_the_lists_button_is_a_sidebar_toggle_that_says_what_it_will_do_and_f9_w
 
 @needs_qt
 def test_the_strips_keys_are_not_taken_from_a_terminal_or_the_details(qt, tmp_path):
-    """In a terminal every key is Claude Code's. The details have nothing to go back to; Ctrl+W still closes."""
+    """In a terminal every key is Claude Code's. The details have nothing to go back to; Ctrl+W still puts the panels away."""
     window = a_window(tmp_path)
     try:
         window.show()
@@ -2254,7 +2215,7 @@ def test_only_a_mac_has_a_menu_bar_and_its_items_are_the_windows_own_commands(qt
             return [action.text() for action in menus[menu].actions() if not action.isSeparator()]
 
         # Settings is moved to the app's menu on a Mac, as About is; here, with no Mac's menu bar, it stays put.
-        assert items("File") == ["Open Location…", "Open in Browser", "Close Pull Request", "Settings…"]
+        assert items("File") == ["Open Location…", "Open in Browser", "Close Panels", "Settings…"]
         assert items("Edit") == [
             "Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find…", "Find Next", "Find Previous", "Use Selection for Find",
         ]
@@ -2686,8 +2647,8 @@ def test_on_a_mac_the_strips_pictures_are_the_macs_own_where_it_has_them(qt, mon
 
 
 @needs_qt
-def test_ctrl_w_closes_the_pull_request_on_show_with_no_button_for_it(qt, tmp_path):
-    """The strip has no Close button: the key is the way, pressed as you would, in the GitHub page."""
+def test_ctrl_w_puts_the_panels_away_as_the_close_button_does(qt, tmp_path):
+    """Pressed as you would, in the GitHub page. It closes nothing, and does not go back to the pull request shown before."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
@@ -2696,14 +2657,24 @@ def test_ctrl_w_closes_the_pull_request_on_show_with_no_button_for_it(qt, tmp_pa
         window.show()
         window.activateWindow()
         window.show_row("PR1")
-        pane = window.panes["github:PR1"]
+        window.show_row("PR2", "details")
+        window.show_row("PR3")
+        kept = dict(window.panes)
+        pane = window.panes["github:PR3"]
         assert wait_for(lambda: pane.focusProxy() is not None)
         pane.setFocus()
         qt.processEvents()
-        assert has_keyboard(window, pane)
+        assert has_keyboard(window, pane) and window.close_action.isEnabled()
         QTest.keyClick(pane.focusProxy(), Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
         assert wait_for(lambda: window.current is None)
-        assert window.beside.isHidden() and has_keyboard(window, window.list)
+        assert window.row is None and window.view() is window.list and window.visible() == []
+        assert window.beside.isHidden() and has_keyboard(window, window.list) and window.panes == kept
+        assert not window.close_action.isEnabled() and window.address.text() == ""
+        window.close_action.trigger()                 # nothing on show; harmless
+        assert window.panes == kept
+        # Its row brings it back as it was left.
+        window.show_row("PR3")
+        assert window.view() is pane
     finally:
         window.close()
         window.release()
@@ -2881,12 +2852,12 @@ def test_ctrl_f_finds_in_the_github_page_as_chrome_does(qt, tmp_path):
         assert finder.isVisible()
         window.show_row("PR2")
         assert finder.isHidden() and finder.view is None
-        # As does closing the pull request it was finding in.
+        # As does putting the panels away.
         window.show_row("PR1")
         window.open_find()
         assert finder.isVisible() and finder.view is window.panes["github:PR1"]
-        window.close_row()
-        assert finder.isHidden() and finder.view is None and window.row == "PR2"
+        window.close_action.trigger()
+        assert finder.isHidden() and finder.view is None and window.current is None
     finally:
         window.close()
         window.release()
@@ -3364,8 +3335,7 @@ def test_the_loading_line_follows_the_github_panel(qt, tmp_path):
 
         window.show_row("PR1")                      # back to it: the line shows where it has got to
         assert window.progress.value() == 75
-        window.close_row()
-        window.close_row()
+        window.put_panels_away()
         assert window.current is None and window.progress.value() == 0
     finally:
         window.release()
@@ -3717,7 +3687,7 @@ def test_a_link_clicked_before_the_window_knows_where_the_pull_request_is_waits_
 
 @needs_qt
 def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_now_shows(qt, tmp_path):
-    window = a_window(tmp_path)
+    window = a_window(tmp_path, keep_open=1)
     try:
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
@@ -3736,8 +3706,9 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
         ask("row", id="PR1", tab="claude", session=SESSION)
         assert window.view() is mine
 
-        # Once the pull request's panes are closed, the row's own review is the one to show again.
-        window.close_row()
+        # Once the pull request's panes are closed, to make room for another's, the row's own review is the one to show again.
+        window.show_row("PR2")
+        assert CLAUDE not in window.panes
         window.learn("PR1", NEWER)
         assert window.review["PR1"] == NEWER
     finally:
@@ -3746,7 +3717,7 @@ def test_a_review_whose_terminal_is_open_is_left_where_it_is_whatever_the_row_no
 
 @needs_qt
 def test_a_session_on_two_pull_requests_has_one_pane_that_goes_with_the_one_on_show(qt, tmp_path):
-    window = a_window(tmp_path)
+    window = a_window(tmp_path, keep_open=1)
     try:
         window.learn("PR1", SESSION)
         window.show_row("PR1", "claude")
@@ -3760,8 +3731,8 @@ def test_a_session_on_two_pull_requests_has_one_pane_that_goes_with_the_one_on_s
         # Back to PR1, by its row: the pane comes back to it.
         window.show_row("PR1", "claude")
         assert window.view() is mine and mine.property("row") == "PR1" and mine.url().toString() == TERMINAL
-        # Closing PR1 closes the pane it has; PR2 makes it again when it is shown.
-        window.close_row()
+        # PR1's panes closed to make room for another's, the pane goes with them; PR2 makes it again when it is shown.
+        window.show_row("PR3")
         assert CLAUDE not in window.panes
         window.show_row("PR2", "claude")
         assert window.view().url().toString() == f"{BASE}/session/{SESSION}/terminal?pr=PR2"
@@ -3794,7 +3765,7 @@ def test_a_claude_panel_in_view_when_its_pull_request_comes_back_shows_the_revie
         qt.processEvents()
         assert beside(again, "github", "claude") and again.visible() == ["github", "claude"]
         assert f"{START}PR1" in again.panes and CLAUDE not in again.panes
-        again.close_row()
+        again.put_panels_away()
         # And had the review still been there, the panel would have come back with its terminal.
         ask("row", id="PR1", tab="", session=SESSION)
         qt.processEvents()
@@ -3855,7 +3826,7 @@ def test_the_strip_says_where_the_pull_request_stands_as_the_server_says_it(qt, 
 
         # Going to another pull request clears the strip until the server answers for it, and nothing at all
         # with nothing on show. Damaged or missing words say nothing rather than something wrong.
-        window.close_row()
+        window.put_panels_away()
         assert window.reason.text() == window.times.text() == "" and window.status is None
         window._show_status({"reason": ["x"], "said": 7})
         assert window.reason.text() == window.times.text() == ""
@@ -3969,7 +3940,7 @@ def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_pa
         window._show_status({"claude": {"kind": 7, "label": ["x"], "sentence": None}})
         assert window._marked is None and tab.toolTip() == ""
         marked("asking", "Input needed", "Claude asked you something.")
-        window.close_row()
+        window.put_panels_away()
         assert window.claude is None and window._marked is None and tab.toolTip() == ""
     finally:
         window.close()
@@ -4489,7 +4460,7 @@ def test_a_pull_requests_notes_are_a_panel_of_their_own_with_the_keys_of_the_det
         window.view().setFocus()
         qt.processEvents()
         keys = (window.back, window.forward, window.reload, window.home, window.close_action)
-        # What you type is yours: F5 and the Alt arrows too. Ctrl+W still closes the pull request.
+        # What you type is yours: F5 and the Alt arrows too. Ctrl+W still puts the panels away.
         assert [[key.toString() for key in action.shortcuts()] for action in keys] == [[], [], [], [], ["Ctrl+W"]]
         assert window.zoom_side() == "notes"
         window.step_zoom(1)
@@ -4535,14 +4506,13 @@ def test_an_arrangement_from_before_the_notes_puts_them_beside_githubs_tab_not_o
 def test_a_notes_pane_saves_what_it_has_not_yet_saved_before_it_goes(qt, tmp_path):
     from review_docket.desktop import FLUSH
 
-    window = a_shown_window(qt, tmp_path)
+    window = a_shown_window(qt, tmp_path, keep_open=1)
     try:
-        window.show_row("PR2")
         window.show_row("PR1", "notes")
         view = window.view()
         asked = []
         view.page().runJavaScript = lambda script, answer: asked.append((script, answer))
-        window.close_row()                                    # Ctrl+W
+        window.show_row("PR2")                                # PR1's panes closed to make room for PR2's
         assert window.row == "PR2" and "notes:PR1" not in window.panes
         assert [script for script, _ in asked] == [FLUSH]
         assert id(view) in window._going                        # still there, saving

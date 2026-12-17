@@ -8,9 +8,9 @@ Drag the divider to give either side more room; the window remembers its size an
 divider's place. The list keeps the width you left it at, so if the window opens narrower
 than it was then (put back from maximized, say, or narrowed while the list had it to
 itself), the first pull request you open widens it again, as far as the screen allows, to
-give the panels their room. A maximized or full-screen window is left as it is. Close the
-last pull request on the right (Ctrl+W), or choose the cross at the top right of the panels,
-and the list has the window to itself again.
+give the panels their room. A maximized or full-screen window is left as it is. Choose the
+cross at the top right of the panels, or press Ctrl+W, and the list has the window to itself
+again.
 
 **The window opens as you left it.** The pull request that was on the right when you last
 closed the window is there again, with the same panel in front, the divider where it was,
@@ -63,15 +63,14 @@ The button at the far left of the strip, a window with its side pane, hides the 
 the panels its room, and brings it back; so does **F9**, as for a sidebar in GNOME's own apps
 (⌃⌘S on a Mac: see [On a Mac](#on-a-mac)).
 That one is for the whole window. The list is always on show when the window opens, and comes
-back if you close the last pull request beside it, since there would be nothing else to show.
+back when you close the panels, since there would be nothing else to show.
 
 **To give the list the whole window**, choose **Close panels**, the cross at the far right of
-the strip. It puts the panels away, and the list comes back if you had hidden it. Nothing is
-closed: the pull request keeps its pages and their arrangement, as when you choose another row,
-so a half-written comment on GitHub is still there. Choose a row and the panels come back, with
-the divider where it was. Ctrl+W is different: it closes the pages of the pull request on show,
-and shows the one before it. Put the panels away before you quit, and the window opens next
-time with the list alone.
+the strip, or press Ctrl+W. It puts the panels away, and the list comes back if you had hidden
+it. Nothing is closed: the pull request keeps its pages and their arrangement, as when you
+choose another row, so a half-written comment on GitHub is still there. Choose a row and the
+panels come back, with the divider where it was. Put the panels away before you quit, and the
+window opens next time with the list alone.
 
 **The strip says where the pull request stands**, as its row in the list does, so you can
 still see it with the list put away: in bold, why it is where it is ("You started a review
@@ -110,17 +109,17 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   does, with the panel you were last in at the front.
 - **Twenty pull requests keep their panes** (`keep_open` under `[desktop]`). Open a
   twenty-first and the panes of the one you have not looked at for longest are closed. Each
-  GitHub page is live and takes a few hundred megabytes. Ctrl+W closes the panes of the one
-  on show. A review in a terminal carries on without its pane.
+  GitHub page is live and takes a few hundred megabytes. A review in a terminal carries on
+  without its pane.
 - **Panes last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there. The arrangements stay, and the pull request
   on show opens again next time, with fresh pages.
 - **A GitHub panel opens again on the page you left it on** once its pane is gone: closed
-  with Ctrl+W, closed to make room for others, or gone with the window. Leave a pull
-  request on its files, say, and that is where its GitHub panel opens next time, even after
-  a restart. The page loads afresh, with nothing to go Back to, and Home still takes it to
-  the pull request's own page. One left on that page has nothing to remember. The pages
-  are kept with the arrangements, for the 400 pull requests you looked at last.
+  to make room for others, or gone with the window. Leave a pull request on its files, say,
+  and that is where its GitHub panel opens next time, even after a restart. The page loads
+  afresh, with nothing to go Back to, and Home still takes it to the pull request's own
+  page. One left on that page has nothing to remember. The pages are kept with the
+  arrangements, for the 400 pull requests you looked at last.
 - **A link to one comment** (in a pull request's details) brings its GitHub panel to the front
   and takes it to the comment. Nothing else moves a GitHub page that is already open.
 - **What you do in a GitHub panel shows in the list a few seconds later.** Review a pull
@@ -144,7 +143,7 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   wherever you have wandered from it. **Open in browser**, the box with an arrow going out of
   it, after the address, hands the page to your usual browser. The keys are the panel's only
   while you are not typing in a terminal, where every key is Claude Code's, or in your notes,
-  or reading the details. Ctrl+W closes the pull request from anywhere but a terminal.
+  or reading the details. Ctrl+W closes the panels from anywhere but a terminal.
 - **The address can be typed in**, as in Chrome. Click it, or press Ctrl+L, and all of it is
   selected, ready to type over. Enter goes to what you typed (`https://` is added if you left
   it off), and Escape puts back the page's own address. Only web pages are opened from it:
@@ -218,7 +217,7 @@ on Linux; see [Setup](../README.md#setup).)
   editor. Review Docket reads it as it starts, so what you change takes effect when you next
   open the window.
 - **In a terminal**, ⌘C copies and ⌘V pastes, and keys with Control are Claude Code's,
-  Control+C included. ⌘W still closes the pull request there, since a terminal has no use
+  Control+C included. ⌘W still closes the panels there, since a terminal has no use
   for ⌘.
 - **It is Review Docket to the Mac** when you open it from the app that
   `review-docket launcher` makes (see [In your list of applications](#the-desktop-window)
@@ -257,8 +256,8 @@ you like: it is kept as you typed it.
 
 - **It saves as you type**, a moment after you stop, and again whenever you click away or
   switch to another tab or pull request. Ctrl+S saves at once. The line over the box says
-  **Saving…** or **Saved**. Closing the pull request (Ctrl+W), or the window, saves anything
-  not yet saved first.
+  **Saving…** or **Saved**. Closing the panels (Ctrl+W), or the window, saves anything not yet
+  saved first.
 - **It is a file of yours.** Each pull request's notes are `pr-<number>-my-notes.md` in the
   folder Claude's notes for it go in, `<notes_dir>/<repository>/`; the panel says where under
   the box. Open it in your own editor if you like, or keep it in git with the rest of your

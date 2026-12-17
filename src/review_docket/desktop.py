@@ -999,8 +999,8 @@ class DocketWindow(QMainWindow):
         # they all start, tabs of one place with GitHub in front, needs no remembering.
         self.arrangements: dict[str, str] = _kept_arrangements(self._kept)
         # The page each pull request's GitHub panel was left on, least recently shown first, for its pane to open on
-        # once it has been closed: by Ctrl+W, to make room for others, or with the window. One left on its pull
-        # request's own page, where a new pane starts anyway, needs no remembering.
+        # once it has been closed: to make room for others, or with the window. One left on its pull request's own
+        # page, where a new pane starts anyway, needs no remembering.
         self.left_on: dict[str, str] = _kept_left_on(self._kept, base)
         # The pull request that was beside the list when the window last closed, and its panel in front, to open
         # again once the server says it is still on the list: see reopen. None once anything has been shown.
@@ -1767,7 +1767,7 @@ class DocketWindow(QMainWindow):
         self.show_row(self.row, FIRST_PANEL)
 
     def put_panels_away(self) -> None:
-        """Put the panels away and give the list the whole window, as the strip's close button asks.
+        """Put the panels away and give the list the whole window, as the strip's close button and Ctrl+W ask.
 
         Nothing is closed: the panes of what was on show are kept, as when another row is chosen,
         and choosing its row again brings it back with its panels arranged and its pages as they
@@ -1949,21 +1949,6 @@ class DocketWindow(QMainWindow):
         else:
             QDesktopServices.openUrl(target)
 
-    def close_row(self) -> None:
-        """Close every pane of the pull request on show, and go back to what was shown before it.
-
-        A review in a terminal carries on without its pane, and is there to come back to. With
-        nothing shown before it, the panels are put away and the list has the window to itself.
-        """
-        if self.current is None:
-            return
-        mine = self.row or self.current
-        going = [self.panes.pop(key) for key, view in list(self.panes.items()) if (view.property("row") or key) == mine]
-        typing_there = any(self._has_keyboard(view) for view in going)
-        self._show_last()
-        for view in going:
-            self._discard(view, typing_there)
-
     def _has_keyboard(self, view: QWidget) -> bool:
         """Say whether a widget, or something inside it such as a page, is where typing goes at the moment."""
         focused = QApplication.focusWidget()
@@ -1992,20 +1977,6 @@ class DocketWindow(QMainWindow):
 
         view.page().runJavaScript(FLUSH, gone)
         QTimer.singleShot(FLUSH_WAIT, gone)
-
-    def _show_last(self) -> None:
-        """Show what was shown most recently, or put the panels away when nothing is left."""
-        key = next(reversed(self.panes), None)
-        if key is None:
-            self.current = self.row = None
-            self._show_status(None)
-            self._arrange()
-            self._refresh_bar()
-            self._tell_list()
-        elif self.panes[key].property("row") is None:
-            self._bring(None, [key])
-        else:
-            self.show_row(self.panes[key].property("row"))
 
     def _trim(self) -> None:
         """Close the panes of the pull requests not shown for longest, once more have panes than we keep."""
@@ -2553,16 +2524,17 @@ class DocketWindow(QMainWindow):
         row.addWidget(self.reset_tabs)
 
         # At the very end, where a panel's own close button is: a cross, that puts the panels away and gives the list
-        # the whole window. Nothing of the pull request's is closed, as Ctrl+W would close it: its row brings it back
-        # as it was left. It is for the panels as a whole, not one pull request, and the keyboard stays where it was,
-        # unless that was in the panels.
+        # the whole window, as Ctrl+W does. Nothing of the pull request's is closed: its row brings it back as it was
+        # left. It is for the panels as a whole, not one pull request, and the keyboard stays where it was, unless that
+        # was in the panels.
         self.close_panels = QToolButton()
         self.close_panels.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_panels.setAutoRaise(True)
         self.close_panels.setIconSize(QSize(18, 18))
         self.close_panels.setAccessibleName("Close panels")
         self.close_panels.setToolTip(
-            "Close panels: give the list the whole window. The pull request is kept as it is, to come back to from its row"
+            f"Close panels ({key_names(keys_for('close'))}): give the list the whole window."
+            " The pull request is kept as it is, to come back to from its row"
         )
         self.close_panels.setStatusTip(self.close_panels.toolTip())
         self.close_panels.clicked.connect(self.put_panels_away)
@@ -2781,9 +2753,10 @@ class DocketWindow(QMainWindow):
         bar.addWidget(self.address)
 
         self.outside = action("Open in browser", "Open this page in your usual browser", self._open_outside)
-        # Closing the pull request on show has a key and no button. What you had open on GitHub is forgotten;
-        # a review in a terminal carries on.
-        self.close_action = action("Close", "Close this pull request's panels", self.close_row, "close", button=False)
+        # The key for the strip's close button, which puts the panels away and closes nothing; it has no button here.
+        self.close_action = action(
+            "Close panels", "Close panels: give the list the whole window", self.put_panels_away, "close", button=False
+        )
         # Chrome's keys for finding in the page and for typing an address, with no buttons. They are the
         # panel's only while the keyboard is in it, as the page is all they are for.
         self.find_action = action("Find", "Find in this page", self.open_find, "find", button=False)
@@ -2893,13 +2866,13 @@ class DocketWindow(QMainWindow):
 
         In a terminal every key is Claude Code's: Ctrl+W, F5, Ctrl+R and the Alt arrows included.
         The details and the notes are each one page of this app, with nothing to go back to or
-        reload; there Ctrl+W still closes the pull request. Ctrl+F and Ctrl+L are the GitHub panel's only while
+        reload; there Ctrl+W still puts the panels away. Ctrl+F and Ctrl+L are the GitHub panel's only while
         the keyboard is in it: its page, its address, or its find box. The strip's buttons work
         whatever has the keyboard.
 
         On a Mac the window's keys are the Command key's, which a terminal has no use for: its Control
         keys are Claude Code's whatever the window does. So there a terminal is as the details are, and
-        ⌘W closes the pull request from it.
+        ⌘W puts the panels away from it.
         """
         focused = QApplication.focusWidget()
         side = None
@@ -3014,7 +2987,7 @@ class DocketWindow(QMainWindow):
         bar = self.menuBar()
         self.address_action.setText("Open Location…")
         self.outside.setText("Open in Browser")
-        self.close_action.setText("Close Pull Request")
+        self.close_action.setText("Close Panels")
         self.find_action.setText("Find…")
         self.reload.setText("Reload Page")
 
