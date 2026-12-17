@@ -228,6 +228,10 @@ READABLE = 4.5
 MARK_SHARE = 7 / 16        # how wide the mark is, as a share of a tab's icon: 7 pixels of 16, as the list's dot
 TAB_PADDING = 14           # pixels of padding before a tab's name
 BEHIND = 0.68              # how strong the name of a tab behind another is, against one in front
+# Safari's tabs, as a Mac's are drawn here (see DocketWindow._safari_tabs): this tall, this far apart, this round.
+SAFARI_TAB_HEIGHT = 22
+SAFARI_TAB_GAP = 2
+SAFARI_ROUNDING = 6
 # The pulse of a session at work: as the list's, a fade to a quarter and back in 1.6 seconds, in this many steps.
 PULSE_STEPS = 16
 PULSE_STEP = 100           # milliseconds
@@ -1342,6 +1346,7 @@ class DocketWindow(QMainWindow):
             self._arranging = False
             self._note_places()                     # put back, not dropped: ADS does not say it added them
             self._line_dividers()
+            self._place_tabs()
         self.reset_tabs.setEnabled(self.row is not None)     # a page that is no pull request's has only GitHub's tab
         if handing:
             self.view().setFocus()
@@ -1517,6 +1522,7 @@ class DocketWindow(QMainWindow):
         by it has its pane made, and the list hears what you can see now.
         """
         self._watch_splitters()
+        self._place_tabs()
         arrived = self._note_places()
         if self._arranging:
             return
@@ -1551,6 +1557,8 @@ class DocketWindow(QMainWindow):
         """
         follows, self._keyboard_follows = self._keyboard_follows, False
         left, self._left = self._left is area, None
+        if MAC and isValid(area):
+            self._place_tabs()                      # no line beside the tab in front: see _safari_tabs
         if self._arranging or not isValid(area):
             return
         if left:
@@ -1611,6 +1619,7 @@ class DocketWindow(QMainWindow):
         area.setProperty("place", next(self._place_numbers))
         area.currentChanging.connect(lambda _index, area=area: self._tab_choosing(area))
         area.currentChanged.connect(lambda _index, area=area: self._tab_chosen(area))
+        area.titleBar().tabBar().tabMoved.connect(lambda _from, _to: self._place_tabs())
         strip = area.titleBar()
         strip.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)   # its menu is for floating and closing places
         for widget in (strip, *strip.findChildren(QWidget)):
@@ -2236,7 +2245,8 @@ class DocketWindow(QMainWindow):
                 strength = 0.625 + 0.375 * math.cos(2 * math.pi * self._pulse_step / PULSE_STEPS)
             dock.setIcon(_mark(self._marked, words, _is_dark(), strength, self._mark_colours))
             icon = QApplication.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
-            sheet = f"ads--CDockWidgetTab {{ padding-left: {max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)}px; }}"
+            if not MAC:                               # a Mac's tabs share their bar evenly, their names in the middle
+                sheet = f"ads--CDockWidgetTab {{ padding-left: {max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)}px; }}"
         tab = dock.tabWidget()
         if tab.styleSheet() != sheet:                 # only as the mark comes or goes, not at every step of a pulse
             tab.setStyleSheet(sheet)
@@ -2513,12 +2523,17 @@ class DocketWindow(QMainWindow):
 
         The Claude tab's mark is drawn again here, in the new colors: see _draw_mark.
         """
+        own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
+        if MAC:
+            self.dock_manager.setStyleSheet(own + OWN_STYLE + self._safari_tabs())
+            self._place_tabs()
+            self._draw_mark()
+            return
         palette = QApplication.palette()
         words = palette.color(QPalette.ColorRole.WindowText)
         around = palette.color(QPalette.ColorRole.Window)
         front = around.lighter(135) if around.lightness() < 128 else around.darker(106)
         size = round(QApplication.font().pointSizeF() * 1.12, 1)
-        own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
         self.dock_manager.setStyleSheet(
             own
             + OWN_STYLE
@@ -2531,6 +2546,74 @@ class DocketWindow(QMainWindow):
             + ' ads--CDockWidgetTab[activeTab="true"] QLabel { color: palette(window-text); }'
         )
         self._draw_mark()
+
+    def _safari_tabs(self) -> str:
+        """On a Mac, each place's tabs as Safari draws its own, in a bar of their own a step darker than the window.
+
+        The tabs are ADS's, not a tab bar of Qt's, since they are what a panel is dragged by; so they are drawn to
+        look like Safari's. They share the bar's width evenly (see _place_tabs), each name in the middle of its tab
+        in the desktop's own type. The tab in front is a rounded pill a step lighter than the bar, its name in the
+        words' own colour; the others are only their names, a little fainter, with a hairline between each and the
+        next, and a pill of their own, fainter still, under the pointer. There is no line beside the tab in front,
+        nor after the last: which tabs those are is said by _place_tabs. Only colours follow from that, never
+        sizes: polishing a tab again once it changes would leave its size as it was.
+        """
+        palette = QApplication.palette()
+        around = palette.color(QPalette.ColorRole.Window)
+        words = palette.color(QPalette.ColorRole.WindowText)
+        dark = _is_dark()
+        bar = around.darker(125) if dark else around.darker(108)
+        front = around.lighter(140) if dark else _blend(around, QColor("white"), 0.85)
+        over = _blend(bar, front, 0.5)
+        divider = _blend(bar, words, 0.2)
+        font = QApplication.font()
+        return (
+            f"ads--CDockAreaTitleBar {{ background: {bar.name()}; padding: 0 {SAFARI_TAB_GAP * 2}px; }}"
+            f" ads--CDockWidgetTab {{ min-height: {SAFARI_TAB_HEIGHT}px; margin: 4px {SAFARI_TAB_GAP}px; padding: 0 10px;"
+            f" background: transparent; border: 0; border-right: 1px solid {divider.name()}; border-radius: 0; }}"
+            ' ads--CDockWidgetTab[divided="false"] { border-right-color: transparent; }'
+            f" ads--CDockWidgetTab:hover {{ background: {over.name()}; border-right-color: transparent;"
+            f" border-radius: {SAFARI_ROUNDING}px; }}"
+            f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-right-color: transparent;'
+            f" border-radius: {SAFARI_ROUNDING}px; }}"
+            f" ads--CDockWidgetTab QLabel {{ font-size: {font.pointSizeF()}pt; font-weight: normal;"
+            f" color: rgba({words.red()}, {words.green()}, {words.blue()}, {BEHIND}); }}"
+            f' ads--CDockWidgetTab[activeTab="true"] QLabel {{ color: {words.name()}; }}'
+        )
+
+    def _place_tabs(self) -> None:
+        """On a Mac, have each place's tabs share the width of its bar evenly, as Safari's do, and tell each whether a line
+        follows it: not the tab in front, nor the one before it, nor the last (see _safari_tabs). Done again whenever tabs
+        move, come or go, or another comes to the front, since ADS lays a place's bar out anew when it puts an arrangement
+        back.
+
+        ADS keeps its tabs to the left of their bar, with room after them: here the tabs, not the room, are given the
+        width.
+        """
+        if not MAC:
+            return
+        for area in self.dock_manager.findChildren(ads.CDockAreaWidget):
+            title = area.titleBar()
+            bar = title.tabBar()
+            if bar.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Expanding:
+                bar.setSizePolicy(QSizePolicy.Policy.Expanding, bar.sizePolicy().verticalPolicy())
+            row = title.layout()
+            if row.stretch(row.indexOf(bar)) != 1:
+                row.setStretch(row.indexOf(bar), 1)
+            inner = bar.widget().layout()
+            for index in range(inner.count()):
+                wanted = 1 if inner.itemAt(index).widget() is not None else 0       # the tabs, not the room after them
+                if inner.stretch(index) != wanted:
+                    inner.setStretch(index, wanted)
+            tabs = [tab for tab in (bar.tab(index) for index in range(bar.count())) if not tab.isHidden()]
+            front = next((index for index, tab in enumerate(tabs) if tab.isActiveTab()), -1)
+            for index, tab in enumerate(tabs):
+                divided = "false" if index in (front, front - 1, len(tabs) - 1) else "true"
+                if tab.property("divided") != divided:
+                    tab.setProperty("divided", divided)
+                    tab.style().unpolish(tab)
+                    tab.style().polish(tab)
+                    tab.update()
 
     def _github_panel(self) -> QWidget:
         """The GitHub panel: a strip for getting about GitHub over its stack of panes.
@@ -3048,6 +3131,11 @@ def name_this_app() -> None:
         send_one(send(cls(b"NSProcessInfo"), selector(b"processInfo")), selector(b"setProcessName:"), name)
     except (OSError, AttributeError, TypeError, ValueError):
         pass
+
+
+def _blend(one: QColor, other: QColor, share: float) -> QColor:
+    """`one` with `share` of `other` mixed in: 0 for `one` as it is, 1 for `other`."""
+    return QColor.fromRgbF(*(a + (b - a) * share for a, b in zip(one.getRgbF()[:3], other.getRgbF()[:3], strict=True)))
 
 
 def _is_dark() -> bool:

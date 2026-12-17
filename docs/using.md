@@ -216,10 +216,12 @@ on Linux; see [Setup](../README.md#setup).)
   above): its name and icon are in the Dock and the app switcher. Started from a terminal,
   those say "python", though the menu bar still says Review Docket.
 - **It looks like a Mac app.** The title bar has the colour of the list's top bar, so the
-  two read as one band; the buttons over GitHub are the Mac's own symbols; and the dividers
-  between the list and the panels are lines.
-- **Your accent colour is the highlight**: of your turn, the row you are on, the tab in
-  front and the Claude tab's mark, in place of the indigo it has elsewhere. Where words are
+  two read as one band; the buttons over GitHub are the Mac's own symbols; the dividers
+  between the list and the panels are lines; and a place's tabs are drawn as Safari's, sharing
+  the width of their bar, the one in front a lighter pill. They are still tabs to drag a
+  panel by.
+- **Your accent colour is the highlight**: of your turn, the row you are on, the box you
+  are typing in and the Claude tab's mark, in place of the indigo it has elsewhere. Where words are
   written in it, it is made a little darker or lighter, if it has to be, to read plainly.
   A new accent takes effect when you next open the window.
 - **A swipe goes back and forward** in a GitHub panel, if your trackpad is set to swipe

@@ -2343,6 +2343,54 @@ def test_on_a_mac_the_title_bar_has_the_list_bars_colour_and_the_dividers_are_li
 
 
 @needs_qt
+def test_on_a_mac_the_tabs_of_a_place_are_drawn_as_safaris(qt, tmp_path, monkeypatch):
+    """They share their bar's width, the one in front a pill, with a line between the others: none beside the one in front."""
+    from review_docket import desktop
+
+    linux = a_window(tmp_path / "linux")
+    try:
+        linux.show_row("PR1")
+        qt.processEvents()
+        assert all(linux.docks[panel].tabWidget().property("divided") is None for panel in desktop.PANELS)
+        assert "divided" not in linux.dock_manager.styleSheet()
+    finally:
+        linux.close()
+        linux.release()
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    window = a_window(tmp_path / "mac")
+    try:
+        window.resize(1400, 800)
+        window.show()
+        window.show_row("PR1")
+        qt.processEvents()
+        tabs = [window.docks[panel].tabWidget() for panel in desktop.PANELS]
+        bar = window.docks["github"].dockAreaWidget().titleBar().tabBar()
+        widths = [tab.width() for tab in tabs]
+        assert max(widths) - min(widths) <= 1 and sum(widths) > bar.width() * 0.9          # all of the bar, evenly
+
+        def lines():
+            return [tab.property("divided") for tab in tabs]
+
+        assert lines() == ["false", "true", "true", "false"]          # GitHub in front: no line after it, nor after the last
+        window.docks["details"].setAsCurrentTab()
+        qt.processEvents()
+        assert lines() == ["true", "false", "false", "false"]
+        window.docks["notes"].toggleView(False)                      # a tab that goes: the one before it is the last now
+        window._place_tabs()
+        assert lines()[:3] == ["true", "false", "false"]
+        sheet = window.dock_manager.styleSheet().split(desktop.OWN_STYLE)[-1]
+        assert 'divided="false"' in sheet and ":hover" in sheet and "font-weight: normal" in sheet
+        window.reset_arrangement()                                   # ADS lays the bar out anew: the tabs still fill it
+        qt.processEvents()
+        bar = window.docks["github"].dockAreaWidget().titleBar().tabBar()
+        assert sum(window.docks[panel].tabWidget().width() for panel in desktop.PANELS) > bar.width() * 0.9
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_on_a_mac_a_swipe_goes_back_or_forward_in_a_github_pane_and_nowhere_else(qt, tmp_path, monkeypatch):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QNativeGestureEvent, QPointingDevice
