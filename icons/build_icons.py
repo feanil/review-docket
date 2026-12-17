@@ -9,12 +9,13 @@ Writes:
     src/review_docket/static/icons/review-docket.svg         the icon, "Stack" art, any size
     src/review_docket/static/icons/review-docket-<size>.png  the icon, "Bold" art, small sizes
     src/review_docket/static/icons/review-docket-bold.svg    the Bold art, for the web pages' favicon
-    icons/macos/review-docket.iconset/                       input for Apple's iconutil
-    icons/macos/review-docket.icns                           app bundle icon (macOS can't use SVG)
+    src/review_docket/static/icons/review-docket.icns        the icon on a Mac (macOS can't use SVG)
+    icons/macos/review-docket.iconset/                       the same, as input for Apple's iconutil
 
 The desktop window, the launcher and the web pages all use the files in static/icons.
-The launcher puts the SVG and the PNGs in the desktop's icon theme (see launcher.py).
-Nothing uses the macOS files yet: they are for a Mac app bundle, and are not committed.
+On Linux the launcher puts the SVG and the PNGs in the desktop's icon theme; on a Mac it
+puts the .icns in the app bundle it makes, and the window shows it in the Dock (see
+launcher.py). The iconset is not committed: nothing uses it but iconutil, by hand.
 
 Sizes up to SMALL_MAX get a "Bold" PNG; everything larger is drawn from the
 "Stack" SVG. The macOS files use the *-macos.svg sources, which have no drop
@@ -117,7 +118,7 @@ def main() -> None:
     for px in PNG_SIZES:
         save(render(art(px), px), PACKAGE_ICONS / f"{NAME}-{px}.png")
 
-    # macOS: iconset folder for iconutil, plus an .icns written directly
+    # macOS: an .icns written directly, for the app bundle and the Dock, plus an iconset folder for iconutil
     iconset = ROOT / "macos" / f"{NAME}.iconset"
     shutil.rmtree(iconset, ignore_errors=True)
     entries = []
@@ -125,9 +126,9 @@ def main() -> None:
         img = render(art(pt, mac=True), px)
         save(img, iconset / fname)
         entries.append((ostype, png_bytes(img)))
-    write_icns(entries, ROOT / "macos" / f"{NAME}.icns")
+    write_icns(entries, PACKAGE_ICONS / f"{NAME}.icns")
 
-    print("Icons written to", PACKAGE_ICONS, "and", ROOT / "macos")
+    print("Icons written to", PACKAGE_ICONS, "and", iconset)
 
 
 if __name__ == "__main__":

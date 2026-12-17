@@ -93,7 +93,8 @@ fetches what changed.
   <http://127.0.0.1:8642> in a browser. It is the same list. See
   [In a browser](using.md#in-a-browser) for what differs.
 - **On a Linux desktop**, `review-docket launcher` adds the window to your list of
-  applications, so that it starts and pins like any other.
+  applications, so that it starts and pins like any other. On a Mac it makes an app in your
+  Applications folder, for Spotlight, Launchpad and the Dock.
 - **The window has its own sign-in to GitHub**, apart from your browser's. The first pull
   request you open shows GitHub's page signed out. Sign in there once, and it is kept.
 

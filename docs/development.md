@@ -49,7 +49,7 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 | `views.py` | Shape all of that for display |
 | `web.py`, `templates/`, `static/` | The web app |
 | `desktop.py` | The desktop window: the list, with a pull request's panels beside it (GitHub, its review's terminal, its details) |
-| `launcher.py` | The entry in the desktop's list of applications |
+| `launcher.py` | The entry in the desktop's list of applications, or a Mac's app bundle |
 | `config.py`, `config.example.toml` | Find, read and check the configuration; the example `init` writes |
 | `doctor.py` | Check this machine's setup for `review-docket doctor` |
 | `cli.py` | The `review-docket` command |
@@ -58,5 +58,6 @@ checks a pull request's commit messages (`.github/workflows/commitlint.yml`).
 48 pixels and under. The window, the launcher and the pages' favicon all use the files that
 `icons/build_icons.py` makes from them in `src/review_docket/static/icons/`. After changing
 a drawing, run `uv run --extra desktop python icons/build_icons.py` and commit what it
-writes there. It also makes a Mac app-bundle icon in `icons/macos/`, which is not committed
-because nothing uses it yet.
+writes there, the Mac's `review-docket.icns` among it, which the Mac's app bundle and Dock
+use. It also makes an iconset of that icon in `icons/macos/`, for Apple's `iconutil`, which
+is not committed.

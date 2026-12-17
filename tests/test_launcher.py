@@ -215,10 +215,10 @@ def test_install_explains_what_it_cannot_do(tmp_path, a_config, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(LauncherError, match="no configuration file"):
         launcher.install(tmp_path / "missing.toml", environ={"XDG_DATA_HOME": str(tmp_path / "data")})
-    monkeypatch.setattr(sys, "platform", "darwin")
-    with pytest.raises(LauncherError, match="On a Mac"):
-        launcher.install(a_config, environ={"XDG_DATA_HOME": str(tmp_path / "data")})
-    assert not (tmp_path / "data").exists()
+    monkeypatch.setattr(sys, "platform", "win32")
+    with pytest.raises(LauncherError, match="Linux desktops and Macs"):
+        launcher.install(a_config, environ={"XDG_DATA_HOME": str(tmp_path / "data"), "HOME": str(tmp_path / "home")})
+    assert not (tmp_path / "data").exists() and not (tmp_path / "home").exists()
 
 
 def test_the_launcher_command_installs_and_removes(tmp_path, a_config, monkeypatch, capsys):
@@ -235,3 +235,77 @@ def test_the_launcher_command_installs_and_removes(tmp_path, a_config, monkeypat
 
     assert cli.main(["--config", str(tmp_path / "nowhere.toml"), "launcher"]) == 1
     assert "no configuration file" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ on a Mac
+
+
+@pytest.fixture
+def on_a_mac(tmp_path, monkeypatch):
+    """A Mac, with a home of its own, and the Mac's tool for noticing apps written down instead of run."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    ran = []
+    monkeypatch.setattr(launcher, "_run", lambda tool, *arguments: ran.append([tool, *arguments]))
+    return {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}, ran
+
+
+def test_the_macs_icon_is_in_the_package():
+    assert launcher.MAC_ICON.read_bytes()[:4] == b"icns"
+
+
+def test_on_a_mac_install_writes_an_app_bundle_and_remove_takes_it_away(tmp_path, a_config, on_a_mac):
+    import plistlib
+
+    env, ran = on_a_mac
+    bundle = launcher.install(a_config, environ=env)
+    assert bundle == tmp_path / "home" / "Applications" / "Review Docket.app"
+    info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+    assert info["CFBundleName"] == "Review Docket" and info["CFBundleIdentifier"] == launcher.BUNDLE_ID
+    assert info["CFBundlePackageType"] == "APPL" and info["NSHighResolutionCapable"] is True
+    program = bundle / "Contents" / "MacOS" / info["CFBundleExecutable"]
+    assert program.stat().st_mode & 0o111                               # it can be run
+    script = program.read_text()
+    assert script.startswith("#!/bin/sh\n") and f"cd {a_config.parent}" in script and "PATH=/usr/bin:/bin" in script
+    assert f"--config {a_config} app" in script and "\nexec " in script
+    assert (bundle / "Contents" / "Resources" / f"{info['CFBundleIconFile']}.icns").read_bytes() == launcher.MAC_ICON.read_bytes()
+    assert ran == [[launcher.LSREGISTER, "-f", str(bundle)]]          # Spotlight, Launchpad and the Dock hear of it at once
+
+    assert launcher.install(a_config, environ=env) == bundle           # written again over its old self
+    assert launcher.remove(environ=env) == bundle
+    assert not bundle.exists() and ran[-1] == [launcher.LSREGISTER, "-u", str(bundle)]
+    assert launcher.remove(environ=env) is None
+
+
+def test_on_a_mac_an_app_of_that_name_that_it_did_not_write_is_left_alone(tmp_path, a_config, on_a_mac):
+    import plistlib
+
+    env, _ran = on_a_mac
+    someone_elses = tmp_path / "home" / "Applications" / "Review Docket.app"
+    (someone_elses / "Contents").mkdir(parents=True)
+    (someone_elses / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.other"}))
+    with pytest.raises(LauncherError, match="did not write"):
+        launcher.install(a_config, environ=env)
+    with pytest.raises(LauncherError, match="not one this wrote"):
+        launcher.remove(environ=env)
+    assert plistlib.loads((someone_elses / "Contents" / "Info.plist").read_bytes()) == {"CFBundleIdentifier": "com.example.other"}
+
+
+def test_the_bundles_program_starts_the_command_from_its_folder_with_its_path(tmp_path):
+    """Run as a shell runs it, with a folder and a PATH that need quoting."""
+    folder = tmp_path / "my project's"
+    folder.mkdir()
+    path = "/usr/bin:/bin:/opt/$odd dir"
+    script = tmp_path / "program"
+    script.write_text(launcher.bundle_script(["/bin/sh", "-c", 'echo "$0|$PWD|$PATH"', "it's here"], path=path, working_dir=folder))
+    said = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env={}, check=True).stdout.strip()
+    assert said == f"it's here|{folder.resolve()}|{path}"
+
+
+def test_the_launcher_command_on_a_mac(tmp_path, a_config, on_a_mac, monkeypatch, capsys):
+    env, _ran = on_a_mac
+    monkeypatch.setenv("HOME", env["HOME"])
+    assert cli.main(["--config", str(a_config), "launcher"]) == 0
+    assert "now in your Applications folder" in capsys.readouterr().out
+    assert cli.main(["launcher", "--remove"]) == 0
+    assert cli.main(["launcher", "--remove"]) == 0
+    assert "was not in your Applications folder" in capsys.readouterr().out

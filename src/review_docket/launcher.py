@@ -12,19 +12,35 @@ The icon goes in the desktop's icon theme, under that same name. It is an SVG fo
 any size, and a simpler drawing as a PNG for each small size, which the desktop
 uses where the size matches; an entry that named one file could only have the
 SVG. The files are copies, so the icon stays put if the project folder moves.
+
+On a Mac an application is a folder: an app bundle, `Review Docket.app` in the
+Applications folder of your home. This module writes one whose program is a short
+script that starts the desktop window as the Linux launcher does. Opened from the
+bundle, the window is Review Docket to the Mac, with the bundle's name and icon in
+the menu bar, the Dock and the app switcher, although the program running it is
+Python's: started from a terminal, it is "python". The Mac passes the bundle's
+name on to the Python that `uv run` starts, so the script can start it that way.
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 NAME = "review-docket"
 # The app's icon, as the desktop window and the web pages use it too. See icons/build_icons.py.
 ICONS = Path(__file__).parent / "static" / "icons"
+# A Mac's icon, in Apple's shape, for the app bundle and the Dock.
+MAC_ICON = ICONS / f"{NAME}.icns"
+BUNDLE = "Review Docket.app"
+BUNDLE_ID = "io.github.ormsbee.review-docket"
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 # Characters that make an argument need quoting on a launcher's Exec line.
 RESERVED = set(" \t\n\"'\\><~|&;$*?#()`")
 
@@ -148,13 +164,15 @@ def entry(command: list[str], *, path: str, working_dir: Path) -> str:
 
 
 def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path:
-    """Write the launcher, and return where it was written."""
-    if sys.platform != "linux":
-        raise LauncherError("The launcher is for Linux desktops. On a Mac, start the window with `review-docket app`.")
+    """Write the launcher, and return where it was written: a launcher file on Linux, an app bundle on a Mac."""
+    if sys.platform not in ("linux", "darwin"):
+        raise LauncherError("The launcher is for Linux desktops and Macs.")
     env = os.environ if environ is None else environ
     config_path = config_path.resolve()
     if not config_path.is_file():
         raise LauncherError(f"There is no configuration file at {config_path} for the launcher to use.")
+    if sys.platform == "darwin":
+        return _install_bundle(config_path, env)
     folder = applications_dir(env)
     target = folder / f"{NAME}.desktop"
     theme = icon_theme_dir(env)
@@ -176,6 +194,8 @@ def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path
 
 def remove(*, environ: dict[str, str] | None = None) -> Path | None:
     """Take the launcher away again. Returns where it was, or None if there was none."""
+    if sys.platform == "darwin":
+        return _remove_bundle(os.environ if environ is None else environ)
     folder = applications_dir(environ)
     target = folder / f"{NAME}.desktop"
     theme = icon_theme_dir(environ)
@@ -189,6 +209,97 @@ def remove(*, environ: dict[str, str] | None = None) -> Path | None:
     if found or icons:
         _refresh(folder, theme)
     return target if found else None
+
+
+def bundle_path(environ: dict[str, str] | None = None) -> Path:
+    """Where the app bundle goes on a Mac: the Applications folder of your home, which Spotlight and Launchpad look in."""
+    env = os.environ if environ is None else environ
+    return Path(env.get("HOME") or Path.home()) / "Applications" / BUNDLE
+
+
+def bundle_info(app_version: str) -> bytes:
+    """The bundle's Info.plist: its name, the Mac's id for it, its program and its icon."""
+    return plistlib.dumps({
+        "CFBundleName": "Review Docket",
+        "CFBundleDisplayName": "Review Docket",
+        "CFBundleIdentifier": BUNDLE_ID,
+        "CFBundleExecutable": NAME,                     # Contents/MacOS/review-docket: see bundle_script
+        "CFBundleIconFile": NAME,                       # Contents/Resources/review-docket.icns
+        "CFBundlePackageType": "APPL",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleShortVersionString": app_version,
+        "CFBundleVersion": app_version,
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+        "NSHighResolutionCapable": True,
+    })
+
+
+def bundle_script(command: list[str], *, path: str, working_dir: Path) -> str:
+    """The bundle's program: a shell script that starts the window with `command`, from `working_dir`.
+
+    `path` is the PATH it is started with, as for the Linux launcher (see entry): a Mac starts
+    applications with less of one than a terminal has. The script `exec`s the command, so the
+    process the Mac started for the bundle is the one that runs the window.
+    """
+    return "\n".join([
+        "#!/bin/sh",
+        "# Written by `review-docket launcher`, which writes it again. It starts Review Docket's desktop window.",
+        f"cd {shlex.quote(str(working_dir))} || exit 1",
+        f"PATH={shlex.quote(path)}",
+        "export PATH",
+        "exec " + " ".join(shlex.quote(part) for part in command),
+        "",
+    ])
+
+
+def _ours(bundle: Path) -> bool:
+    """Whether a bundle is one this module wrote: one with the app's id."""
+    try:
+        return plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes()).get("CFBundleIdentifier") == BUNDLE_ID
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return False
+
+
+def _install_bundle(config_path: Path, env: dict[str, str]) -> Path:
+    """Write the app bundle on a Mac, in place of the one there, and return where it is."""
+    bundle = bundle_path(env)
+    if bundle.exists() and not _ours(bundle):
+        raise LauncherError(f"There is already an app at {bundle} that this did not write. Move it, then run this again.")
+    try:
+        app_version = version(NAME)
+    except PackageNotFoundError:
+        app_version = "0"
+    path = carried_path(env.get("PATH", os.defpath), activated=env.get("VIRTUAL_ENV"))
+    script = bundle_script(start_command(config_path), path=path, working_dir=config_path.parent)
+    try:
+        if bundle.exists():
+            shutil.rmtree(bundle)                           # a file an older one had and this one does not
+        (bundle / "Contents" / "MacOS").mkdir(parents=True)
+        (bundle / "Contents" / "Resources").mkdir()
+        (bundle / "Contents" / "Info.plist").write_bytes(bundle_info(app_version))
+        program = bundle / "Contents" / "MacOS" / NAME
+        program.write_text(script, encoding="utf-8")
+        program.chmod(0o755)
+        shutil.copyfile(MAC_ICON, bundle / "Contents" / "Resources" / f"{NAME}.icns")
+    except OSError as error:
+        raise LauncherError(f"Could not write {error.filename or bundle}: {error.strerror or error}") from error
+    # The Mac notices a new app by itself, sooner or later; this has Spotlight, Launchpad and the Dock see it at once.
+    _run(LSREGISTER, "-f", str(bundle))
+    return bundle
+
+
+def _remove_bundle(env: dict[str, str]) -> Path | None:
+    bundle = bundle_path(env)
+    if not bundle.exists():
+        return None
+    if not _ours(bundle):
+        raise LauncherError(f"The app at {bundle} is not one this wrote, so it is left as it is.")
+    _run(LSREGISTER, "-u", str(bundle))
+    try:
+        shutil.rmtree(bundle)
+    except OSError as error:
+        raise LauncherError(f"Could not remove {error.filename or bundle}: {error.strerror or error}") from error
+    return bundle
 
 
 def _remove_icons(theme: Path) -> int:

@@ -56,8 +56,8 @@ def fake_window(monkeypatch):
     """
     opened = Opened()
     module = types.ModuleType("review_docket.desktop")
-    module.run = lambda base, data_dir, keep_open=20, terminal_theme="dark", check=None: (
-        opened.append((base, data_dir, keep_open, check)) or 0
+    module.run = lambda base, data_dir, keep_open=20, terminal_theme="dark", check=None, config_path=None: (
+        opened.config_paths.append(config_path) or opened.append((base, data_dir, keep_open, check)) or 0
     )
     module.complain = opened.complaints.append
     monkeypatch.setitem(sys.modules, "review_docket.desktop", module)
@@ -71,6 +71,7 @@ class Opened(list):
     def __init__(self):
         super().__init__()
         self.complaints = []
+        self.config_paths = []            # the configuration file each was given, for a Mac's Settings
 
 
 @pytest.fixture
@@ -132,6 +133,16 @@ def test_the_window_starts_its_own_server_and_stops_it_afterwards(tmp_path, monk
     assert cli.run_app(config, port=port, background_sync=False) == 0
     assert fake_window == [(f"http://127.0.0.1:{port}", config.data_dir, 5, None)]
     assert (started[0].port, started[0].background_sync, started[0].stopped) == (port, False, True)
+
+
+def test_the_window_is_told_which_configuration_file_it_was_opened_with(tmp_path, monkeypatch, fake_window):
+    """For a Mac's Settings item, which opens that file."""
+    config = tmp_path / "elsewhere" / "config.toml"
+    config.parent.mkdir()
+    config.write_text("")
+    monkeypatch.setattr(cli, "serve_in_background", fake_server([]))
+    assert cli.main(["--config", str(config), "app", "--port", str(free_port()), "--no-sync"]) == 0
+    assert fake_window.config_paths == [config]
 
 
 def test_a_review_docket_already_serving_makes_way_for_the_windows_own(tmp_path, monkeypatch, fake_window, standalone, capsys):
@@ -2130,7 +2141,8 @@ def test_only_a_mac_has_a_menu_bar_and_its_items_are_the_windows_own_commands(qt
         def items(menu: str) -> list[str]:
             return [action.text() for action in menus[menu].actions() if not action.isSeparator()]
 
-        assert items("File") == ["Open Location…", "Open in Browser", "Close Pull Request"]
+        # Settings is moved to the app's menu on a Mac, as About is; here, with no Mac's menu bar, it stays put.
+        assert items("File") == ["Open Location…", "Open in Browser", "Close Pull Request", "Settings…"]
         assert items("Edit") == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find…"]
         assert items("View") == ["Hide List", "Reload Page", "Actual Size", "Zoom In", "Zoom Out"]
         assert items("Go") == ["Back", "Forward", "Home"]
@@ -2189,6 +2201,203 @@ def test_a_macs_edit_menu_works_in_a_box_of_the_windows_own_and_in_a_page(on_a_m
     finally:
         window.close()
         window.release()
+
+
+@needs_qt
+def test_on_a_mac_settings_opens_the_configuration_file_in_its_text_editor(on_a_mac, tmp_path, monkeypatch):
+    from PySide6.QtGui import QAction
+
+    from review_docket import desktop
+
+    started = []
+    monkeypatch.setattr(desktop, "QProcess", types.SimpleNamespace(startDetached=lambda *command: started.append(command)))
+    config = tmp_path / "config.toml"
+    window = a_window(tmp_path, config_path=config)
+    try:
+        settings = window.settings_action
+        assert settings.menuRole() == QAction.MenuRole.PreferencesRole and settings.isEnabled()
+        assert [key.toString() for key in settings.shortcuts()] == ["Ctrl+,"]          # ⌘, as every Mac app has it
+        settings.trigger()
+        assert started == [("open", ["-t", str(config)])]
+    finally:
+        window.close()
+        window.release()
+    unknown = a_window(tmp_path / "unknown")
+    try:
+        assert not unknown.settings_action.isEnabled()                    # no file to open
+    finally:
+        unknown.close()
+        unknown.release()
+
+
+@needs_qt
+def test_a_macs_accent_stands_in_for_the_pages_indigo_as_far_as_words_in_it_can_be_read():
+    from PySide6.QtGui import QColor
+
+    from review_docket.desktop import PAGE_GROUNDS, READABLE, _contrast, accent_highlights
+
+    # A Mac's accents: blue, purple, pink, red, orange, yellow, green and graphite.
+    for accent in ("#007aff", "#a550a7", "#f74f9e", "#ff5257", "#f7821b", "#ffc600", "#62ba46", "#8c8c8c"):
+        highlights = accent_highlights(QColor(accent))
+        assert highlights["accent"] == accent
+        for scheme, grounds in PAGE_GROUNDS.items():
+            colour = QColor(highlights[scheme])
+            assert all(_contrast(colour, QColor(ground)) >= READABLE for ground in grounds), (accent, scheme)
+            if QColor(accent).hsvSaturation() > 40:
+                assert abs(colour.hsvHue() - QColor(accent).hsvHue()) <= 6, (accent, scheme)      # the same colour, darker or lighter
+    # One that already reads is left as it is: yellow on the dark pages.
+    assert accent_highlights(QColor("#ffc600"))["dark"] == "#ffc600"
+
+
+@needs_qt
+def test_on_a_mac_the_apps_own_pages_and_the_claude_tabs_mark_take_the_accent(on_a_mac, tmp_path):
+    from PySide6.QtGui import QPalette
+
+    from review_docket import desktop
+
+    qt = on_a_mac
+    window = a_window(tmp_path)
+    try:
+        accents = desktop.accent_highlights(qt.palette().color(QPalette.ColorRole.Accent))
+        assert window._mark_colours["for_you"] == accents and window._highlight == accents["accent"]
+        window.show_row("PR1")
+        window.show_row("PR1", "details")
+        qt.processEvents()
+
+        def accented(view) -> bool:
+            return bool(view.page().scripts().find("review-docket-accent"))
+
+        assert accented(window.list) and accented(window.panes["details:PR1"])
+        assert not accented(window.panes["github:PR1"])                      # GitHub's page is GitHub's
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_the_accents_style_sheet_is_laid_over_a_page_before_anything_is_drawn(qt, listening):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWebEngineCore import QWebEnginePage
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+
+    from review_docket import desktop
+
+    view = QWebEngineView()
+    page = QWebEnginePage(view)
+    page.scripts().insert(desktop.accent_sheet({"accent": "#007aff", "light": "#0066d6", "dark": "#2e92ff"}))
+    view.setPage(page)
+    loaded = []
+    view.loadFinished.connect(loaded.append)
+    view.load(QUrl(f"http://127.0.0.1:{listening({})}/"))           # a page from a server, as the app's are
+    try:
+        assert wait_for(lambda: loaded)
+        iris = run_script(view, "getComputedStyle(document.documentElement).getPropertyValue('--iris').trim()")
+        assert iris in ("#0066d6", "#2e92ff")
+    finally:
+        view.deleteLater()
+
+
+@needs_qt
+def test_elsewhere_the_pages_keep_their_indigo_and_the_window_the_desktops_highlight(qt, tmp_path):
+    from review_docket import desktop
+
+    window = a_window(tmp_path)
+    try:
+        assert window._mark_colours is desktop.MARK_COLORS and window._highlight == "palette(highlight)"
+        assert not window.list.page().scripts().find("review-docket-accent")
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_on_a_mac_the_title_bar_has_the_list_bars_colour_and_the_dividers_are_lines(qt, tmp_path, monkeypatch):
+    import PySide6QtAds as ads
+    from PySide6.QtCore import Qt
+
+    from review_docket import desktop
+
+    bar = json.dumps({"height": 51, "background": "rgb(26, 31, 38)", "rule": "rgb(53, 63, 76)", "ink": "rgb(231, 236, 242)"})
+    linux = a_window(tmp_path / "linux")
+    try:
+        assert not linux.windowFlags() & Qt.WindowType.NoTitleBarBackgroundHint
+        linux._list_bar_said(bar)
+        assert linux._title_band is None and linux.splitter.handleWidth() != 1
+    finally:
+        linux.close()
+        linux.release()
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    window = a_window(tmp_path / "mac")
+    try:
+        assert window.windowFlags() & Qt.WindowType.NoTitleBarBackgroundHint
+        window._list_bar_said(bar)
+        assert window._title_band.name() == "#1a1f26"
+        assert window.splitter.handleWidth() == 1
+        window.show_row("PR1")
+        qt.processEvents()
+        assert all(splitter.handleWidth() == 1 for splitter in window.dock_manager.findChildren(ads.CDockSplitter))
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_on_a_mac_a_swipe_goes_back_or_forward_in_a_github_pane_and_nowhere_else(qt, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QNativeGestureEvent, QPointingDevice
+    from PySide6.QtWidgets import QApplication
+
+    from review_docket import desktop
+
+    def swipe(view, angle: float) -> None:
+        drawn = view.focusProxy()
+        point = QPointF(40, 40)
+        event = QNativeGestureEvent(
+            Qt.NativeGestureType.SwipeNativeGesture, QPointingDevice.primaryPointingDevice(), 3, point, point,
+            drawn.mapToGlobal(point), angle, QPointF(),
+        )
+        QApplication.sendEvent(drawn, event)
+
+    for mac in (False, True):
+        monkeypatch.setattr(desktop, "MAC", mac)
+        window = a_window(tmp_path / str(mac))
+        try:
+            window.show()
+            window.show_row("PR1")
+            window.show_row("PR1", "details")
+            went = []
+            for key in ("github:PR1", "details:PR1"):
+                pane = window.panes[key]
+                assert wait_for(lambda pane=pane: pane.focusProxy() is not None)
+                pane.back = lambda key=key, went=went: went.append((key, "back"))
+                pane.forward = lambda key=key, went=went: went.append((key, "forward"))
+                swipe(pane, 0.0)                     # to the right: back, as in Safari
+                swipe(pane, 180.0)                   # to the left: forward
+                swipe(pane, 90.0)                    # up: nothing
+            assert went == ([("github:PR1", "back"), ("github:PR1", "forward")] if mac else [])
+        finally:
+            window.close()
+            window.release()
+
+
+@needs_qt
+def test_on_a_mac_the_strips_pictures_are_the_macs_own_where_it_has_them(qt, monkeypatch):
+    from PySide6.QtGui import QIcon
+
+    from review_docket import desktop
+
+    drawn = {"back": QIcon(), "binoculars": QIcon()}
+    assert desktop._symbols(drawn) is drawn                       # elsewhere, the pictures as they were drawn
+    monkeypatch.setattr(desktop, "MAC", True)
+    mine = desktop._symbols(drawn)
+    assert mine["binoculars"] is drawn["binoculars"]              # nothing of a Mac's own stands in for this one
+    if QIcon.fromTheme(desktop.SYMBOLS["back"]).isNull():
+        assert mine["back"] is drawn["back"]                      # Qt has no Mac's symbols here: the drawing stays
+    else:
+        assert mine["back"] is not drawn["back"] and not mine["back"].isNull()
+    assert not desktop.app_icon().isNull()                        # the Mac's own drawing, from the .icns
+    desktop.name_this_app()                                       # and naming the app, on whatever this is, harms nothing
 
 
 @needs_qt

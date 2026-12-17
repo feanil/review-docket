@@ -66,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     desktop.add_argument("--no-sync", action="store_true", help="do not sync with GitHub in the background")
     desktop.add_argument("--check", metavar="PICTURE", help=argparse.SUPPRESS)    # see desktop.run
 
-    launch = commands.add_parser("launcher", help="add Review Docket to the desktop's list of applications (Linux)")
+    launch = commands.add_parser(
+        "launcher", help="add Review Docket to the desktop's list of applications (Linux), or to Applications (a Mac)"
+    )
     launch.add_argument("--remove", action="store_true", help="take it out of the list again")
 
     listing = commands.add_parser("list", help="list tracked pull requests by lane")
@@ -106,7 +108,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "serve":
             return run_serve(config, port=args.port, background_sync=not args.no_sync)
         if args.command == "app":
-            return run_app(config, port=args.port, background_sync=not args.no_sync, check=args.check)
+            return run_app(
+                config, port=args.port, background_sync=not args.no_sync, check=args.check, config_path=find_config_path(args.config)
+            )
         if args.command == "sessions":
             return run_sessions(config, show_sensitive=args.show_sensitive)
         conn = db.connect(config.cache_db_path)
@@ -357,10 +361,15 @@ def run_launcher(config: str | None, *, remove: bool) -> int:
     """Add the desktop window to the list of applications, or take it out."""
     if remove:
         gone = launcher.remove()
-        print(f"Removed {gone}." if gone else "Review Docket was not in the list of applications.")
+        where = "your Applications folder" if sys.platform == "darwin" else "the list of applications"
+        print(f"Removed {gone}." if gone else f"Review Docket was not in {where}.")
         return 0
     written = launcher.install(find_config_path(config))
-    print(f"Review Docket is now in your list of applications ({written}).")
+    if sys.platform == "darwin":
+        print(f"Review Docket is now in your Applications folder ({written}).")
+        print("Open it from Spotlight, Launchpad or the Finder, and keep it in the Dock if you like.")
+    else:
+        print(f"Review Docket is now in your list of applications ({written}).")
     print("It starts the desktop window from this folder with this configuration. If you move the folder, run this again.")
     return 0
 
@@ -386,7 +395,9 @@ def run_doctor(config: str | None) -> int:
     return 1 if any(finding.status == doctor.FAIL for finding in findings) else 0
 
 
-def run_app(config: Config, *, port: int | None, background_sync: bool, check: str | None = None) -> int:
+def run_app(
+    config: Config, *, port: int | None, background_sync: bool, check: str | None = None, config_path: Path | None = None
+) -> int:
     """Open the desktop window: the list on the left, GitHub on the right."""
     try:
         from . import desktop
@@ -432,7 +443,7 @@ def run_app(config: Config, *, port: int | None, background_sync: bool, check: s
     try:
         return desktop.run(
             base, config.data_dir, keep_open=config.desktop.keep_open,
-            terminal_theme=config.sessions.terminal_theme, check=Path(check) if check else None,
+            terminal_theme=config.sessions.terminal_theme, check=Path(check) if check else None, config_path=config_path,
         )
     finally:
         if server is not None:

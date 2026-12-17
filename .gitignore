@@ -11,5 +11,5 @@ __pycache__/
 .pytest_cache/
 dist/
 
-# Mac app-bundle icons that icons/build_icons.py makes; nothing uses them until there is a bundle.
+# The Mac icon as an iconset, which icons/build_icons.py makes for Apple's iconutil; the .icns itself is in static/icons.
 icons/macos/

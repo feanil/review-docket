@@ -11,9 +11,10 @@ issues the lanes do not show, and a day-by-day history of where your pull reques
 
 ## Setup
 
-Review Docket is made and tested on Linux. It should work on a Mac, but nobody has tried it
-there yet, and the launcher (`review-docket launcher`) is for Linux desktops only. It does
-not run on Windows: it runs Claude Code on a pseudo-terminal, which Windows does not have.
+Review Docket is made and tested on Linux. It works on a Mac too, where the window has a
+Mac's keys, menu bar and look (see [On a Mac](docs/using.md#on-a-mac)), but it is tried there
+less. It does not run on Windows: it runs Claude Code on a pseudo-terminal, which Windows
+does not have.
 
 You need:
 
@@ -100,7 +101,7 @@ first:
 
 ```bash
 review-docket app                     # the desktop window: the list beside GitHub
-review-docket launcher                # add that window to your desktop's list of applications
+review-docket launcher                # add that window to your desktop's list of applications, or a Mac's Applications
 review-docket serve                   # the web app alone, at http://127.0.0.1:8642
 review-docket sync                    # fetch from GitHub into the local cache
 review-docket list                    # the same lanes, in the terminal

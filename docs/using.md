@@ -181,14 +181,21 @@ the icon in `~/.local/share/icons/hicolor`, where the desktop finds the simpler 
 for small sizes. Run it again if you move the checkout or the configuration file;
 `review-docket launcher --remove` takes both out.
 
+On a Mac, `review-docket launcher` makes an app, `Review Docket.app` in the Applications
+folder of your home, which Spotlight, Launchpad and the Finder find, and which you can keep
+in the Dock. It starts the window as the Linux launcher does, from this checkout with your
+configuration file and your terminal's `PATH`, so run it again in the same cases.
+`review-docket launcher --remove` takes it away; neither touches an app of that name it did
+not write.
+
 It has to be a window of its own because GitHub does not allow its pages to be shown
 inside another page. In this window each GitHub panel is a browser view of its own, with
 GitHub as its whole page, so that rule does not apply.
 
 ### On a Mac
 
-On a Mac the window has a Mac's keys, and a menu bar. (Review Docket is made and tested on
-Linux; see [Setup](../README.md#setup).)
+On a Mac the window has a Mac's keys, menu bar and look. (Review Docket is made and tested
+on Linux; see [Setup](../README.md#setup).)
 
 - **Its Ctrl keys are ⌘ keys**: ⌘W, ⌘F, ⌘L, ⌘R, ⌘+, ⌘− and ⌘0, and ⌘S in your notes.
 - **Back and forward are ⌘[ and ⌘]**, as in Safari, since the Option arrows move a word at
@@ -198,10 +205,26 @@ Linux; see [Setup](../README.md#setup).)
   with the window's commands and their keys. An item is greyed while its command cannot be
   used, as its button is. Find and Open Location show their keys only while the keyboard is
   in the GitHub panel, where those keys work.
+- **Settings… (⌘,)**, in the Review Docket menu, opens your configuration file in your text
+  editor. Review Docket reads it as it starts, so what you change takes effect when you next
+  open the window.
 - **In a terminal**, ⌘C copies and ⌘V pastes, and keys with Control are Claude Code's,
   Control+C included. ⌘W still closes the pull request there, since a terminal has no use
   for ⌘.
-- **The launcher is for Linux desktops.** Start the window with `review-docket app`.
+- **It is Review Docket to the Mac** when you open it from the app that
+  `review-docket launcher` makes (see [In your list of applications](#the-desktop-window)
+  above): its name and icon are in the Dock and the app switcher. Started from a terminal,
+  those say "python", though the menu bar still says Review Docket.
+- **It looks like a Mac app.** The title bar has the colour of the list's top bar, so the
+  two read as one band; the buttons over GitHub are the Mac's own symbols; and the dividers
+  between the list and the panels are lines.
+- **Your accent colour is the highlight**: of your turn, the row you are on, the tab in
+  front and the Claude tab's mark, in place of the indigo it has elsewhere. Where words are
+  written in it, it is made a little darker or lighter, if it has to be, to read plainly.
+  A new accent takes effect when you next open the window.
+- **A swipe goes back and forward** in a GitHub panel, if your trackpad is set to swipe
+  between pages with three fingers (System Settings, Trackpad, More Gestures). A swipe with
+  two fingers only scrolls: the window cannot tell it from scrolling a page sideways.
 
 ### Your notes
 

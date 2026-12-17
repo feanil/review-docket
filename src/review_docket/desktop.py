@@ -58,6 +58,7 @@ import math
 import re
 import sys
 import time
+import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
@@ -69,6 +70,7 @@ from PySide6.QtCore import (
     QEventLoop,
     QObject,
     QPointF,
+    QProcess,
     QRect,
     QRectF,
     QSize,
@@ -159,6 +161,7 @@ MAC_KEYS = {
     "paste": ("Ctrl+V",),
     "select all": ("Ctrl+A",),
     "minimize": ("Ctrl+M",),
+    "settings": ("Ctrl+,",),
 }
 # The Edit menu's commands on a Mac: each one's name there, a box's method for it, and a page's action.
 EDITS = {
@@ -170,6 +173,18 @@ EDITS = {
     "select all": ("Select All", "selectAll", QWebEnginePage.WebAction.SelectAll),
 }
 HELP = "https://github.com/ormsbee/review-docket/blob/main/docs/using.md"
+# A Mac's own pictures for buttons this window otherwise draws itself: SF Symbols, which Qt draws there in the desktop's
+# colours, as Safari has them. Qt names its standard ones; any other is the symbol's own name.
+SYMBOLS = {
+    "back": QIcon.ThemeIcon.GoPrevious,
+    "forward": QIcon.ThemeIcon.GoNext,
+    "reload": QIcon.ThemeIcon.ViewRefresh,
+    "home": QIcon.ThemeIcon.GoHome,
+    "list": "sidebar.left",
+    "previous": "chevron.up",
+    "next": "chevron.down",
+    "closer": "xmark",
+}
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
 ROW_PATH = "/shell/row"            # show a pull request beside the list, with one of its panels in front
@@ -206,6 +221,10 @@ MARK_COLORS = {
     "stuck": {"light": "#8a5a00", "dark": "#e0b458"},
     "failed": {"light": "#b4322a", "dark": "#f0877e"},
 }
+# The backgrounds of this app's pages that words in their highlight stand on, light and dark: --surface and --paper in
+# static/app.css. A Mac's accent stands in for that highlight as far as it reads against them, at this contrast.
+PAGE_GROUNDS = {"light": ("#fbfcfd", "#eef1f5"), "dark": ("#222a35", "#1a1f26")}
+READABLE = 4.5
 MARK_SHARE = 7 / 16        # how wide the mark is, as a share of a tab's icon: 7 pixels of 16, as the list's dot
 TAB_PADDING = 14           # pixels of padding before a tab's name
 BEHIND = 0.68              # how strong the name of a tab behind another is, against one in front
@@ -362,6 +381,61 @@ def typed_address(text: str) -> str | None:
     if not url.isValid() or url.scheme() not in ("http", "https") or not url.host() or url.userInfo():
         return None
     return url.toString()
+
+
+def _luminance(colour: QColor) -> float:
+    """How light a colour is to the eye, as WCAG measures it: 0 for black, 1 for white."""
+    def channel(value: float) -> float:
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+    return 0.2126 * channel(colour.redF()) + 0.7152 * channel(colour.greenF()) + 0.0722 * channel(colour.blueF())
+
+
+def _contrast(one: QColor, other: QColor) -> float:
+    """How plainly one colour reads against another, as WCAG measures it: from 1 to 21, and 4.5 for words to read."""
+    lighter, darker = sorted((_luminance(one), _luminance(other)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def accent_highlights(accent: QColor) -> dict[str, str]:
+    """A Mac's accent colour as the highlight of this app's pages, and of the Claude tab's mark, in place of their indigo.
+
+    For each of light and dark, it is the accent made darker or lighter, keeping its hue, just as far as words in it
+    need to read against the pages' backgrounds (see PAGE_GROUNDS), as plainly as WCAG asks; the accent itself where they
+    already do. With it, under "accent", the accent as it is, which the pages tint their highlighted rows with.
+    """
+    accent = QColor(accent.name())          # in plain sRGB, as the pages have it: a Mac may give it in a wider space
+    found = {"accent": accent.name()}
+    for scheme, grounds in PAGE_GROUNDS.items():
+        colour = QColor(accent)
+        for _ in range(60):
+            if min(_contrast(colour, QColor(ground)) for ground in grounds) >= READABLE:
+                break
+            colour = colour.darker(106) if scheme == "light" else colour.lighter(106)
+        found[scheme] = colour.name()
+    return found
+
+
+def accent_sheet(highlights: dict[str, str]) -> QWebEngineScript:
+    """The script that gives one of this app's pages a Mac's accent colour (see accent_highlights) for its highlight.
+
+    It adds a style sheet of its own as the page begins, before anything is drawn, laid over the page's
+    own: the same colours, `--iris` and `--iris-wash`, for light and for dark.
+    """
+    light, dark, accent = highlights["light"], highlights["dark"], highlights["accent"]
+    css = (
+        f":root {{ --iris: {light}; --iris-wash: color-mix(in srgb, {accent} 12%, var(--surface)); }}"
+        f" @media (prefers-color-scheme: dark) {{ :root {{ --iris: {dark}; --iris-wash: color-mix(in srgb, {accent} 25%, var(--surface)); }} }}"
+    )
+    script = QWebEngineScript()
+    script.setName("review-docket-accent")
+    script.setSourceCode(
+        "(() => { const sheet = new CSSStyleSheet();"
+        f" sheet.replaceSync({json.dumps(css)});"
+        " document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })();"
+    )
+    script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+    script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+    return script
 
 
 def in_desktop_flag() -> QWebEngineScript:
@@ -656,7 +730,7 @@ class FindBar(QFrame):
             f"#find QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
             f"#find QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
         )
-        for name, icon in _finding(words).items():
+        for name, icon in _symbols(_finding(words)).items():
             getattr(self, name).setIcon(icon)
 
     def open_on(self, view: QWebEngineView) -> None:
@@ -777,11 +851,16 @@ class Pinches(QObject):
 
     A pinch goes to the widget inside a view that draws its page, which Qt makes anew whenever the
     view goes to another site. Each view is watched, and so each widget it is given.
+
+    On a Mac it hands on a swipe too, to go back or forward. Qt has one only where the touchpad is set
+    to swipe between pages with three fingers: one with two is only scrolling to Qt, and its web view
+    does not say whether the page scrolled, which is how Safari tells a swipe from a scroll sideways.
     """
 
-    def __init__(self, zoom, parent=None) -> None:
+    def __init__(self, zoom, parent=None, swipe=None) -> None:
         super().__init__(parent)
         self._zoom = zoom          # called with the view and how much bigger a step of a pinch makes it: 0.1 for a tenth
+        self._swipe = swipe        # called with the view and the way a swipe went: 0 degrees to the right, 180 to the left
 
     def watch(self, view: QWebEngineView) -> None:
         view.installEventFilter(self)
@@ -798,6 +877,15 @@ class Pinches(QObject):
                 self._zoom(view, event.value())
                 event.accept()                               # or Qt hands it on to the view, which would count it again
                 return True                                  # Chromium's magnifying glass never sees it
+        elif (
+            kind == QEvent.Type.NativeGesture and self._swipe is not None
+            and event.gestureType() == Qt.NativeGestureType.SwipeNativeGesture
+        ):
+            view = watched if isinstance(watched, QWebEngineView) else watched.parentWidget()
+            if isinstance(view, QWebEngineView):
+                self._swipe(view, event.value())
+                event.accept()
+                return True
         return False
 
 
@@ -844,9 +932,12 @@ def _kept_beside(kept: dict) -> tuple[str, str] | None:
 
 
 class DocketWindow(QMainWindow):
-    def __init__(self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark") -> None:
+    def __init__(
+        self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", config_path: Path | None = None
+    ) -> None:
         super().__init__()
         self.base = base
+        self.config_path = config_path          # the configuration file, for a Mac's Settings: see open_settings
         self.keep_open = max(keep_open, 1)
         self.terminal_theme = terminal_theme if terminal_theme in TERMINAL_BLANK else "dark"
         self._state_path = data_dir / "desktop" / "window.json"
@@ -879,7 +970,7 @@ class DocketWindow(QMainWindow):
         self.addresses: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self._pinched: float | None = None  # the zoom a pinch has come to, unrounded: see pinch
-        self.pinches = Pinches(self.pinch, self)
+        self.pinches = Pinches(self.pinch, self, swipe=self.swiped if MAC else None)
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
@@ -896,6 +987,21 @@ class DocketWindow(QMainWindow):
         self._widened = False              # set once the panels have first come beside the list: see _widen_for_panels
         self._told_panels: list[str] = []               # the panels the list was last told you can see
         self.setWindowTitle(APP_NAME)
+        # On a Mac the title bar has no colour of its own: the window's shows through it, and this window paints that
+        # strip the colour of the list's top bar, so the two read as one band, as a Mac app's title bar and toolbar do.
+        # Everything else stays below it, clear of the buttons at its left, and the title bar still moves the window.
+        self._title_band: QColor | None = None
+        if MAC:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)          # PySide warns of an older name for the same flag
+                self.setWindowFlag(Qt.WindowType.ExpandedClientAreaHint, True)
+            self.setWindowFlag(Qt.WindowType.NoTitleBarBackgroundHint, True)
+        # On a Mac, its accent colour is the highlight: of this app's pages, the Claude tab's mark, the tab in front,
+        # and the box being typed in (see accent_highlights). Elsewhere the pages keep their indigo, and the window
+        # the desktop's highlight. It is read as the window opens.
+        self._accents = accent_highlights(QApplication.palette().color(QPalette.ColorRole.Accent)) if MAC else None
+        self._mark_colours = {**MARK_COLORS, "for_you": self._accents} if self._accents else MARK_COLORS
+        self._highlight = self._accents["accent"] if self._accents else "palette(highlight)"
 
         # One browser profile for every view, kept with the rest of this machine's data.
         self.profile = QWebEngineProfile("review-docket", self)
@@ -922,6 +1028,8 @@ class DocketWindow(QMainWindow):
         list_page = ListPage(self.profile, self, self.list)
         list_page.scripts().insert(in_desktop_flag())
         list_page.scripts().insert(bar_watch())
+        if self._accents:
+            list_page.scripts().insert(accent_sheet(self._accents))
         self.list.setPage(list_page)
         self._tint(self.list, "list")
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
@@ -972,6 +1080,10 @@ class DocketWindow(QMainWindow):
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
+        if MAC:
+            # A Mac's divider is a line, as its own apps draw it. Qt draws a handle one pixel wide as one, and still
+            # gives it a few pixels either side to be dragged by.
+            self.splitter.setHandleWidth(1)
         self.splitter.addWidget(self.list)
         self.beside = self._beside()
         self.splitter.addWidget(self.beside)
@@ -1138,6 +1250,8 @@ class DocketWindow(QMainWindow):
             else:
                 page = AppPage(self.profile, self, key, QUrl(home).path(), view)
                 page.scripts().insert(in_desktop_flag())
+                if self._accents:
+                    page.scripts().insert(accent_sheet(self._accents))
             if side == "claude":
                 # Copying out of the terminal and pasting into it both go through the page's script.
                 page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
@@ -1227,6 +1341,7 @@ class DocketWindow(QMainWindow):
             self.dock_manager.setUpdatesEnabled(True)
             self._arranging = False
             self._note_places()                     # put back, not dropped: ADS does not say it added them
+            self._line_dividers()
         self.reset_tabs.setEnabled(self.row is not None)     # a page that is no pull request's has only GitHub's tab
         if handing:
             self.view().setFocus()
@@ -1507,6 +1622,15 @@ class DocketWindow(QMainWindow):
             if not splitter.property("watched"):
                 splitter.setProperty("watched", True)
                 splitter.splitterMoved.connect(self._dock_moved)
+        self._line_dividers()
+
+    def _line_dividers(self) -> None:
+        """On a Mac, make each divider between places a line, as the one beside the list is (see __init__): those
+        made since last time too, as ADS makes them anew when it puts an arrangement back."""
+        if MAC:
+            for splitter in self.dock_manager.findChildren(ads.CDockSplitter):
+                if splitter.handleWidth() != 1:
+                    splitter.setHandleWidth(1)
 
     def _floated(self, _container) -> None:
         """A panel got out of the window, which nothing on offer should allow. It goes back in once it is let go."""
@@ -1929,7 +2053,7 @@ class DocketWindow(QMainWindow):
             f"QToolButton:checked {{ background: {on.name()}; }}"
             f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
         )
-        self.list_toggle.setIcon(_sidebar(words))
+        self.list_toggle.setIcon(_symbols({"list": _sidebar(words)})["list"])
         self.reset_tabs.setStyleSheet(
             "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
             f"QToolButton:hover {{ background: {over.name()}; }}"
@@ -1941,6 +2065,19 @@ class DocketWindow(QMainWindow):
         quiet = QColor(words)
         quiet.setAlphaF(0.7)
         self._draw_watching(quiet)
+        if MAC and bar:
+            self._title_band = bar["background"]
+            handle = self.windowHandle()
+            self.update(0, 0, self.width(), handle.safeAreaMargins().top() if handle else 0)      # the band alone
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt's naming)
+        """On a Mac, the band behind the title bar: see __init__."""
+        super().paintEvent(event)
+        top = self.windowHandle().safeAreaMargins().top() if self._title_band is not None and self.windowHandle() else 0
+        if top > 0:
+            painter = QPainter(self)
+            painter.fillRect(QRect(0, 0, self.width(), top), self._title_band)
+            painter.end()
 
     def _draw_watching(self, colour: QColor) -> None:
         """The binoculars for a pull request you only watch: 16 pixels beside words of 14, as on the list's row,
@@ -2097,7 +2234,7 @@ class DocketWindow(QMainWindow):
             strength = 1.0
             if self._marked == "busy":
                 strength = 0.625 + 0.375 * math.cos(2 * math.pi * self._pulse_step / PULSE_STEPS)
-            dock.setIcon(_mark(self._marked, words, _is_dark(), strength))
+            dock.setIcon(_mark(self._marked, words, _is_dark(), strength, self._mark_colours))
             icon = QApplication.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
             sheet = f"ads--CDockWidgetTab {{ padding-left: {max(TAB_PADDING - round(icon * (1 - MARK_SHARE)), 0)}px; }}"
         tab = dock.tabWidget()
@@ -2171,6 +2308,18 @@ class DocketWindow(QMainWindow):
         if self._zooming or view.page().isLoading():
             return        # our own doing, or a page settling as it loads: not a choice of yours
         self._set_zoom(side, factor)
+
+    def swiped(self, view: QWebEngineView, angle: float) -> None:
+        """Go back in a GitHub pane swiped to the right, and forward in one swiped to the left, as Safari does.
+
+        Only a GitHub pane goes anywhere: this app's own pages have nothing to go back to. See Pinches.
+        """
+        if view.property("side") != "github":
+            return
+        if round(angle) % 360 == 0:
+            view.back()
+        elif round(angle) % 360 == 180:
+            view.forward()
 
     def pinch(self, view: QWebEngineView, change: float) -> None:
         """Zoom the kind of view a pinch is over by one step of the pinch: `change` is how much bigger, 0.1 for a tenth.
@@ -2375,7 +2524,7 @@ class DocketWindow(QMainWindow):
             + OWN_STYLE
             + f"ads--CDockWidgetTab {{ min-height: 30px; padding: 0 6px 0 {TAB_PADDING}px;"
             " border-style: solid; border-color: palette(dark); border-width: 0 1px 2px 0; border-bottom-color: transparent; }"
-            + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: palette(highlight); }}'
+            + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: {self._highlight}; }}'
             # No padding on the name itself: ADS sizes it by its words alone, and padding would cut them off.
             + f" ads--CDockWidgetTab QLabel {{ font-size: {size}pt; font-weight: 600;"
             f" color: rgba({words.red()}, {words.green()}, {words.blue()}, {BEHIND}); }}"
@@ -2440,7 +2589,7 @@ class DocketWindow(QMainWindow):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(3)
         self.progress.setStyleSheet(
-            "QProgressBar { border: 0; background: transparent; } QProgressBar::chunk { background: palette(highlight); }"
+            f"QProgressBar {{ border: 0; background: transparent; }} QProgressBar::chunk {{ background: {self._highlight}; }}"
         )
         self.progress.setAccessibleName("How far the GitHub panel has loaded")
 
@@ -2474,12 +2623,12 @@ class DocketWindow(QMainWindow):
         self.address.setStyleSheet(
             "QLineEdit { border: 2px solid transparent; border-radius: 15px; padding: 0 10px; min-height: 26px;"
             f" margin: 0 4px 0 6px; background: rgba({tint}, 0.06); }}"
-            "QLineEdit:focus { border-color: palette(highlight); background: palette(base); }"
+            f"QLineEdit:focus {{ border-color: {self._highlight}; background: palette(base); }}"
             "QLineEdit:read-only { background: transparent; }"           # nothing in the panel to send anywhere
         )
         self.finder.restyle(words)
         circle = "QToolButton { border: 0; border-radius: 15px; padding: 5px; margin: 0 1px; background: transparent; }"
-        for name, icon in _browsing(words).items():
+        for name, icon in _symbols(_browsing(words)).items():
             action = getattr(self, name)
             action.setIcon(icon)
             self.bar.widgetForAction(action).setStyleSheet(circle + under_pointer)
@@ -2656,6 +2805,11 @@ class DocketWindow(QMainWindow):
         about = self._command(f"About {APP_NAME}", self._about)
         about.setMenuRole(QAction.MenuRole.AboutRole)
         help_menu.addAction(about)
+        # Qt moves this one to the app's menu too, as Settings…
+        self.settings_action = self._command("Settings…", self.open_settings, "settings")
+        self.settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+        self.settings_action.setEnabled(self.config_path is not None)
+        file.addAction(self.settings_action)
 
     def edit(self, how: str) -> None:
         """Undo, redo, cut, copy, paste or select all (see EDITS) in whatever has the keyboard: a box of the window's own, or a page.
@@ -2673,6 +2827,15 @@ class DocketWindow(QMainWindow):
             focused = focused.parentWidget()
         if focused is not None:
             focused.page().triggerAction(page_action)
+
+    def open_settings(self) -> None:
+        """Open the configuration file in the Mac's own text editor, for its Settings item.
+
+        The settings are that file, with each one explained in it. Review Docket reads it as it starts, so
+        what you change there takes effect when you next open the window.
+        """
+        if self.config_path is not None:
+            QProcess.startDetached("open", ["-t", str(self.config_path)])
 
     def _about(self) -> None:
         try:
@@ -2848,6 +3011,45 @@ class DocketWindow(QMainWindow):
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
+def name_this_app() -> None:
+    """On a Mac, have the menu bar call the app Review Docket, not "python" or "review-docket".
+
+    A Mac names an app's menu, and its About, Hide and Quit, from the app bundle its program is in. This
+    one's program is Python, which is in none, even when the window is opened from Review Docket's own
+    bundle (see launcher): that bundle names it in the Dock and the app switcher, and nowhere else. So
+    the name is given here, through the Objective-C runtime, where Foundation would have read it from a
+    bundle, before Qt starts and reads it. Anything that goes wrong leaves the name as it was.
+    """
+    if not MAC:
+        return
+    try:
+        import ctypes
+        import ctypes.util
+
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        ctypes.cdll.LoadLibrary(ctypes.util.find_library("Foundation"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+        def call(*arguments, returns=ctypes.c_void_p):
+            """objc_msgSend, typed for one kind of call, as it must be on Apple's chips."""
+            return ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(returns, ctypes.c_void_p, ctypes.c_void_p, *arguments))
+
+        send, send_text = call(), call(ctypes.c_char_p)
+        send_one, send_two = call(ctypes.c_void_p, returns=None), call(ctypes.c_void_p, ctypes.c_void_p, returns=None)
+        selector, cls = objc.sel_registerName, objc.objc_getClass
+        name = send_text(cls(b"NSString"), selector(b"stringWithUTF8String:"), APP_NAME.encode())
+        key = send_text(cls(b"NSString"), selector(b"stringWithUTF8String:"), b"CFBundleName")
+        info = send(send(cls(b"NSBundle"), selector(b"mainBundle")), selector(b"infoDictionary"))
+        if info:
+            send_two(info, selector(b"setObject:forKey:"), name, key)
+        send_one(send(cls(b"NSProcessInfo"), selector(b"processInfo")), selector(b"setProcessName:"), name)
+    except (OSError, AttributeError, TypeError, ValueError):
+        pass
+
+
 def _is_dark() -> bool:
     """Say whether the desktop is set to dark. Where Qt cannot tell, go by the colours it was given."""
     scheme = QApplication.styleHints().colorScheme()
@@ -2858,11 +3060,25 @@ def _is_dark() -> bool:
 
 def app_icon() -> QIcon:
     """The app's icon: the full drawing as an SVG, sharp at any size, with a simpler one
-    for each small size. Qt uses a small one where the size matches and draws the SVG otherwise."""
+    for each small size. Qt uses a small one where the size matches and draws the SVG otherwise.
+
+    On a Mac it is the icon drawn for one, in Apple's shape, as the app bundle has it (see
+    launcher.MAC_ICON). Set on the app, it is the one in the Dock, however the window was opened.
+    """
+    if MAC and launcher.MAC_ICON.is_file():
+        return QIcon(str(launcher.MAC_ICON))
     icon = QIcon(str(launcher.ICONS / f"{launcher.NAME}.svg"))
     for size, png in launcher.small_icons().items():
         icon.addFile(str(png), QSize(size, size))
     return icon
+
+
+def _symbols(pictures: dict[str, QIcon]) -> dict[str, QIcon]:
+    """On a Mac, the SF Symbol for each picture that has one (see SYMBOLS); elsewhere, or where Qt has none, the picture."""
+    if not MAC:
+        return pictures
+    found = {name: QIcon.fromTheme(SYMBOLS[name]) for name in pictures if name in SYMBOLS}
+    return {name: picture if found.get(name) is None or found[name].isNull() else found[name] for name, picture in pictures.items()}
 
 
 def _browsing(colour: QColor) -> dict[str, QIcon]:
@@ -2982,7 +3198,7 @@ def _binoculars(colour: QColor) -> QIcon:
     return QIcon(picture)
 
 
-def _mark(marked: str, words: QColor, dark: bool, strength: float = 1.0) -> QIcon:
+def _mark(marked: str, words: QColor, dark: bool, strength: float = 1.0, colours: dict = MARK_COLORS) -> QIcon:
     """The Claude tab's mark, as the list's row draws it before its words: a dot, or for a session that may be stuck,
     a ring. It is drawn at the right of a square as big as a tab's icon, by the name, `strength` strong. A session
     at work is in the tab's words' color, and the others in the list's own colors.
@@ -2990,7 +3206,7 @@ def _mark(marked: str, words: QColor, dark: bool, strength: float = 1.0) -> QIco
     side = 64
     picture = QPixmap(side, side)
     picture.fill(Qt.GlobalColor.transparent)
-    color = QColor(words) if marked == "busy" else QColor(MARK_COLORS[marked]["dark" if dark else "light"])
+    color = QColor(words) if marked == "busy" else QColor(colours[marked]["dark" if dark else "light"])
     radius = side * MARK_SHARE / 2
     middle = QPointF(side - radius, side / 2)
     painter = QPainter(picture)
@@ -3071,7 +3287,8 @@ def _discard(view: QWebEngineView) -> None:
 
 
 def run(
-    base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", check: Path | None = None
+    base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", check: Path | None = None,
+    config_path: Path | None = None,
 ) -> int:
     """Open the window and stay until it is closed.
 
@@ -3079,11 +3296,13 @@ def run(
     first public pull request beside it the way a click on its title would, saves a
     picture of the window to that path, prints what it found, and quits.
     """
+    if QApplication.instance() is None:
+        name_this_app()
     app = QApplication.instance() or QApplication(["review-docket"])
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName(launcher.NAME)       # matches the launcher's file name, so the desktop pairs them
     app.setWindowIcon(app_icon())
-    window = DocketWindow(base, data_dir, keep_open, terminal_theme)
+    window = DocketWindow(base, data_dir, keep_open, terminal_theme, config_path)
     window.show()
     if check is not None:
         _check(app, window, check)       # which opens a pull request of its own choosing, not yours from last time
@@ -3096,6 +3315,8 @@ def run(
 
 def complain(message: str) -> None:
     """Say why the window could not open, in a dialog. Opened from the desktop, nobody sees what it prints."""
+    if QApplication.instance() is None:
+        name_this_app()
     app = QApplication.instance() or QApplication(["review-docket"])
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(app_icon())
