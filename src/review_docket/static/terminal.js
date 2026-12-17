@@ -40,7 +40,19 @@
   };
   const style = getComputedStyle(body);
   const shade = (name) => style.getPropertyValue(name).trim();
-  const dark = body.classList.contains("term-dark");
+  // Dark or light: the desktop's, for a terminal that follows it, or the setting's. The page's own colors,
+  // in app.css, follow the same.
+  const desktopDark = matchMedia("(prefers-color-scheme: dark)");
+  const follows = body.classList.contains("term-auto");
+  const isDark = () => (follows ? desktopDark.matches : body.classList.contains("term-dark"));
+  const colors = () => ({
+    ...PALETTES[isDark() ? "dark" : "light"],
+    background: shade("--term-bg"),
+    foreground: shade("--term-fg"),
+    cursor: shade("--term-fg"),
+    cursorAccent: shade("--term-bg"),
+    selectionBackground: shade("--term-select"),
+  });
 
   const term = new Terminal({
     fontFamily: shade("--term-font") || "monospace",
@@ -49,14 +61,7 @@
     cursorBlink: true,
     scrollback: 20000,
     macOptionIsMeta: true,
-    theme: {
-      ...PALETTES[dark ? "dark" : "light"],
-      background: shade("--term-bg"),
-      foreground: shade("--term-fg"),
-      cursor: shade("--term-fg"),
-      cursorAccent: shade("--term-bg"),
-      selectionBackground: shade("--term-select"),
-    },
+    theme: colors(),
     linkHandler: { activate: (_event, address) => follow(address) },
   });
   const fit = new FitAddon.FitAddon();
@@ -120,6 +125,7 @@
     mine.addEventListener("open", () => {
       fitToRoom();
       term.reset();        // everything printed so far is about to be sent again
+      toldOfScheme = false;
       mine.send(JSON.stringify({ type: "start", cols: term.cols, rows: term.rows }));
     });
 
@@ -174,11 +180,35 @@
   }
 
   term.onData((typed) => send(encoder.encode(typed)));
+
   // Some mouse reports are bytes that are not text. They arrive as a string of byte values.
   term.onBinary((typed) => send(Uint8Array.from(typed, (char) => char.charCodeAt(0))));
   term.onResize(({ cols, rows }) => {
     if (live && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols, rows }));
   });
+
+  // ----------------------------------------------------- light and dark
+
+  // Claude Code, with its theme set to follow the terminal, asks to be told when the terminal goes from light to
+  // dark (private mode 2031), and when it is, asks the terminal's background again: xterm.js answers that itself,
+  // with the colors it has just been given. xterm.js keeps no such mode, so this page keeps it, from what Claude
+  // Code prints. The output the app sends again to a page that comes late says it again (see holder.Modes).
+  let toldOfScheme = false;
+  const MODE_2031 = (params) => params.some((param) => param === 2031 || (Array.isArray(param) && param[0] === 2031));
+  term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+    if (MODE_2031(params)) toldOfScheme = true;
+    return false;                   // and xterm.js does whatever else it was asked
+  });
+  term.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+    if (MODE_2031(params)) toldOfScheme = false;
+    return false;
+  });
+  if (follows) {
+    desktopDark.addEventListener("change", () => {
+      term.options.theme = colors();
+      if (toldOfScheme) send(encoder.encode(isDark() ? "\x1b[?997;1n" : "\x1b[?997;2n"));
+    });
+  }
 
   // Show the panel that takes the terminal's place once it is over, with what can be done next.
   function finish(title, text) {

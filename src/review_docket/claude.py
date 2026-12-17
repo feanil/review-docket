@@ -101,7 +101,7 @@ def desktop_home(environ: dict[str, str] | None = None) -> Path:
 # ---------------------------------------------------------------- starting
 
 
-def working_in(directories: tuple[Path, ...]) -> list[str]:
+def working_in(directories: tuple[Path, ...], *, theme: str | None = None) -> list[str]:
     """The arguments that let a session work on the files in some directories, and take nothing else from them.
 
     `--add-dir` would hand over more than the files. Claude Code also loads the skills,
@@ -113,10 +113,17 @@ def working_in(directories: tuple[Path, ...]) -> list[str]:
     Naming the directory in the settings gives the session its files to read, change
     and run, and loads nothing from it. With nothing of the author's taken on trust,
     Claude Code has nothing to ask about.
+
+    `theme` is Claude Code's own, for a session in a terminal here: "auto" has it follow the
+    terminal from light to dark, as the terminal follows the desktop (see terminal.js). It is
+    in the same settings, for this session alone; yours stay as they are.
     """
-    if not directories:
-        return []
-    return ["--settings", json.dumps({"permissions": {"additionalDirectories": [str(path) for path in directories]}})]
+    settings: dict = {}
+    if directories:
+        settings["permissions"] = {"additionalDirectories": [str(path) for path in directories]}
+    if theme:
+        settings["theme"] = theme
+    return ["--settings", json.dumps(settings)] if settings else []
 
 
 def blank_name(repo: str, number: int) -> str:
@@ -125,13 +132,17 @@ def blank_name(repo: str, number: int) -> str:
 
 
 def new_command(
-    claude: str, *, session_id: str, name: str, model: str, effort: str, work_dirs: tuple[Path, ...] = ()
+    claude: str, *, session_id: str, name: str, model: str, effort: str, work_dirs: tuple[Path, ...] = (),
+    theme: str | None = None,
 ) -> list[str]:
     """The command that begins a blank session in a terminal: no prompt, Claude Code's own permissions.
 
     It is given its ID here, as a first pass is, so that the app can find it again.
     """
-    return [claude, "--session-id", session_id, "--name", name, "--model", model, "--effort", effort, *working_in(work_dirs)]
+    return [
+        claude, "--session-id", session_id, "--name", name, "--model", model, "--effort", effort,
+        *working_in(work_dirs, theme=theme),
+    ]
 
 
 def start_command(
@@ -178,18 +189,19 @@ def resume_command(
     permission_mode: str | None,
     work_dirs: tuple[Path, ...] = (),
     allowed_tools: tuple[str, ...] = (),
+    theme: str | None = None,
 ) -> list[str]:
     """The command that carries a session on in a terminal, with the settings its first pass had.
 
     Without them Claude Code would pick up whatever model is your default today,
     and lose sight of the checkout. A session this app did not start has no first
-    pass, and gives only what its transcript says.
+    pass, and gives only what its transcript says. `theme` is as for working_in.
     """
     command = [claude, "--resume", session_id]
     for flag, value in (("--model", model), ("--effort", effort), ("--permission-mode", permission_mode)):
         if value:
             command += [flag, value]
-    command += working_in(work_dirs)
+    command += working_in(work_dirs, theme=theme)
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]
     return command

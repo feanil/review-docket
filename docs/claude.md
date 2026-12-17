@@ -241,9 +241,15 @@ use slash commands and skills.
   request: see [On a Mac](using.md#on-a-mac).
 - **Its zoom is its own.** Ctrl with + or − while a terminal is on show sizes the
   terminals only, and is remembered like the others.
-- **Dark by default.** Claude Code colors its text for a dark or a light terminal, by its
-  own `/theme` setting. If yours is a light theme, set `terminal_theme = "light"` under
-  `[sessions]`.
+- **Light or dark, as the desktop is.** The terminal follows the desktop from light to dark
+  and back, and so does Claude Code, which colors its text for one or the other: a session
+  opened in a terminal here starts with Claude Code's own theme set to `auto`, for that
+  session alone. What Claude Code printed before a change may keep the colors it was printed
+  in. A terminal that was running before you updated the app goes light with the desktop,
+  but Claude Code in it keeps your own theme, which may be hard to read on light, until you
+  end the session and open it again. To keep the terminal dark or light whatever the
+  desktop, set `terminal_theme = "dark"` or `"light"` under `[sessions]`; Claude Code then
+  uses your own `/theme`, so match it.
 
 ### Several sessions on one pull request
 

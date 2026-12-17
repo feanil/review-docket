@@ -113,9 +113,12 @@ sync_minutes = 10
 # code, with your clone in its reach. docs/claude.md has an example.
 # checkouts_by_repo = { "openedx/openedx-platform" = "~/src/edx-platform/.claude/review-docket" }
 
-# The terminal a session is carried on in, beside the list: "dark" or "light". Claude Code
-# colors its text for one or the other (its own /theme setting), so match it.
-# terminal_theme = "dark"
+# The terminal a session is carried on in, beside the list. "auto" follows the desktop from
+# light to dark and back, and has Claude Code follow it too: a session in a terminal here
+# is started with Claude Code's own theme set to "auto", whatever yours is. "dark" or
+# "light" keeps the terminal so; Claude Code then colors its text by your own /theme
+# setting, so match it.
+# terminal_theme = "auto"
 
 # How repositories are cloned. With the https form, git uses the GitHub CLI's login.
 clone_url = "https://github.com/{repo}.git"      # or "git@github.com:{repo}.git"

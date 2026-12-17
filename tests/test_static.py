@@ -212,6 +212,25 @@ def test_the_terminal_page_talks_to_its_own_server_only():
     assert "eval(" not in TERMINAL_SCRIPT and "new Function" not in TERMINAL_SCRIPT
 
 
+def test_a_terminal_that_follows_the_desktop_changes_with_it_and_tells_claude_code():
+    """Claude Code, with its theme set to auto, asks to be told when the terminal goes from light to dark (private
+    mode 2031), and asks the terminal's background again when it is, which xterm.js answers from its colors."""
+    part = TERMINAL_SCRIPT.split("// ----------------------------------------------------- light and dark")[1]
+    part = part.split("// Show the panel that takes the terminal's place")[0]
+    assert 'const follows = body.classList.contains("term-auto");' in TERMINAL_SCRIPT
+    assert 'registerCsiHandler({ prefix: "?", final: "h" }' in part and 'registerCsiHandler({ prefix: "?", final: "l" }' in part
+    assert part.count("return false;") == 2                       # xterm.js still does whatever else it was asked
+    assert 'desktopDark.addEventListener("change", () => {\n      term.options.theme = colors();' in part
+    assert 'if (toldOfScheme) send(encoder.encode(isDark() ? "\\x1b[?997;1n" : "\\x1b[?997;2n"));' in part
+    # Joined again, the page hears the mode again from what the app sends again, and only from that.
+    assert "term.reset();        // everything printed so far is about to be sent again\n      toldOfScheme = false;" in TERMINAL_SCRIPT
+    css = (STATIC / "app.css").read_text()
+    assert ".term-light, .term-auto { --term-bg: #fbfcfd;" in css
+    assert "@media (prefers-color-scheme: dark) {\n  .term-auto { --term-bg: #12161c;" in css
+    # Nothing of xterm.js's own black is left under the last row, light or dark.
+    assert ".term-screen .xterm .xterm-viewport { background-color: var(--term-bg); }" in css
+
+
 def test_the_terminal_page_has_the_keys_a_terminal_needs_and_both_ways_out():
     assert 'send(encoder.encode("\\x1b\\r"))' in TERMINAL_SCRIPT           # Shift+Enter: a new line, not "send"
     assert 'letter === "c"' in TERMINAL_SCRIPT and "copySelection()" in TERMINAL_SCRIPT

@@ -4056,6 +4056,25 @@ def test_terminals_have_a_zoom_of_their_own(qt, tmp_path):
 
 
 @needs_qt
+def test_an_empty_terminal_that_follows_the_desktop_is_dark_or_light_as_the_desktop_is(qt, tmp_path, monkeypatch):
+    from review_docket import desktop
+
+    dark = [True]
+    monkeypatch.setattr(desktop, "_is_dark", lambda: dark[0])
+    window = a_window(tmp_path)                                  # following the desktop, unless told otherwise
+    try:
+        assert window.terminal_theme == "auto"
+        window.learn("PR1", SESSION)
+        window.show_row("PR1", "claude")
+        assert window.view().page().backgroundColor().name() == "#12161c"
+        dark[0] = False                                          # the desktop goes light while the window is open
+        window._tint_all()
+        assert window.view().page().backgroundColor().name() == "#fbfcfd"
+    finally:
+        window.release()
+
+
+@needs_qt
 def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_path, monkeypatch):
     from review_docket import desktop
 

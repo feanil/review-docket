@@ -168,7 +168,7 @@ def test_prices_fill_in_the_usual_cache_rates(tmp_path):
     ({"sessions": {"default_profile": "nope"}}, "is not a profile"),
     ({"sessions": {"clone_url": "https://example.com/repo.git"}}, "{repo} placeholder"),
     ({"sessions": {"max_running": 0}}, "at least 1"),
-    ({"sessions": {"terminal_theme": "sepia"}}, "'dark' or 'light'"),
+    ({"sessions": {"terminal_theme": "sepia"}}, "'auto', 'dark' or 'light'"),
     ({"paths": {"data_dir": "var"}, "sessions": {"notes_dir": "var/notes"}}, "must not be inside data_dir"),
     ({"sessions": {"notes_dir": "n", "sensitive_notes_dir": "n/private"}}, "must be apart from notes_dir"),
     ({"paths": {"state_dir": "state"}, "sessions": {"notes_dir": "n", "sensitive_notes_dir": "state/private"}},
@@ -302,9 +302,10 @@ def test_the_desktop_window_keeps_a_dozen_panes_unless_told_otherwise(tmp_path):
             parse_config({"desktop": {"keep_open": wrong}}, base_dir=tmp_path)
 
 
-def test_the_terminal_is_dark_unless_told_otherwise(tmp_path):
-    assert parse_config({}, base_dir=tmp_path).sessions.terminal_theme == "dark"
-    assert parse_config({"sessions": {"terminal_theme": "light"}}, base_dir=tmp_path).sessions.terminal_theme == "light"
+def test_the_terminal_follows_the_desktop_unless_told_otherwise(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).sessions.terminal_theme == "auto"
+    for theme in ("dark", "light", "auto"):
+        assert parse_config({"sessions": {"terminal_theme": theme}}, base_dir=tmp_path).sessions.terminal_theme == theme
 
 
 def test_posting_reviews_is_on_unless_turned_off(tmp_path):

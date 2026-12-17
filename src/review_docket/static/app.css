@@ -768,15 +768,19 @@ a.history-title:hover { text-decoration: underline; }
 /*
  * The page that draws a Claude session's terminal. A bar of one line: the session, in the list
  * of the pull request's others, which takes all the room it can, and the ways out at the end of
- * the line. The terminal takes everything under the bar. The terminal is dark or
- * light by setting, not by the desktop's: Claude Code colours its text for one or the other.
+ * the line. The terminal takes everything under the bar. It follows the desktop from light to dark,
+ * and tells Claude Code, which colors its text for one or the other (see terminal.js); or it is kept
+ * dark or light, by setting.
  */
 .term {
   --term-font: "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, ui-monospace, monospace;
   display: flex; flex-direction: column; height: 100vh; overflow: hidden;
 }
 .term-dark { --term-bg: #12161c; --term-fg: #dde3ea; --term-select: #3d4b5f; --term-dim: #8d99a8; --term-ok: #62c792; --term-bad: #f0877e; }
-.term-light { --term-bg: #fbfcfd; --term-fg: #17202b; --term-select: #cdd5f3; --term-dim: #5b6877; --term-ok: #17794a; --term-bad: #b4322a; }
+.term-light, .term-auto { --term-bg: #fbfcfd; --term-fg: #17202b; --term-select: #cdd5f3; --term-dim: #5b6877; --term-ok: #17794a; --term-bad: #b4322a; }
+@media (prefers-color-scheme: dark) {
+  .term-auto { --term-bg: #12161c; --term-fg: #dde3ea; --term-select: #3d4b5f; --term-dim: #8d99a8; --term-ok: #62c792; --term-bad: #f0877e; }
+}
 .term-bar {
   flex: none; min-width: 0;
   padding: 0.35rem 0.8rem; background: var(--paper); border-bottom: 1px solid var(--rule);
@@ -805,6 +809,9 @@ a.history-title:hover { text-decoration: underline; }
 }
 .term-screen { flex: 1 1 auto; min-width: 0; min-height: 0; padding: 0.4rem 0 0.2rem 0.6rem; background: var(--term-bg); }
 .term-screen .xterm { height: 100%; }
+/* xterm.js paints its scrolling area black, and it reaches a few pixels past the last row: the terminal's own
+   background instead, light or dark. */
+.term-screen .xterm .xterm-viewport { background-color: var(--term-bg); }
 .term.is-over .term-screen, .term.is-over .term-pass { opacity: 0.35; }
 
 /*

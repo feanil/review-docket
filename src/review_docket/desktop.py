@@ -305,8 +305,9 @@ BLANK = {
     "details": {"light": "#eef1f5", "dark": "#1a1f26"},
     "notes": {"light": "#eef1f5", "dark": "#1a1f26"},
 }
-# A terminal is dark or light by the app's setting, whatever the desktop is.
+# A terminal is dark or light as the desktop is, or by the app's setting whatever the desktop is.
 TERMINAL_BLANK = {"dark": "#12161c", "light": "#fbfcfd"}
+TERMINAL_THEMES = ("auto", *TERMINAL_BLANK)
 # What each kind of view is called when its zoom changes.
 SIDES = {"list": "The list", **PANELS}
 # The sizes a browser steps through when you zoom, as fractions of the page's own size.
@@ -975,13 +976,13 @@ def _kept_beside(kept: dict) -> tuple[str, str] | None:
 
 class DocketWindow(QMainWindow):
     def __init__(
-        self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", config_path: Path | None = None
+        self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "auto", config_path: Path | None = None
     ) -> None:
         super().__init__()
         self.base = base
         self.config_path = config_path          # the configuration file, for a Mac's Settings: see open_settings
         self.keep_open = max(keep_open, 1)
-        self.terminal_theme = terminal_theme if terminal_theme in TERMINAL_BLANK else "dark"
+        self.terminal_theme = terminal_theme if terminal_theme in TERMINAL_THEMES else "dark"
         self._state_path = data_dir / "desktop" / "window.json"
         self.remember = True               # turned off for a self-check, which sets a layout of its own
         self._kept = self._read_state()
@@ -2075,7 +2076,9 @@ class DocketWindow(QMainWindow):
     def _tint(self, view: QWebEngineView, side: str) -> None:
         """Have an empty view show the colour its page is about to be, not a white sheet."""
         view.setProperty("side", side)
-        blank = TERMINAL_BLANK[self.terminal_theme] if side == "claude" else BLANK[side]["dark" if _is_dark() else "light"]
+        scheme = "dark" if _is_dark() else "light"
+        terminal = scheme if self.terminal_theme == "auto" else self.terminal_theme
+        blank = TERMINAL_BLANK[terminal] if side == "claude" else BLANK[side][scheme]
         view.page().setBackgroundColor(QColor(blank))
 
     def _scheme_changed(self, _scheme) -> None:
@@ -3539,7 +3542,7 @@ def _discard(view: QWebEngineView) -> None:
 
 
 def run(
-    base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "dark", check: Path | None = None,
+    base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "auto", check: Path | None = None,
     config_path: Path | None = None,
 ) -> int:
     """Open the window and stay until it is closed.

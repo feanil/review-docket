@@ -912,10 +912,13 @@ class SessionManager:
         work_dirs = tuple(
             folder for folder in (checkout, *_folders(environments)) if folder is not None and folder.is_dir()
         )
+        # A terminal that follows the desktop from light to dark has Claude Code follow it as well. Otherwise its
+        # theme is your own, which a terminal kept dark or light is to match.
+        theme = "auto" if settings.terminal_theme == "auto" else None
         if not known:
             command = claude.new_command(
                 self.config.sessions.claude, session_id=session.id, name=session.name,
-                model=session.model, effort=session.effort, work_dirs=work_dirs,
+                model=session.model, effort=session.effort, work_dirs=work_dirs, theme=theme,
             )
             return command, cwd
         command = claude.resume_command(
@@ -926,6 +929,7 @@ class SessionManager:
             permission_mode=session.permission_mode,
             work_dirs=work_dirs,
             allowed_tools=_tools(profile, environments),
+            theme=theme,
         )
         return command, cwd
 

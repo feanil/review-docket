@@ -574,18 +574,36 @@ def test_a_terminal_carries_the_session_on_where_and_how_its_first_pass_ran(worl
         world.manager.terminal_command(session.id)
     world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
 
-    # The checkout is named only while it is still there to work on.
+    # The checkout is named only while it is still there to work on. Claude Code's theme follows the terminal's light
+    # or dark, as the terminal follows the desktop, for this session alone.
     command, cwd = world.manager.terminal_command(session.id)
     assert cwd == world.config.sessions.notes_dir
-    assert command == ["claude", "--resume", session.id, "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto"]
+    assert command == [
+        "claude", "--resume", session.id, "--model", "sonnet", "--effort", "medium", "--permission-mode", "auto",
+        "--settings", '{"theme": "auto"}',
+    ]
     checkout = world.config.checkouts_dir / "acme/widgets" / "pr-7"
     checkout.mkdir(parents=True)
     command, _ = world.manager.terminal_command(session.id)
-    assert command[-2] == "--settings" and "--add-dir" not in command
-    assert json.loads(command[-1]) == {"permissions": {"additionalDirectories": [str(checkout)]}}
+    assert command[-2] == "--settings" and "--add-dir" not in command and command.count("--settings") == 1
+    assert json.loads(command[-1]) == {"permissions": {"additionalDirectories": [str(checkout)]}, "theme": "auto"}
 
     with pytest.raises(SessionError, match="not in the list"):
         world.manager.terminal_command("no-such-session")
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_a_terminal_kept_dark_or_light_leaves_claude_codes_theme_as_yours(tmp_path, theme):
+    world = World(tmp_path, sessions={"terminal_theme": theme})
+    session = world.manager.start(PR)
+    world.finish(session.id)
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    command, _ = world.manager.terminal_command(session.id)
+    assert "--settings" not in command                    # nothing of the theme, and no checkout to name
+    checkout = world.config.checkouts_dir / "acme/widgets" / "pr-7"
+    checkout.mkdir(parents=True)
+    command, _ = world.manager.terminal_command(session.id)
+    assert "theme" not in json.loads(command[command.index("--settings") + 1])
 
 
 def test_a_terminal_keeps_the_tools_its_profile_allows(tmp_path):
@@ -1271,7 +1289,7 @@ def test_a_session_that_your_pull_request_or_your_review_names_joins_its_list(wo
 
     # It carries on where it ran, with the model it used, and nothing a profile of this app would add.
     command, cwd = world.manager.terminal_command(MINE)
-    assert command == ["claude", "--resume", MINE, "--model", "claude-opus-5-5"]
+    assert command == ["claude", "--resume", MINE, "--model", "claude-opus-5-5", "--settings", '{"theme": "auto"}']
     assert cwd == Path(session.cwd) and cwd.name == MINE[:4]
 
     # Looking again finds nothing new.

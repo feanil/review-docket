@@ -118,7 +118,7 @@ def test_the_terminal_page_names_the_session_and_starts_nothing(site):
     assert "<title>Claude: openedx/openedx-core#2</title>" in html
     # Its bar is one line: the session, in the list of the pull request's sessions, and the ways out.
     assert 'class="term-what"' not in html and "Add a cache" not in html and '<div class="picker" id="picker"' in html
-    assert 'class="term term-dark"' in html                                 # dark unless the configuration says light
+    assert 'class="term term-auto"' in html                                 # as the desktop is, unless the configuration says
     for asset in ("vendor/xterm/xterm.js", "vendor/xterm/addon-fit.js", "vendor/xterm/xterm.css", "terminal.js", "claude-panel.js", "app.css"):
         assert f"/static/{asset}?v=" in html, asset
     assert "data-move" in html and "data-end" in html and "Resume here" in html
@@ -433,12 +433,12 @@ def test_a_review_has_its_claude_tab_from_the_moment_it_starts(plain_site):
     # The row's control leads to the review's own page. That is what gives it a Claude tab in the window.
     row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert f'data-terminal="{session.id}"' in row and "Reviewing" in row and "as Claude works" in row
-    assert 'class="term term-dark first-pass"' in client.get(f"/session/{session.id}/terminal").text
+    assert 'class="term term-auto first-pass"' in client.get(f"/session/{session.id}/terminal").text
 
     world.finish(session.id)
     row = client.get("/").text.split('data-id="PR2"')[1].split("</article>")[0]
     assert "Opens it in a terminal beside the list." in row
-    assert 'class="term term-dark"' in client.get(f"/session/{session.id}/terminal").text
+    assert 'class="term term-auto"' in client.get(f"/session/{session.id}/terminal").text
 
 
 def test_a_review_that_never_began_says_why_in_its_claude_tab(plain_site):
@@ -450,7 +450,7 @@ def test_a_review_that_never_began_says_why_in_its_claude_tab(plain_site):
     assert f'data-terminal="{session.id}"' in row and "Failed" in row and "Shows it beside the list." in row
     # Its page is the one that shows a first pass, which goes on to say how it ended: here, why it never began.
     page = client.get(f"/session/{session.id}/terminal").text
-    assert 'class="term term-dark first-pass"' in page and "data-stop" in page.split("Stop</button>")[0].split("<button")[-1]
+    assert 'class="term term-auto first-pass"' in page and "data-stop" in page.split("Stop</button>")[0].split("<button")[-1]
     assert page.split("data-stop")[1].split(">Stop<")[0].endswith(" hidden")      # there is nothing to stop
     told = first_pass(client, session.id)
     assert (told["active"], told["state"], told["openable"], told["error"]) == (False, "failed", False, "`git fetch` failed")
@@ -461,7 +461,7 @@ def test_the_page_of_a_running_review_shows_its_first_pass_and_a_way_to_stop_it(
     client.post("/pr/PR2/session", headers=FETCH)
     session = only_session(world)
     html = client.get(f"/session/{session.id}/terminal").text
-    assert 'class="term term-dark first-pass"' in html and 'id="pass-log"' in html
+    assert 'class="term term-auto first-pass"' in html and 'id="pass-log"' in html
     assert re.search(r"<button [^>]*data-stop [^>]*>Stop</button>", html)               # on show
     assert re.search(r"<button [^>]*data-end [^>]* hidden>", html)                      # nothing to end yet
     assert re.search(r"<button [^>]*data-move [^>]* hidden>Move", html)
