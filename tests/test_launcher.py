@@ -11,6 +11,12 @@ from review_docket import cli, launcher
 from review_docket.launcher import LauncherError, carried_path, entry, exec_argument, start_command
 
 
+@pytest.fixture(autouse=True)
+def a_home_of_its_own(tmp_path, monkeypatch):
+    """A home folder for each test, so that nothing here can write a Mac's app bundle into yours."""
+    monkeypatch.setenv("HOME", str(tmp_path / "own-home"))
+
+
 @pytest.fixture
 def a_config(tmp_path):
     path = tmp_path / "project" / "config.toml"
