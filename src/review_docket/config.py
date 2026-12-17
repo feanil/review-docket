@@ -215,6 +215,7 @@ class MentionsConfig:
 @dataclass(frozen=True)
 class DesktopConfig:
     keep_open: int = 20      # how many pull requests keep their panes in the desktop window
+    focus_follows_mouse: bool = False     # the page the pointer comes into takes the keyboard
 
 
 @dataclass(frozen=True)
@@ -463,7 +464,7 @@ def _mentions(raw: dict) -> MentionsConfig:
 
 
 def _desktop(raw: dict) -> DesktopConfig:
-    section = _section(raw, "desktop", {"keep_open": int})
+    section = _section(raw, "desktop", {"keep_open": int, "focus_follows_mouse": bool})
     if not 1 <= section.get("keep_open", DesktopConfig.keep_open) <= 50:
         raise ConfigError("[desktop] keep_open must be between 1 and 50")
     return DesktopConfig(**section)

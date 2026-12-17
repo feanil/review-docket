@@ -83,6 +83,10 @@ teams = true              # mentions of teams you are on count too, as well as m
 # more and the one you have not looked at for longest is closed. Each GitHub page takes a
 # few hundred megabytes.
 keep_open = 20
+# With this on, the page the pointer comes into takes the keyboard, as a window manager's
+# focus follows mouse does: the list, a GitHub page, a terminal, the details or the notes.
+# A box you are typing in, the address or a find, keeps it until you click elsewhere.
+focus_follows_mouse = false
 
 [server]
 port = 8642

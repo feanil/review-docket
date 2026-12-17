@@ -461,6 +461,7 @@ def run_app(
         return desktop.run(
             base, config.data_dir, keep_open=config.desktop.keep_open,
             terminal_theme=config.sessions.terminal_theme, check=Path(check) if check else None, config_path=config_path,
+            focus_follows_mouse=config.desktop.focus_follows_mouse,
         )
     finally:
         if server is not None:

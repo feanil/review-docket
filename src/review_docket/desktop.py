@@ -932,6 +932,26 @@ class Pinches(QObject):
         return False
 
 
+class FocusFollowsMouse(QObject):
+    """Gives the keyboard to the page the pointer comes into, with `focus_follows_mouse` under [desktop].
+
+    Each view is watched: Qt tells a view the pointer has come in even when it lands on the widget inside that
+    draws its page. What the window lets it take, and what it does not, is in follow_pointer.
+    """
+
+    def __init__(self, window: DocketWindow) -> None:
+        super().__init__(window)
+        self._window = window
+
+    def watch(self, view: QWebEngineView) -> None:
+        view.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt's naming)
+        if event.type() == QEvent.Type.Enter and isinstance(watched, QWebEngineView):
+            self._window.follow_pointer(watched)
+        return False
+
+
 def _kept_arrangements(kept: dict) -> dict[str, str]:
     """How each pull request's panels were arranged, as an earlier run wrote it down, least recently shown first.
 
@@ -976,7 +996,8 @@ def _kept_beside(kept: dict) -> tuple[str, str] | None:
 
 class DocketWindow(QMainWindow):
     def __init__(
-        self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "auto", config_path: Path | None = None
+        self, base: str, data_dir: Path, keep_open: int = KEEP_OPEN, terminal_theme: str = "auto", config_path: Path | None = None,
+        focus_follows_mouse: bool = False,
     ) -> None:
         super().__init__()
         self.base = base
@@ -1015,6 +1036,8 @@ class DocketWindow(QMainWindow):
         self._zooming = False              # set while this window changes a zoom itself
         self._pinched: float | None = None  # the zoom a pinch has come to, unrounded: see pinch
         self.pinches = Pinches(self.pinch, self, swipe=self.swiped if MAC else None)
+        # With focus_follows_mouse, the page the pointer comes into takes the keyboard: see follow_pointer.
+        self.pointer_focus = FocusFollowsMouse(self) if focus_follows_mouse else None
         self._arranging = False            # set while this window moves the panels itself
         self._arranged_for: str | None = None           # the pull request whose arrangement the panels have
         self._keyboard_follows = False     # set while a tab you chose takes the keyboard from the one it covers
@@ -1078,6 +1101,8 @@ class DocketWindow(QMainWindow):
         self._tint(self.list, "list")
         self.list.loadFinished.connect(lambda _ok: self._tell_list())
         self._keep_zoom(self.list, "list")
+        if self.pointer_focus:
+            self.pointer_focus.watch(self.list)
 
         # An arrangement is written down a moment after a panel stops moving, not at every step of a divider.
         self._save_soon = QTimer(self)
@@ -1320,6 +1345,8 @@ class DocketWindow(QMainWindow):
             view.setProperty("home", home)        # where it started, and where Home takes it back to
             self._tint(view, side)
             self._keep_zoom(view, side)
+            if self.pointer_focus:
+                self.pointer_focus.watch(view)
             view.setProperty("panel", tab or side)     # the panel whose stack it is in
             view.urlChanged.connect(lambda _url, view=view: self._refresh_bar() if view is self.github_view() else None)
             if side == "github" and row is not None:
@@ -1953,6 +1980,26 @@ class DocketWindow(QMainWindow):
         """Say whether a widget, or something inside it such as a page, is where typing goes at the moment."""
         focused = QApplication.focusWidget()
         return focused is not None and (focused is view or view.isAncestorOf(focused))
+
+    def follow_pointer(self, view: QWebEngineView) -> None:
+        """The pointer has come into a page, with focus_follows_mouse on: the keyboard goes there.
+
+        Only from one page to another. A box you are typing in, the address or a find, keeps the keyboard until you
+        click elsewhere. Nothing moves while a button is held, which is a drag of a panel or a divider, while a menu
+        is open, or while another window is in front.
+        """
+        if not view.isVisible() or not self.isAncestorOf(view) or self._has_keyboard(view):
+            return
+        if QApplication.activeWindow() is not self or QApplication.activePopupWidget() is not None:
+            return
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        focused = QApplication.focusWidget()
+        while focused is not None and not isinstance(focused, QWebEngineView):
+            focused = focused.parentWidget()
+        if QApplication.focusWidget() is not None and focused is None:
+            return
+        view.setFocus(Qt.FocusReason.MouseFocusReason)
 
     def _discard(self, view: QWebEngineView, typing_there: bool = False) -> None:
         """Take a pane that is no longer kept out of the window and destroy it.
@@ -3579,7 +3626,7 @@ def _discard(view: QWebEngineView) -> None:
 
 def run(
     base: str, data_dir: Path, *, keep_open: int = KEEP_OPEN, terminal_theme: str = "auto", check: Path | None = None,
-    config_path: Path | None = None,
+    config_path: Path | None = None, focus_follows_mouse: bool = False,
 ) -> int:
     """Open the window and stay until it is closed.
 
@@ -3593,7 +3640,7 @@ def run(
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName(launcher.NAME)       # matches the launcher's file name, so the desktop pairs them
     app.setWindowIcon(app_icon())
-    window = DocketWindow(base, data_dir, keep_open, terminal_theme, config_path)
+    window = DocketWindow(base, data_dir, keep_open, terminal_theme, config_path, focus_follows_mouse)
     window.show()
     if check is not None:
         _check(app, window, check)       # which opens a pull request of its own choosing, not yours from last time

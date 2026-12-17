@@ -56,8 +56,9 @@ def fake_window(monkeypatch):
     """
     opened = Opened()
     module = types.ModuleType("review_docket.desktop")
-    module.run = lambda base, data_dir, keep_open=20, terminal_theme="dark", check=None, config_path=None: (
-        opened.config_paths.append(config_path) or opened.append((base, data_dir, keep_open, check)) or 0
+    module.run = lambda base, data_dir, keep_open=20, terminal_theme="dark", check=None, config_path=None, focus_follows_mouse=False: (
+        opened.config_paths.append(config_path) or opened.followed.append(focus_follows_mouse)
+        or opened.append((base, data_dir, keep_open, check)) or 0
     )
     module.complain = opened.complaints.append
     monkeypatch.setitem(sys.modules, "review_docket.desktop", module)
@@ -72,6 +73,7 @@ class Opened(list):
         super().__init__()
         self.complaints = []
         self.config_paths = []            # the configuration file each was given, for a Mac's Settings
+        self.followed = []                # whether the keyboard follows the pointer in each
 
 
 @pytest.fixture
@@ -133,6 +135,13 @@ def test_the_window_starts_its_own_server_and_stops_it_afterwards(tmp_path, monk
     assert cli.run_app(config, port=port, background_sync=False) == 0
     assert fake_window == [(f"http://127.0.0.1:{port}", config.data_dir, 5, None)]
     assert (started[0].port, started[0].background_sync, started[0].stopped) == (port, False, True)
+
+
+def test_the_window_is_told_whether_the_keyboard_follows_the_pointer(tmp_path, monkeypatch, fake_window):
+    monkeypatch.setattr(cli, "serve_in_background", fake_server([]))
+    cli.run_app(parse_config({}, base_dir=tmp_path), port=free_port(), background_sync=False)
+    cli.run_app(parse_config({"desktop": {"focus_follows_mouse": True}}, base_dir=tmp_path), port=free_port(), background_sync=False)
+    assert fake_window.followed == [False, True]
 
 
 def test_the_window_is_told_which_configuration_file_it_was_opened_with(tmp_path, monkeypatch, fake_window):
@@ -4545,3 +4554,53 @@ def test_closing_the_window_waits_for_every_notes_page_to_save(qt, tmp_path):
         assert sorted(asked) == sorted([("PR1", FLUSH), ("PR1", "saved"), ("PR2", FLUSH), ("PR2", "saved")])
     finally:
         window.release()
+
+
+def pointer_into(view) -> None:
+    """The pointer comes into a page, as Qt tells it."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QEnterEvent
+    from PySide6.QtWidgets import QApplication
+
+    middle = QPointF(view.rect().center())
+    QApplication.sendEvent(view, QEnterEvent(middle, middle, QPointF(view.mapToGlobal(view.rect().center()))))
+
+
+@needs_qt
+def test_with_focus_follows_mouse_the_page_the_pointer_comes_into_takes_the_keyboard(qt, tmp_path):
+    window = a_shown_window(qt, tmp_path, focus_follows_mouse=True)
+    try:
+        window.activateWindow()
+        window.show_row("PR1", "details")
+        window.show_row("PR1", "github")
+        github_pane = window.panes["github:PR1"]
+        window.list.setFocus()
+        qt.processEvents()
+
+        pointer_into(github_pane)
+        assert has_keyboard(window, github_pane)
+        pointer_into(window.list)
+        assert has_keyboard(window, window.list)
+
+        # A box you are typing in keeps the keyboard: the pointer crossing a page on its way is not a click.
+        window.edit_address()
+        qt.processEvents()
+        assert window.address.hasFocus()
+        pointer_into(window.list)
+        assert window.address.hasFocus()
+    finally:
+        window.close()
+
+
+@needs_qt
+def test_without_focus_follows_mouse_the_keyboard_stays_where_it_was(qt, tmp_path):
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.activateWindow()
+        window.show_row("PR1", "github")
+        window.list.setFocus()
+        qt.processEvents()
+        pointer_into(window.panes["github:PR1"])
+        assert has_keyboard(window, window.list) and window.pointer_focus is None
+    finally:
+        window.close()

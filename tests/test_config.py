@@ -302,6 +302,13 @@ def test_the_desktop_window_keeps_a_dozen_panes_unless_told_otherwise(tmp_path):
             parse_config({"desktop": {"keep_open": wrong}}, base_dir=tmp_path)
 
 
+def test_the_keyboard_follows_the_pointer_only_when_asked(tmp_path):
+    assert parse_config({}, base_dir=tmp_path).desktop.focus_follows_mouse is False
+    assert parse_config({"desktop": {"focus_follows_mouse": True}}, base_dir=tmp_path).desktop.focus_follows_mouse is True
+    with pytest.raises(ConfigError, match="focus_follows_mouse must be a bool"):
+        parse_config({"desktop": {"focus_follows_mouse": "yes"}}, base_dir=tmp_path)
+
+
 def test_the_terminal_follows_the_desktop_unless_told_otherwise(tmp_path):
     assert parse_config({}, base_dir=tmp_path).sessions.terminal_theme == "auto"
     for theme in ("dark", "light", "auto"):

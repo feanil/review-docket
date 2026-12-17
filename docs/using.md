@@ -111,6 +111,10 @@ waits. This matters most for Claude, whose page resumes the review's session in 
   twenty-first and the panes of the one you have not looked at for longest are closed. Each
   GitHub page is live and takes a few hundred megabytes. A review in a terminal carries on
   without its pane.
+- **The keyboard can follow the pointer** (`focus_follows_mouse = true` under `[desktop]`,
+  off by default). Then the page the pointer comes into takes the keyboard, with no click:
+  the list, a GitHub page, a terminal, the details or the notes. The address box and a find
+  keep it while you type in them, and nothing changes while a button is held or a menu is open.
 - **Panes last as long as the window.** Quit the app and they are gone; what you had
   submitted to GitHub is of course kept there. The arrangements stay, and the pull request
   on show opens again next time, with fresh pages.
