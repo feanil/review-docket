@@ -1,6 +1,7 @@
 # How the Claude integration works
 
-Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
+Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it, but for the usage
+figures, which are in `usage.py`.
 
 - **Start**: `claude -p --session-id <uuid> --name ... --model ... --effort ...
   --settings '{"permissions": {"additionalDirectories": ["<checkout>", ...]}}'` starts a
@@ -10,6 +11,15 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   standard input. The process is detached, so a review keeps running if
   the web app is restarted, and is picked up again from its log.
 - **Cost**: the run's JSON stream ends with `total_cost_usd`.
+- **Usage figures**: the same stream has a `rate_limit_event` line after each answer. Its
+  `rate_limit_info` gives the 5-hour and weekly windows under `unifiedWindows`, each with
+  `utilization` from 0 to 1 and `resetsAt`; each model's own weekly limit under
+  `usageScopes`, by an id, as `claimed` when the run's model counts against it and under
+  `others` when not; and `overageStatus` and `isUsingOverage` for extra usage. The meter on
+  the top bar takes them from first passes, and from a check: `claude -p --safe-mode
+  --system-prompt ... --model haiku --output-format stream-json --verbose
+  --no-session-persistence --tools ""`, with a one-word prompt on standard input. Checked
+  against 2.1.351.
 - **Post the review**: when a first pass ends, the app reads the file it wrote and posts it
   through GitHub's GraphQL API, signed in as the GitHub command-line tool is:
   `addPullRequestReview` with no `event`, which is what leaves a review pending, and then
@@ -37,6 +47,6 @@ Checked against Claude Code 2.1.335 on Linux. `claude.py` holds all of it.
   in what it writes. A session is on this machine when `~/.claude/projects/*/<uuid>.jsonl`
   exists, and its transcript gives the folder it runs in and the model it used.
 
-The link format and the transcript format are not documented, so they may change. Both are
-read defensively: if either stops working, sessions still start and finish, and only the
-jump back or the live state after hand-off is lost.
+The link format, the transcript format and the usage figures are not documented, so they
+may change. All are read defensively: if one stops working, sessions still start and finish,
+and only the jump back, the live state after hand-off, or the usage meter's figures are lost.

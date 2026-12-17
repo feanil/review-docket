@@ -20,6 +20,15 @@
     </span>
     {# A picture of two arrows chasing each other round, not words: what a sync is, the world over. It turns while one runs. #}
     <form method="post" action="/sync" data-sync><button type="submit" class="sync-now" aria-label="Sync now" title="Sync now: fetch your pull requests from GitHub">{{ icon("sync") }}</button></form>
+    {# How close you are to the limits of your Claude plan: a dial whose color alone says so, amber from 75% and red at
+       a limit, with every figure and reset time in the panel it opens. The page's script has fresh figures checked
+       each time it opens, and keeps the color current as it keeps the status line. #}
+    {% if usage %}
+    <details class="usage-menu" id="usage">
+      <summary class="usage-open" data-level="{{ usage.level or 'ok' }}" aria-label="{{ usage.label }}" title="Claude usage">{{ icon("gauge") }}</summary>
+      <div class="usage-panel" id="usage-panel">{% include "_usage.html" %}</div>
+    </details>
+    {% endif %}
     {% if mentions_on %}<div class="mentions-place" id="mentions-place">{{ mentions_button(mentions_new) }}</div>{% endif %}
     {{ history_button() }}
     {# Last, at the far end of the bar, the switch that masks sensitive pull requests: a setting for the whole

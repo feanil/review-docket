@@ -582,3 +582,48 @@ that reaches that amount.
   list of sessions cannot.
 - **Removing a session from the list** only forgets it here. The Claude session, its
   transcript and its notes stay, and a pull request that names it does not bring it back.
+
+## Your Claude usage
+
+With Claude on, for readings or for reviews, the list's top bar has a dial after Sync now:
+how close you are to the limits of your Claude plan. Closed, it gives no figures. While every
+limit is under 75% it keeps out of the way, as the buttons beside it do. From 75%, where
+Claude Code first warns you, the dial and its outline turn amber, and at a limit they turn
+red. A screen reader hears the same in words: "Claude usage, close to a limit".
+
+Choose the dial for the figures. Each limit has a line: the 5-hour window, the week across
+all models, and a model's own weekly limit, such as Fable's. Each says how much of it is
+spent and when it resets: "Resets 2:10 pm, in 1 h 12 min". Under them it says whether extra
+usage is allowed and in use, and how old the figures are. Esc, or a click anywhere else,
+puts it away.
+
+**Where the figures come from.** Claude Code gives them after each answer in a headless
+run, and the app takes them from two:
+
+- **A review's first pass**, whose output the app reads anyway, brings them for nothing.
+- **A check**, made each time you open the dial: one tiny run on Haiku, with no tools, none
+  of your settings and a one-word answer. It costs about 870 tokens, $0.0002 at list
+  prices, too little to move the figures. The dial shows the figures it has at once, and the
+  check's a second or two later. A check made less than a minute before stands, so opening
+  the dial again soon after makes no other. While the app syncs in the background, a check
+  also follows a sync when the newest figures are more than five minutes old: at most one
+  every ten minutes with the default `sync_minutes`, and only while the app is open.
+
+**What brings no figures.** Sessions in a terminal beside the list, sessions in the desktop
+app, and Claude used anywhere else all count against your limits, and the next figures
+include them. But they bring none themselves: only the next first pass or check here does.
+That is why the panel says how old its figures are.
+
+**A model's own limit is named by the runs that use it.** Claude Code gives that limit an
+id, not a model's name. A run on the model it belongs to, such as a first pass on Fable,
+gives the name. Until one has, the limit shows as "Week, one model".
+
+**Things to know**
+
+- When no 5-hour window is running, a check starts one, as any message to Claude would.
+- Signed in with an API key, there are no plan limits. A check that gives no figures says
+  so, and checks stop following syncs.
+- The figures, and the names learned for each model's limit, are kept in
+  `claude-usage.json` in `data_dir`, so the dial has its color as soon as the app starts.
+- How Claude Code gives the figures is not documented. See
+  [How the Claude integration works](claude-integration.md).

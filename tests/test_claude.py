@@ -597,3 +597,12 @@ def test_what_began_a_session_is_looked_for_further_in_when_it_is_not_at_the_ver
     a_session_file(tmp_path, "-w", FIRST, [*filler, {"type": "user", "cwd": "/w", "message": {"content": "At last"}},
                                            *filler], written=1_000)
     assert claude.recent_sessions(tmp_path)[0].title == "At last"
+
+
+def test_a_reading_keeps_the_latest_usage_figures_a_stream_carries():
+    reading = Reading()
+    first = {"unifiedWindows": {"five_hour": {"utilization": 0.1}}}
+    last = {"unifiedWindows": {"five_hour": {"utilization": 0.2}}}
+    reading.feed(json.dumps({"type": "rate_limit_event", "rate_limit_info": first}), "2026-12-17T10:00:00Z")
+    reading.feed(json.dumps({"type": "rate_limit_event", "rate_limit_info": last, "written_at": "2026-12-17T10:05:00.000Z"}))
+    assert (reading.rate_limit, reading.rate_limit_at) == (last, "2026-12-17T10:05:00.000Z")

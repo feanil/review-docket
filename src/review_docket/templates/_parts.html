@@ -126,6 +126,9 @@
     head is where the circle begins, pointing the way back. -#}
 {%- elif name == "history" -%}
 <path d="M2.75 8A5.25 5.25 0 1 1 4.29 11.71"/><path d="M1.25 6.5 2.75 8.25 4.25 6.5M8 5v3.25l2.25 1.5"/>
+{#- A dial with its needle, for how much of Claude's usage is spent: the same picture whatever the figures. -#}
+{%- elif name == "gauge" -%}
+<path d="M2.8 12.5A6 6 0 1 1 13.2 12.5"/><path d="M8 9.5l2.75-3"/><circle cx="8" cy="9.5" r="1" fill="currentColor"/>
 {#- An arrow that turns back on itself, for handing a lane you chose back to the rules. -#}
 {%- elif name == "back" -%}
 <path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 0 8H7"/>

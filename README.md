@@ -7,7 +7,8 @@ This is early. What exists today is the GitHub sync, the rules that sort pull re
 into lanes, Claude's reading of each conversation to correct those lanes, a web page that
 shows them, a command-line listing, starting, watching and opening Claude review
 sessions from the list, a list of where you were mentioned, on pull requests and
-issues the lanes do not show, and a day-by-day history of where your pull requests moved.
+issues the lanes do not show, a day-by-day history of where your pull requests moved, and
+a meter of how close you are to the limits of your Claude plan.
 
 ## Setup
 
@@ -108,6 +109,10 @@ first:
 - **Reviews cost what Claude Code costs.** The example's profile uses `fable`, the most
   expensive model, at high effort. `max_budget_usd` in a profile stops a first pass that
   has cost that much.
+- **The usage meter asks Claude Code for its figures.** With Claude on, a dial on the top
+  bar shows how close you are to your plan's limits. Opening it, and a sync once its figures
+  are five minutes old, has Claude Code make a tiny call to Haiku, about $0.0002 each. See
+  [Your Claude usage](docs/claude.md#your-claude-usage).
 - **A finished review goes to GitHub as a pending review**, a draft that only you can see,
   which you submit or discard yourself. The app posts it; Claude is never given a way to
   post. `post_reviews = false` keeps it as a file instead. See

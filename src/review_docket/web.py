@@ -41,6 +41,7 @@ from .state import StateStore
 from .status import LANE_TITLES, LANES
 from .sync import Syncer, SyncStats
 from .terminal import TerminalManager, holders_dir
+from .usage import UsageKeeper, build_view
 from .views import (
     GROUPINGS,
     ROLES,
@@ -325,9 +326,11 @@ def create_app(
     clock=None,
     on_quit=None,
     github=None,
+    usage: UsageKeeper | None = None,
 ) -> FastAPI:
     """The web app. `on_quit`, if given, stops the server it runs in: see the /quit route. `github`, if given,
-    makes the client that asks GitHub for a review from the list of mentions."""
+    makes the client that asks GitHub for a review from the list of mentions. `usage`, if given, keeps the figures
+    the Claude usage meter shows, and makes its checks."""
     # Make the cache now, before a request or a job can open it, and whether or not this app syncs in the
     # background. The first open of a new cache switches it to WAL, and SQLite refuses that at once, without
     # waiting, while another connection has the file open: the first request and History's look after the
@@ -344,7 +347,16 @@ def create_app(
     store = StateStore(config.state_dir, config.local_state_dir)
     # History looks after every sync and every reading, and after each change made here that can move a row.
     recorder = Recorder(config, store, sessions=sessions.store.by_pr, clock=clock)
-    manager.after_job = recorder.record_quietly
+    # The meter on the list's top bar: figures from each first pass, from a check whenever it is opened, and, while
+    # this app syncs in the background, from a check after a sync once the figures are a few minutes old.
+    usage = usage or UsageKeeper(config, clock=clock)
+    sessions.on_usage = usage.note
+
+    def after_job() -> None:
+        recorder.record_quietly()
+        usage.check_soon()
+
+    manager.after_job = after_job if background_sync else recorder.record_quietly
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_version"] = str(int(time.time()))
     templates.env.globals["snooze_span"] = snooze_span(config.status.snooze_days)
@@ -364,6 +376,7 @@ def create_app(
         await run_in_threadpool(terminals.adopt)       # the terminals left running when the app last closed
         yield
         manager.stop()
+        usage.stop()
         sessions.stop_watching()     # running reviews carry on; the next start picks them up again
         await run_in_threadpool(terminals.let_go)      # and so do terminals, for the next start to join
 
@@ -445,6 +458,7 @@ def create_app(
                 "partial": partial,
                 "mentions_on": config.mentions.enabled,
                 "mentions_new": mentions_new,
+                "usage": build_view(usage) if usage.on else None,
             },
         )
 
@@ -1350,6 +1364,24 @@ def create_app(
             return PlainTextResponse("That pull request is not in History.", status_code=404)
         return RedirectResponse(url, status_code=302)
 
+    # --------------------------------------------------------- Claude usage
+
+    @app.get("/usage", response_class=HTMLResponse)
+    def usage_panel(request: Request):
+        """What the meter's panel shows: how close you are to each limit, from the newest figures there are."""
+        if not usage.on:
+            return PlainTextResponse("Turn Claude on in config.toml, for readings or for reviews, to see its usage.", status_code=404)
+        return templates.TemplateResponse(request, "_usage.html", {"usage": build_view(usage)})
+
+    @app.post("/usage/check", response_class=HTMLResponse)
+    def usage_check(request: Request):
+        """Have Claude Code give fresh figures, as the meter is opened, and show them. A check made less than a
+        minute ago stands: opening the meter again soon after shows its figures."""
+        if not usage.on:
+            return PlainTextResponse("Turn Claude on in config.toml, for readings or for reviews, to see its usage.", status_code=404)
+        usage.check()
+        return templates.TemplateResponse(request, "_usage.html", {"usage": build_view(usage)})
+
     @app.post("/sensitive")
     async def sensitive(request: Request):
         form = await _form(request)
@@ -1438,7 +1470,12 @@ def create_app(
             last_sync = db.get_meta(conn, "last_sync")
         finally:
             conn.close()
-        return JSONResponse(manager.snapshot(last_sync))
+        state = manager.snapshot(last_sync)
+        if usage.on:
+            # How the meter on the list's top bar looks, which the page asks after as it asks after syncs.
+            shown = build_view(usage)
+            state["usage"] = {"level": shown.level or "ok", "label": shown.label}
+        return JSONResponse(state)
 
     return app
 

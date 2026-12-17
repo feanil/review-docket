@@ -25,6 +25,9 @@ def test_the_demo_never_syncs_reads_or_runs_reviews(tmp_path, monkeypatch):
     monkeypatch.setattr("review_docket.cli.run_serve", lambda config, **kwargs: served.append((config, kwargs)) or 0)
     assert demo_server.main(["--port", "8659", "--home", str(tmp_path / "demo")]) == 0
     config, kwargs = served[0]
+    usage = kwargs.pop("usage")
     assert kwargs == {"port": 8659, "background_sync": False}
+    # The Claude usage meter is on, with checks that make figures up rather than run Claude.
+    assert usage.on and usage._run is demo_server.demo_check and usage.report is not None
     assert not config.ai.enabled and config.sessions.notes_dir is None and config.server.sync_minutes == 0
     assert config.data_dir.is_relative_to(tmp_path)

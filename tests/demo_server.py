@@ -14,10 +14,12 @@ starts this one for previews.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,7 +62,49 @@ def serve(home: Path, port: int) -> int:
     if not config.cache_db_path.exists():
         seed(config)
     print(f"Demo data in {home}")
-    return cli.run_serve(config, port=port, background_sync=False)
+    return cli.run_serve(config, port=port, background_sync=False, usage=demo_usage(config))
+
+
+DEMO_SCOPE = "demo0fable"
+
+
+def demo_usage(config):
+    """The Claude usage meter, shown as though Claude were on, with made-up figures: its checks never run Claude."""
+    from review_docket.usage import UsageKeeper
+
+    keeper = UsageKeeper(config, on=True, run=demo_check)
+    if keeper.report is None:
+        # As a first pass on Fable would have given them some minutes ago, which names Fable's own limit.
+        keeper.note(demo_figures(claimed=True), model="claude-fable-5-2", at=time.time() - 6 * 60)
+    return keeper
+
+
+def demo_check(arguments: list[str], prompt: str) -> str:
+    """What a check on Haiku prints, after about as long as one takes."""
+    time.sleep(1.5)
+    lines = (
+        {"type": "system", "subtype": "init", "model": "claude-haiku-5-5"},
+        {"type": "rate_limit_event", "rate_limit_info": demo_figures(claimed=False)},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "OK"},
+    )
+    return "\n".join(json.dumps(line) for line in lines)
+
+
+def demo_figures(*, claimed: bool) -> dict:
+    """A 5-hour window a third spent, a week half spent, and Fable's own week past 75%."""
+    now = time.time()
+    week = now + 4 * 86400 + 3600
+    fable = {"utilization": 0.81, "resets_at": week, "at_limit": False}
+    return {
+        "status": "allowed",
+        "unifiedWindows": {
+            "five_hour": {"utilization": 0.38, "resetsAt": now + 72 * 60, "status": "allowed"},
+            "seven_day": {"utilization": 0.48, "resetsAt": week, "status": "allowed"},
+        },
+        "usageScopes": {"claimed": {"usage_scope": DEMO_SCOPE, **fable}, "others": {}} if claimed else {"others": {DEMO_SCOPE: fable}},
+        "overageStatus": "allowed",
+        "isUsingOverage": False,
+    }
 
 
 def seed(config, now: datetime | None = None) -> None:

@@ -150,6 +150,45 @@ select {
 }
 .mentions-open:hover, .mentions-open:focus-visible, .history-open:hover, .history-open:focus-visible { color: var(--ink); border-color: var(--rule); }
 .mentions-open .icon, .history-open .icon { width: 16px; height: 16px; }
+/* The Claude usage meter, after Sync now: a dial that keeps out of the way like the buttons beside it while every
+   limit is under 75%. Past that it takes Claude Code's warning color, and at a limit the red, in its outline as well,
+   as the masking switch does when names are on show. The figures are all in the panel it opens. */
+.usage-menu { position: relative; display: flex; }
+.usage-open {
+  display: inline-flex; align-items: center; justify-content: center; list-style: none; cursor: pointer;
+  padding: 4px; border: 1px solid transparent; border-radius: 6px; color: var(--ink-2);
+}
+.usage-open::-webkit-details-marker { display: none; }
+.usage-open:hover, .usage-open:focus-visible, .usage-menu[open] > .usage-open { color: var(--ink); border-color: var(--rule); }
+/* Its color stays while it is open or under the pointer: that is when you read it. */
+.usage-menu > .usage-open[data-level="near"] { color: var(--amber); border-color: var(--amber); }
+.usage-menu > .usage-open[data-level="at"] { color: var(--red); border-color: var(--red); }
+.usage-open .icon { width: 16px; height: 16px; }
+.usage-panel {
+  position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 6;
+  width: min(23rem, calc(100vw - 1.6rem)); padding: 0.75rem 0.9rem 0.65rem;
+  background: var(--surface); color: var(--ink); text-align: left;
+  border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
+}
+.usage-title { margin: 0 0 0.35rem; font-size: 1rem; font-weight: 650; }
+.usage-limit {
+  display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 2.75rem; column-gap: 0.7rem; align-items: center;
+  margin-top: 0.5rem;
+}
+.usage-bar { width: 100%; height: 5px; border-radius: 3px; overflow: hidden; }
+.usage-track { fill: color-mix(in srgb, var(--ink) 12%, transparent); }
+.usage-fill { fill: var(--ink-3); }
+.usage-percent { text-align: right; }
+.usage-when { grid-column: 1 / -1; color: var(--ink-3); font-size: 0.87rem; }
+.usage-limit[data-level="near"] { color: var(--amber); }
+.usage-limit[data-level="near"] .usage-fill { fill: var(--amber); }
+.usage-limit[data-level="at"] { color: var(--red); }
+.usage-limit[data-level="at"] .usage-fill { fill: var(--red); }
+.usage-note { margin: 0.25rem 0 0; color: var(--ink-2); }
+.usage-foot { margin-top: 0.7rem; padding-top: 0.55rem; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 0.87rem; }
+.usage-foot p { margin: 0.15rem 0 0; }
+.usage-foot p:first-child { margin-top: 0; }
+.usage-error { color: var(--red); }
 .mentions-count {
   position: absolute; top: -0.2rem; right: -0.35rem; min-width: 1.05rem; height: 1.05rem; padding: 0 0.25rem;
   border-radius: 999px; background: var(--iris); color: var(--surface);

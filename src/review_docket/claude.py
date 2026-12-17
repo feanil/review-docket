@@ -328,6 +328,9 @@ class Reading:
     last_from: str | None = None             # where the latest message was written, as the transcript says: see DESKTOP_APP
     model: str | None = None
     result: dict | None = None
+    # The latest usage figures in a headless run's stream, and when they were written, until taken: see usage.py.
+    rate_limit: dict | None = None
+    rate_limit_at: str | None = None
     _open_id: str | None = None
     _open_model: str | None = None
     _open_usage: dict | None = None
@@ -348,7 +351,7 @@ class Reading:
         if isinstance(line, str):
             line = line.encode()
         # Transcripts hold very large lines that are of no interest. Skip them unparsed.
-        if not any(marker in line for marker in (b'"assistant"', b'"user"', b'"result"', b'"init"')):
+        if not any(marker in line for marker in (b'"assistant"', b'"user"', b'"result"', b'"init"', b'"rate_limit_event"')):
             return
         try:
             entry = json.loads(line)
@@ -362,6 +365,9 @@ class Reading:
         elif kind == "result":
             self._close()
             self.result = entry
+        elif kind == "rate_limit_event" and isinstance(entry.get("rate_limit_info"), dict):
+            self.rate_limit = entry["rate_limit_info"]
+            self.rate_limit_at = entry.get("written_at") or seen_at
         elif kind in ("assistant", "user"):
             self._message(kind, entry, seen_at)
 

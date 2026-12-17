@@ -199,7 +199,8 @@ def run_read(
     return 0
 
 
-def run_serve(config: Config, *, port: int | None, background_sync: bool) -> int:
+def run_serve(config: Config, *, port: int | None, background_sync: bool, usage=None) -> int:
+    """Serve the web app. `usage`, if given, is the UsageKeeper behind its Claude usage meter."""
     import uvicorn
 
     from .web import create_app
@@ -219,7 +220,7 @@ def run_serve(config: Config, *, port: int | None, background_sync: bool) -> int
     print(f"Serving on http://127.0.0.1:{port}  (Ctrl+C to stop)")
     try:
         # Loopback only: the cache can hold sensitive pull requests.
-        app = create_app(config, background_sync=background_sync, on_quit=make_way)
+        app = create_app(config, background_sync=background_sync, on_quit=make_way, usage=usage)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=5))
         server.run()
     finally:

@@ -1,0 +1,28 @@
+{# The panel the Claude usage meter opens: how close you are to each limit of your Claude plan, and when each resets.
+   Drawn with the list, and again each time the meter is opened: first from the newest figures there are, then from
+   a fresh check. `data-level` and `data-label` are for the page's script, which gives them to the meter. #}
+<div class="usage-body" data-level="{{ usage.level or 'ok' }}" data-label="{{ usage.label }}">
+  <h2 class="usage-title">Claude usage</h2>
+  {% if usage.limits %}
+  <ul class="usage-limits plain">
+    {% for limit in usage.limits %}
+    <li class="usage-limit" data-level="{{ limit.level }}">
+      <span class="usage-name">{{ limit.label }}</span>
+      <svg class="usage-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="usage-track" width="100" height="4"/><rect class="usage-fill" width="{{ limit.percent or 0 }}" height="4"/></svg>
+      <span class="usage-percent">{% if limit.percent is none %}–{% else %}{{ limit.percent }}%{% endif %}</span>
+      <span class="usage-when">{{ limit.words }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif usage.unlimited %}
+  <p class="usage-note">Claude Code gave no usage limits. Signed in with an API key, there are none to show.</p>
+  {% else %}
+  <p class="usage-note">No figures yet. Claude Code gives them with a check, or as a review runs.</p>
+  {% endif %}
+  <div class="usage-foot">
+    {% if usage.extra %}<p>{{ usage.extra }}</p>{% endif %}
+    {% if usage.error %}<p class="usage-error" role="alert">Could not check: {{ usage.error }}</p>{% endif %}
+    <p class="usage-checking" hidden>Checking…</p>
+    {% if usage.when %}<p class="usage-age">{{ usage.when }}</p>{% endif %}
+  </div>
+</div>

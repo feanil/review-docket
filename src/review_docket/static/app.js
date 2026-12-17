@@ -597,6 +597,62 @@
     checkSessions();
   }
 
+  // ------------------------------------------------------ Claude usage
+
+  // The meter on the top bar, after Sync now: a dial whose color alone says how close you are to a limit of your
+  // Claude plan. Opening it shows the newest figures there are at once, then has Claude Code check, which takes a
+  // second or two, and shows those. The server lets a check stand for a minute, so opening it again soon after
+  // costs nothing. Its color is kept current with the status line, from the same question to the server.
+  const usageMenu = document.getElementById("usage");
+  const usagePanel = document.getElementById("usage-panel");
+  let usageAsked = 0;
+
+  async function openUsage() {
+    const mine = ++usageAsked;
+    try {
+      showUsage(await partial("/usage"), mine);
+    } catch {
+      // The panel keeps what it showed: the figures the page was drawn with.
+    }
+    if (mine !== usageAsked) return;
+    const checking = usagePanel.querySelector(".usage-checking");
+    checking?.removeAttribute("hidden");
+    let html;
+    try {
+      const response = await fetch("/usage/check", { method: "POST", headers: { "X-Requested-With": "fetch" } });
+      if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+      html = await response.text();
+    } catch (error) {
+      if (mine === usageAsked && checking) checking.textContent = `Could not check: ${error.message}`;
+      return;
+    }
+    showUsage(html, mine);
+  }
+
+  function showUsage(html, mine) {
+    if (mine !== usageAsked) return;      // the meter was opened again since; that answer is the one to show
+    // The panel is rendered by this app's own server, which escapes everything in it.
+    usagePanel.innerHTML = html;
+    const body = usagePanel.querySelector(".usage-body");
+    if (body) showUsageLevel(body.dataset.level, body.dataset.label);
+  }
+
+  function showUsageLevel(level, label) {
+    const meter = usageMenu?.querySelector("summary");
+    if (!meter || !level) return;
+    meter.dataset.level = level;
+    if (label) meter.setAttribute("aria-label", label);
+  }
+
+  usageMenu?.addEventListener("toggle", () => {
+    if (usageMenu.open) openUsage();
+  });
+
+  // Away again at a click anywhere else, as the lists hung from a row are.
+  document.addEventListener("click", (event) => {
+    if (usageMenu?.open && !usageMenu.contains(event.target)) usageMenu.open = false;
+  });
+
   // -------------------------------------------------- sync and reading
 
   // The server counts finished background jobs (a sync, or Claude reading conversations), and apart
@@ -625,6 +681,7 @@
     }
     const moved = String(state.generation) !== generation;
     if (syncBox) describeSync(state, moved);
+    if (state.usage) showUsageLevel(state.usage.level, state.usage.label);
     if (!state.running && watching) {
       clearInterval(watching);
       watching = null;
@@ -1087,6 +1144,11 @@
       return;
     }
     if (event.key === "Escape") {
+      if (usageMenu?.open) {
+        usageMenu.open = false;
+        usageMenu.querySelector("summary").focus();      // the keyboard goes back to the meter
+        return;
+      }
       const from = document.activeElement?.closest?.(".review-menu[open], .move-menu[open]");
       closeReviewMenus();
       from?.querySelector("summary")?.focus();      // the keyboard goes back to what opened the list

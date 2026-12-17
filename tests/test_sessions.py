@@ -383,6 +383,18 @@ def test_a_running_review_shows_what_claude_is_doing_and_an_estimate(world):
     assert view.cost_usd == 6.0 and view.cost_estimated
 
 
+def test_a_running_review_hands_its_usage_figures_to_the_meter_once(world):
+    given = []
+    world.manager.on_usage = lambda info, **known: given.append((info, known))
+    session = world.manager.start(PR)
+    figures = {"unifiedWindows": {"five_hour": {"utilization": 0.4, "resetsAt": 1, "status": "allowed"}}}
+    world.write(session.id, {"type": "system", "subtype": "init", "model": "claude-fable-5-2"},
+                {"type": "rate_limit_event", "rate_limit_info": figures, "written_at": "2026-12-17T04:42:02.676Z"})
+    world.manager.tick()
+    world.manager.tick()
+    assert given == [(figures, {"model": "claude-fable-5-2", "at": "2026-12-17T04:42:02.676Z"})]
+
+
 def test_a_finished_review_records_the_exact_cost(world):
     session = world.manager.start(PR)
     world.write(session.id, said(input_tokens=10))

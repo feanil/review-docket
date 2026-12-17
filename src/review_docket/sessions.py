@@ -576,6 +576,9 @@ class SessionManager:
         # Says whether a session's terminal here has the keyboard at this moment: a turn that ends then is one you
         # saw end. Whoever keeps the terminals sets this; until then none has.
         self.has_keyboard = lambda session_id: False
+        # Given the usage figures a first pass's stream carries, with the model it runs on and when they were
+        # written: the meter on the list's top bar takes them. Whoever keeps that meter sets this.
+        self.on_usage = None
 
     # ----------------------------------------------------------- starting
 
@@ -1163,6 +1166,7 @@ class SessionManager:
         log_path = logs / f"{session.id}.jsonl"
         changed = follower.read(log_path, self._now())
         reading = follower.reading
+        self._pass_on_usage(reading)
         alive = self._alive(session)
 
         if alive:
@@ -1180,6 +1184,7 @@ class SessionManager:
             return
 
         follower.read(log_path, self._now())    # whatever arrived between the read and the exit
+        self._pass_on_usage(reading)
         reading.finish()
         self._handles.pop(session.id, None)
         self._runs.pop(session.id, None)
@@ -1207,6 +1212,18 @@ class SessionManager:
         self.store.update(session.id, **values)
         if values["state"] == "finished" and self.config.sessions.post_reviews:
             self._spawn(self._post_unasked, session.id)
+
+    def _pass_on_usage(self, reading: claude.Reading) -> None:
+        """Hand the newest usage figures a first pass has written to whoever keeps the meter, once."""
+        info, at = reading.rate_limit, reading.rate_limit_at
+        if info is None:
+            return
+        reading.rate_limit = reading.rate_limit_at = None
+        if self.on_usage is not None:
+            try:
+                self.on_usage(info, model=reading.model, at=at)
+            except Exception:  # noqa: BLE001 - the meter's figures must never stop a review being watched
+                pass
 
     # ------------------------------------------------- the pending review
 
