@@ -287,3 +287,44 @@ def test_the_doctor_command_fails_only_when_something_stops_the_app(monkeypatch,
     monkeypatch.setattr(doctor, "diagnose", lambda explicit: [Finding(FAIL, "GitHub", "No token.", "gh auth login")])
     assert cli.main(["doctor"]) == 1
     assert "Fix: gh auth login" in capsys.readouterr().out
+
+
+# -------------------------------------------------------------- on a Mac
+
+
+def test_on_a_mac_it_says_whether_the_app_is_installed_and_up_to_date(env, configure, tmp_path, monkeypatch):
+    import sys
+
+    from review_docket import launcher
+
+    config = configure()
+    home = tmp_path / "home"
+    mac = dict(env, HOME=str(home))
+
+    def mac_app():
+        return by_topic(diagnose(machine=a_machine(mac, platform="darwin")))["Mac app"]
+
+    assert "Mac app" not in by_topic(diagnose(machine=a_machine(mac)))           # Linux has its launcher, unchecked
+
+    missing = mac_app()
+    assert missing.status == NOTE and missing.fix == "review-docket launcher" and "terminal only" in missing.said
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(launcher, "_run", lambda *arguments: None)
+    bundle = launcher.install(config, environ=mac)
+    assert mac_app().status == OK
+
+    program = bundle / "Contents" / "MacOS" / launcher.NAME
+    program.write_text(program.read_text().replace(str(config.resolve()), "/somewhere/else/config.toml"))
+    stale = mac_app()
+    assert stale.status == WARN and stale.fix == "review-docket launcher"         # the configuration moved
+
+    launcher.remove(environ=mac)
+    (bundle / "Contents").mkdir(parents=True)
+    (bundle / "Contents" / "Info.plist").write_bytes(b"<plist><dict></dict></plist>")
+    someone_elses = mac_app()
+    assert someone_elses.status == NOTE and "not one that Review Docket wrote" in someone_elses.said
+
+
+def test_on_a_mac_with_no_configuration_the_app_is_not_judged(env):
+    assert "Mac app" not in by_topic(diagnose(machine=a_machine(dict(env, HOME="/nowhere"), platform="darwin")))

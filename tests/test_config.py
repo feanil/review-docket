@@ -315,3 +315,15 @@ def test_posting_reviews_is_on_unless_turned_off(tmp_path):
     # A profile's own prompt may name the file the app posts, and may leave it out.
     named = parse_config({"profiles": {"x": {"prompt": 'Write the review to {review_file}, as {{"body": "..."}}.'}}}, tmp_path)
     assert "{review_file}" in named.sessions.profiles[0].prompt
+
+
+def test_init_on_a_mac_says_the_launcher_puts_the_app_in_applications(xdg_dirs, monkeypatch, capsys):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert cli.main(["init"]) == 0
+    assert "review-docket launcher" not in capsys.readouterr().out
+    (xdg_dirs.config / "review-docket" / "config.toml").unlink()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert cli.main(["init"]) == 0
+    assert "`review-docket launcher` puts Review Docket in your Applications folder" in capsys.readouterr().out

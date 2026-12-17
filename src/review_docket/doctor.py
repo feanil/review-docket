@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import httpx
 
-from . import claude
+from . import claude, launcher
 from .config import Config, ConfigError, find_config_path, load_config
 from .github import GitHubError, token_and_source
 
@@ -85,6 +86,8 @@ def diagnose(explicit: str | None = None, machine: Machine | None = None) -> lis
     findings += _github(config, machine)
     findings += _claude(config, machine)
     findings.append(_desktop(machine))
+    if machine.platform == "darwin" and config is not None:
+        findings.append(_mac_app(find_config_path(explicit, environ=machine.environ), machine))
     return findings
 
 
@@ -360,6 +363,36 @@ def _desktop(machine: Machine) -> Finding:
         "Not installed. The web app and the command line work without it; the window needs Qt's web view, about 700 MB.",
         desktop_install_command(machine.from_checkout),
     )
+
+
+def _mac_app(config_path: Path, machine: Machine) -> Finding:
+    """On a Mac: whether Review Docket is in the Applications folder, and starts this install with this configuration.
+
+    The app is the one `review-docket launcher` writes (see launcher.py). It records how to start the window from
+    where Review Docket is now, with the configuration it was given, as the launcher would write it again: one that
+    starts another, or none, is out of date. Without the app, the window opens from a terminal only.
+    """
+    bundle = launcher.bundle_path(machine.environ)
+    fix = "review-docket launcher"
+    if not bundle.exists():
+        return Finding(NOTE, "Mac app", "Not in your Applications folder: the window opens from a terminal only.", fix)
+    if not launcher.ours(bundle):
+        return Finding(
+            NOTE, "Mac app", f"{_shown(bundle)} is not one that Review Docket wrote, so it is left alone.",
+            f"Move it elsewhere, then run: {fix}",
+        )
+    wanted = "exec " + " ".join(shlex.quote(part) for part in launcher.start_command(config_path.resolve()))
+    try:
+        program = (bundle / "Contents" / "MacOS" / launcher.NAME).read_text(encoding="utf-8")
+    except OSError:
+        program = ""
+    if wanted not in program.splitlines():
+        return Finding(
+            WARN, "Mac app",
+            f"{_shown(bundle)} starts Review Docket from elsewhere, or with another configuration: it was written"
+            " before Review Docket or its configuration moved.", fix,
+        )
+    return Finding(OK, "Mac app", f"In your Applications folder, starting this Review Docket with {_shown(config_path)}.")
 
 
 def desktop_install_command(from_checkout: bool | None = None) -> str:

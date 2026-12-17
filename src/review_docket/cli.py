@@ -385,6 +385,8 @@ def run_init(config: str | None, *, owners: list[str], notes_dir: str | None) ->
     print(f"Wrote {path}.")
     print("Edit it to choose what to track; every setting is explained in it.")
     print("Then run `review-docket doctor` to check the rest of this machine's setup.")
+    if sys.platform == "darwin":
+        print("And `review-docket launcher` puts Review Docket in your Applications folder, to open from Spotlight or the Dock.")
     return 0
 
 

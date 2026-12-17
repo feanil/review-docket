@@ -40,6 +40,17 @@ Leave out `[desktop]` for the web app and the command line alone: the desktop wi
 Qt's web view, which is about 700 MB. `uv tool upgrade review-docket` brings it up to date.
 It is not on PyPI.
 
+On a Mac, this installs it, writes the configuration file, and puts Review Docket in your
+Applications folder, to open from Spotlight, Launchpad or the Dock:
+
+```bash
+uv tool install "review-docket[desktop] @ git+https://github.com/ormsbee/review-docket" && review-docket init && review-docket launcher
+```
+
+Then edit the configuration file to choose what to track (see below), and run
+`review-docket doctor`. Run it from a terminal, not from uvx: the app starts the
+Review Docket it was installed from, and uvx's is cleared away with uv's cache.
+
 To work on it, run it from a clone instead:
 
 ```bash

@@ -163,6 +163,22 @@ def entry(command: list[str], *, path: str, working_dir: Path) -> str:
     )
 
 
+def in_uvs_cache(prefix: str | None = None, *, environ: dict[str, str] | None = None, uv: str | None = None) -> bool:
+    """Whether this Python's environment is one uv keeps in its cache, as `uvx` does: made for a run, and cleared
+    away when uv's cache is. A launcher that started it would then start nothing."""
+    env = os.environ if environ is None else environ
+    cache = env.get("UV_CACHE_DIR")
+    uv = shutil.which("uv") if uv is None else uv
+    if not cache and uv:
+        try:
+            cache = subprocess.run([uv, "cache", "dir"], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            cache = None
+    if not cache:
+        cache = str(Path(env.get("XDG_CACHE_HOME") or Path(env.get("HOME") or Path.home()) / ".cache") / "uv")
+    return Path(sys.prefix if prefix is None else prefix).resolve().is_relative_to(Path(cache).resolve())
+
+
 def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path:
     """Write the launcher, and return where it was written: a launcher file on Linux, an app bundle on a Mac."""
     if sys.platform not in ("linux", "darwin"):
@@ -171,6 +187,11 @@ def install(config_path: Path, *, environ: dict[str, str] | None = None) -> Path
     config_path = config_path.resolve()
     if not config_path.is_file():
         raise LauncherError(f"There is no configuration file at {config_path} for the launcher to use.")
+    if start_command(config_path)[0] == sys.executable and in_uvs_cache(environ=env):
+        raise LauncherError(
+            "This Review Docket is running from uv's cache, as uvx runs it, and uv clears that away: the launcher would"
+            " then start nothing. Install it as a tool first, as the README says, and run `review-docket launcher` from there."
+        )
     if sys.platform == "darwin":
         return _install_bundle(config_path, env)
     folder = applications_dir(env)
@@ -252,7 +273,7 @@ def bundle_script(command: list[str], *, path: str, working_dir: Path) -> str:
     ])
 
 
-def _ours(bundle: Path) -> bool:
+def ours(bundle: Path) -> bool:
     """Whether a bundle is one this module wrote: one with the app's id."""
     try:
         return plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes()).get("CFBundleIdentifier") == BUNDLE_ID
@@ -263,7 +284,7 @@ def _ours(bundle: Path) -> bool:
 def _install_bundle(config_path: Path, env: dict[str, str]) -> Path:
     """Write the app bundle on a Mac, in place of the one there, and return where it is."""
     bundle = bundle_path(env)
-    if bundle.exists() and not _ours(bundle):
+    if bundle.exists() and not ours(bundle):
         raise LauncherError(f"There is already an app at {bundle} that this did not write. Move it, then run this again.")
     try:
         app_version = version(NAME)
@@ -292,7 +313,7 @@ def _remove_bundle(env: dict[str, str]) -> Path | None:
     bundle = bundle_path(env)
     if not bundle.exists():
         return None
-    if not _ours(bundle):
+    if not ours(bundle):
         raise LauncherError(f"The app at {bundle} is not one this wrote, so it is left as it is.")
     _run(LSREGISTER, "-u", str(bundle))
     try:

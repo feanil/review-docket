@@ -315,3 +315,21 @@ def test_the_launcher_command_on_a_mac(tmp_path, a_config, on_a_mac, monkeypatch
     assert cli.main(["launcher", "--remove"]) == 0
     assert cli.main(["launcher", "--remove"]) == 0
     assert "was not in your Applications folder" in capsys.readouterr().out
+
+
+def test_a_review_docket_run_by_uvx_will_not_write_a_launcher_that_uv_would_take_away(tmp_path, a_config, monkeypatch):
+    """uvx runs it from uv's cache, which uv clears: the launcher would be left starting nothing."""
+    cache = tmp_path / "uv-cache"
+    assert launcher.in_uvs_cache(str(cache / "archive-v0" / "abc"), environ={"UV_CACHE_DIR": str(cache)})
+    assert not launcher.in_uvs_cache(str(tmp_path / "tools" / "review-docket"), environ={"UV_CACHE_DIR": str(cache)})
+    # Asked of uv itself when nothing says where its cache is.
+    said = tmp_path / "said-by-uv"
+    monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"{said}\n"))
+    assert launcher.in_uvs_cache(str(said / "archive-v0" / "abc"), environ={}, uv="/opt/uv")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(launcher, "start_command", lambda config_path: [sys.executable, "-m", "review_docket.cli", "app"])
+    monkeypatch.setattr(launcher, "in_uvs_cache", lambda **_: True)
+    with pytest.raises(LauncherError, match="uv's cache"):
+        launcher.install(a_config, environ={"XDG_DATA_HOME": str(tmp_path / "data")})
+    assert not (tmp_path / "data").exists()
