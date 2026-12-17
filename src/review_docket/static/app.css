@@ -400,6 +400,7 @@ summary.claude-start { color: var(--ink-3); }
   padding: 0.35rem 0.6rem; white-space: nowrap; text-align: left; text-decoration: none;
   background: none; border: 0; border-radius: 5px; color: var(--ink); cursor: pointer;
 }
+.choice[hidden] { display: none; }      /* as one the session menu has no use for while a first pass runs */
 .choice:hover, .choice:focus-visible { background: var(--iris-wash); }
 .choice-default .choice-name { font-weight: 650; }
 .choice-how { color: var(--ink-3); font-size: 0.93rem; }
@@ -1013,6 +1014,8 @@ a.history-title:hover { text-decoration: underline; }
 .session-menu > .picker-menu { left: auto; right: 0; width: min(28rem, calc(100vw - 1.6rem)); }
 .session-facts { display: grid; gap: 0.3rem; padding: 0.35rem 0.6rem 0.55rem; margin-bottom: 0.3rem; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
 .session-facts p { margin: 0; }
+/* No line under them with nothing to part them from, as while a first pass runs. */
+.picker-menu:not(:has(> .choice:not([hidden]))) > .session-facts { margin-bottom: 0; border-bottom: 0; }
 .menu-error { margin: 0 0.6rem 0.3rem; color: var(--red); overflow-wrap: anywhere; }
 
 /* The Claude panel's dialogs: start a review or a blank session, or connect a session you have. */

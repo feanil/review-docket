@@ -277,6 +277,15 @@ def test_a_reviews_model_and_effort_are_shown_and_sent_only_for_other():
     assert ".start label[hidden] { display: none; }" in (STATIC / "app.css").read_text()
 
 
+def test_a_hidden_choice_in_a_menu_stays_hidden():
+    """Choices are laid out as rows, which would show one marked hidden: the session menu's Move to desktop app and
+    End session while a first pass runs, when the bar's own Stop is the one thing to do."""
+    css = (STATIC / "app.css").read_text()
+    assert re.search(r"^\.choice\[hidden\] \{ display: none; \}", css, re.MULTILINE)
+    # With none of its choices showing, no line is left under what the menu says.
+    assert ".picker-menu:not(:has(> .choice:not([hidden]))) > .session-facts { margin-bottom: 0; border-bottom: 0; }" in css
+
+
 def test_a_claude_panel_with_no_review_has_the_words_and_sizes_of_the_details():
     """Its page goes by the same name as the row's Review button, which alone is quiet."""
     css = (STATIC / "app.css").read_text()
