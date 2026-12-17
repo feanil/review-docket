@@ -268,6 +268,8 @@ def test_on_a_mac_install_writes_an_app_bundle_and_remove_takes_it_away(tmp_path
     info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
     assert info["CFBundleName"] == "Review Docket" and info["CFBundleIdentifier"] == launcher.BUNDLE_ID
     assert info["CFBundlePackageType"] == "APPL" and info["NSHighResolutionCapable"] is True
+    # Apple's chips first: a script left to the Mac runs as Intel's, and Qt's web helper with it (see ARCHITECTURES).
+    assert info["LSArchitecturePriority"] == ["arm64", "x86_64"]
     program = bundle / "Contents" / "MacOS" / info["CFBundleExecutable"]
     assert program.stat().st_mode & 0o111                               # it can be run
     script = program.read_text()

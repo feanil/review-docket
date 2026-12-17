@@ -40,6 +40,12 @@ ICONS = Path(__file__).parent / "static" / "icons"
 MAC_ICON = ICONS / f"{NAME}.icns"
 BUNDLE = "Review Docket.app"
 BUNDLE_ID = "io.github.ormsbee.review-docket"
+# The kinds of chip the bundle's program is run for, in the order the Mac is to try them: Apple's own, then Intel's.
+# The program is a script, which names none, and a Mac with Apple's chips runs a bundle like that as an Intel app,
+# through Rosetta. Everything it starts that is built for both chips then runs as Intel's too, even below the Python
+# in between, which is built for Apple's only: Qt's helper for the web pages among them. That helper and the window
+# then cannot understand each other, and the window opens with no page in it, ever. Intel Macs skip the first.
+ARCHITECTURES = ["arm64", "x86_64"]
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 # Characters that make an argument need quoting on a launcher's Exec line.
 RESERVED = set(" \t\n\"'\\><~|&;$*?#()`")
@@ -239,12 +245,13 @@ def bundle_path(environ: dict[str, str] | None = None) -> Path:
 
 
 def bundle_info(app_version: str) -> bytes:
-    """The bundle's Info.plist: its name, the Mac's id for it, its program and its icon."""
+    """The bundle's Info.plist: its name, the Mac's id for it, its program, the chips to run that for, and its icon."""
     return plistlib.dumps({
         "CFBundleName": "Review Docket",
         "CFBundleDisplayName": "Review Docket",
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleExecutable": NAME,                     # Contents/MacOS/review-docket: see bundle_script
+        "LSArchitecturePriority": ARCHITECTURES,
         "CFBundleIconFile": NAME,                       # Contents/Resources/review-docket.icns
         "CFBundlePackageType": "APPL",
         "CFBundleInfoDictionaryVersion": "6.0",
@@ -273,12 +280,18 @@ def bundle_script(command: list[str], *, path: str, working_dir: Path) -> str:
     ])
 
 
+def info_of(bundle: Path) -> dict:
+    """A bundle's Info.plist, or nothing if it has none that can be read."""
+    try:
+        info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
 def ours(bundle: Path) -> bool:
     """Whether a bundle is one this module wrote: one with the app's id."""
-    try:
-        return plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes()).get("CFBundleIdentifier") == BUNDLE_ID
-    except (OSError, ValueError, plistlib.InvalidFileException):
-        return False
+    return info_of(bundle).get("CFBundleIdentifier") == BUNDLE_ID
 
 
 def _install_bundle(config_path: Path, env: dict[str, str]) -> Path:

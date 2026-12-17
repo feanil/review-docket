@@ -319,6 +319,16 @@ def test_on_a_mac_it_says_whether_the_app_is_installed_and_up_to_date(env, confi
     stale = mac_app()
     assert stale.status == WARN and stale.fix == "review-docket launcher"         # the configuration moved
 
+    import plistlib
+
+    launcher.install(config, environ=mac)
+    plist = bundle / "Contents" / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    del info["LSArchitecturePriority"]
+    plist.write_bytes(plistlib.dumps(info))
+    rosetta = mac_app()
+    assert rosetta.status == WARN and rosetta.fix == "review-docket launcher" and "older Review Docket" in rosetta.said
+
     launcher.remove(environ=mac)
     (bundle / "Contents").mkdir(parents=True)
     (bundle / "Contents" / "Info.plist").write_bytes(b"<plist><dict></dict></plist>")

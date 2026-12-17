@@ -370,7 +370,8 @@ def _mac_app(config_path: Path, machine: Machine) -> Finding:
 
     The app is the one `review-docket launcher` writes (see launcher.py). It records how to start the window from
     where Review Docket is now, with the configuration it was given, as the launcher would write it again: one that
-    starts another, or none, is out of date. Without the app, the window opens from a terminal only.
+    starts another, or none, is out of date. So is one that does not ask for Apple's chips (see launcher.ARCHITECTURES).
+    Without the app, the window opens from a terminal only.
     """
     bundle = launcher.bundle_path(machine.environ)
     fix = "review-docket launcher"
@@ -391,6 +392,12 @@ def _mac_app(config_path: Path, machine: Machine) -> Finding:
             WARN, "Mac app",
             f"{_shown(bundle)} starts Review Docket from elsewhere, or with another configuration: it was written"
             " before Review Docket or its configuration moved.", fix,
+        )
+    if launcher.info_of(bundle).get("LSArchitecturePriority") != launcher.ARCHITECTURES:
+        return Finding(
+            WARN, "Mac app",
+            f"{_shown(bundle)} was written by an older Review Docket. On a Mac with Apple's chips, its window opens"
+            " with nothing in it, and never loads.", fix,
         )
     return Finding(OK, "Mac app", f"In your Applications folder, starting this Review Docket with {_shown(config_path)}.")
 
