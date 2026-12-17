@@ -2629,12 +2629,17 @@ class DocketWindow(QMainWindow):
             row = title.layout()
             if row.stretch(row.indexOf(bar)) != 1:
                 row.setStretch(row.indexOf(bar), 1)
+            # The tabs, not the room after them. By index and by tab, never by the layout's own items: they are not Qt
+            # objects, so Qt cannot say when ADS deletes one, and a Python object kept for one could later stand for
+            # whatever else is made where it was.
             inner = bar.widget().layout()
+            every = [bar.tab(index) for index in range(bar.count())]
+            of_tabs = {inner.indexOf(tab) for tab in every}
             for index in range(inner.count()):
-                wanted = 1 if inner.itemAt(index).widget() is not None else 0       # the tabs, not the room after them
+                wanted = 1 if index in of_tabs else 0
                 if inner.stretch(index) != wanted:
                     inner.setStretch(index, wanted)
-            tabs = [tab for tab in (bar.tab(index) for index in range(bar.count())) if not tab.isHidden()]
+            tabs = [tab for tab in every if not tab.isHidden()]
             front = next((index for index, tab in enumerate(tabs) if tab.isActiveTab()), -1)
             for index, tab in enumerate(tabs):
                 divided = "false" if index in (front, front - 1, len(tabs) - 1) else "true"
