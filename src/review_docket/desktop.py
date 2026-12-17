@@ -823,6 +823,26 @@ class FindBar(QFrame):
         return False
 
 
+class Overlaid(QObject):
+    """Keeps a widget lying along the top edge of another, over the line just above it, as the other moves and changes
+    size: on a Mac, the GitHub panel's loading line, over the hairline under its strip (see DocketWindow._github_panel)."""
+
+    def __init__(self, widget: QWidget, over: QWidget, height: int) -> None:
+        super().__init__(widget)
+        self._widget, self._over, self._height = widget, over, height
+        over.installEventFilter(self)
+
+    def place(self) -> None:
+        room = self._over.geometry()                     # in their parent's terms, as the widget's are
+        self._widget.setGeometry(room.x(), room.y() - 1, room.width(), self._height)
+        self._widget.raise_()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt's naming)
+        if watched is self._over and event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show):
+            self.place()
+        return False
+
+
 class KeepInside(QObject):
     """Keeps a panel being dragged inside the window on Wayland, where ADS would let it out.
 
@@ -2525,7 +2545,7 @@ class DocketWindow(QMainWindow):
         """
         own = self.dock_manager.styleSheet().split(OWN_STYLE)[0]
         if MAC:
-            self.dock_manager.setStyleSheet(own + OWN_STYLE + self._safari_tabs())
+            self.dock_manager.setStyleSheet(own + OWN_STYLE + self._safari_tabs() + self._mac_panels())
             self._place_tabs()
             self._draw_mark()
             return
@@ -2580,6 +2600,15 @@ class DocketWindow(QMainWindow):
             f" color: rgba({words.red()}, {words.green()}, {words.blue()}, {BEHIND}); }}"
             f' ads--CDockWidgetTab[activeTab="true"] QLabel {{ color: {words.name()}; }}'
         )
+
+    def _mac_panels(self) -> str:
+        """On a Mac, each panel behind its tabs with the window's colour, and a hairline above it.
+
+        ADS colours both with the theme's "dark", which a Mac has as a light grey whether the desktop is light or dark:
+        a band of it showed wherever a panel showed through, such as between the GitHub panel's strip and its page.
+        """
+        window = QApplication.palette().color(QPalette.ColorRole.Window)
+        return f" ads--CDockWidget {{ background: {window.name()}; border-color: {_hairline().name()}; }}"
 
     def _place_tabs(self) -> None:
         """On a Mac, have each place's tabs share the width of its bar evenly, as Safari's do, and tell each whether a line
@@ -2681,7 +2710,18 @@ class DocketWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(bar)
-        layout.addWidget(self.progress)
+        self.rule = None
+        if MAC:
+            # On a Mac, as under Safari's toolbar, a hairline between the strip and the page, and the loading line over
+            # it while a page loads, taking no room of its own. Coloured in _style_browsing.
+            self.rule = QFrame()
+            self.rule.setFixedHeight(1)
+            layout.addWidget(self.rule)
+            self.progress.setParent(panel)
+            self.progress.setFixedHeight(2)
+            self._progress_lies = Overlaid(self.progress, self.stacks["github"], 2)
+        else:
+            layout.addWidget(self.progress)
         layout.addWidget(self.stacks["github"], 1)
         # Made after the stack, so that it is drawn over it.
         self.finder = FindBar(self.stacks["github"], panel)
@@ -2699,6 +2739,11 @@ class DocketWindow(QMainWindow):
         Done again when the desktop goes from light to dark, for the color of its words."""
         words = self.palette().color(QPalette.ColorRole.ButtonText)
         tint = f"{words.red()}, {words.green()}, {words.blue()}"
+        if self.rule is not None:
+            self.rule.setStyleSheet(f"background: {_hairline().name()};")
+            # Qt draws a Mac's toolbar with a line of its own along its foot, in the theme's "dark", a light grey even
+            # when the desktop is dark: the hairline under it is the one line there.
+            self.bar.setStyleSheet("QToolBar { border: 0; background: transparent; }")
         under_pointer = (
             f"QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
             f"QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
@@ -3131,6 +3176,12 @@ def name_this_app() -> None:
         send_one(send(cls(b"NSProcessInfo"), selector(b"processInfo")), selector(b"setProcessName:"), name)
     except (OSError, AttributeError, TypeError, ValueError):
         pass
+
+
+def _hairline() -> QColor:
+    """A line between parts of the window, as a Mac draws one under a toolbar: a step darker than the window, light or dark."""
+    window = QApplication.palette().color(QPalette.ColorRole.Window)
+    return _blend(window, QColor("black"), 0.45 if _is_dark() else 0.15)
 
 
 def _blend(one: QColor, other: QColor, share: float) -> QColor:

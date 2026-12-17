@@ -2391,6 +2391,42 @@ def test_on_a_mac_the_tabs_of_a_place_are_drawn_as_safaris(qt, tmp_path, monkeyp
 
 
 @needs_qt
+def test_on_a_mac_a_hairline_parts_the_strip_from_the_page_and_the_loading_line_lies_over_it(qt, tmp_path, monkeypatch):
+    """No band of the theme's "dark", which a Mac has as a light grey, between the GitHub panel's strip and its page."""
+    from review_docket import desktop
+
+    linux = a_window(tmp_path / "linux")
+    try:
+        assert linux.rule is None and linux.bar.styleSheet() == ""
+        panel = linux.bar.parentWidget().layout()
+        assert panel.indexOf(linux.progress) == 1 and linux.progress.height() == 3      # a line of its own, as it was
+        assert "ads--CDockWidget {" not in linux.dock_manager.styleSheet().split(desktop.OWN_STYLE)[-1]
+    finally:
+        linux.close()
+        linux.release()
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    window = a_window(tmp_path / "mac")
+    try:
+        window.resize(1400, 800)
+        window.show()
+        window.show_row("PR1")
+        qt.processEvents()
+        layout = window.bar.parentWidget().layout()
+        assert layout.indexOf(window.progress) == -1 and layout.indexOf(window.rule) == 1 and window.rule.height() == 1
+        assert window.rule.styleSheet() == f"background: {desktop._hairline().name()};"
+        assert "border: 0" in window.bar.styleSheet()                    # no line of Qt's own along the strip's foot
+        page = window.stacks["github"].geometry()
+        line = window.progress.geometry()
+        assert (line.x(), line.y(), line.width(), line.height()) == (page.x(), page.y() - 1, page.width(), 2)
+        panels = window.dock_manager.styleSheet().split(desktop.OWN_STYLE)[-1]
+        assert f"ads--CDockWidget {{ background: {qt.palette().color(qt.palette().ColorRole.Window).name()};" in panels
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_on_a_mac_a_swipe_goes_back_or_forward_in_a_github_pane_and_nowhere_else(qt, tmp_path, monkeypatch):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QNativeGestureEvent, QPointingDevice
