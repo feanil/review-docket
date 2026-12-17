@@ -657,6 +657,54 @@ def test_a_reading_that_agrees_with_confident_rules_changes_nothing():
     assert apply_verdict(theirs, Reading("author", "high")) is theirs
 
 
+def nudged_reviewer():
+    """As openedx/openedx-authz#704 stood: Bob approved with nits, Alice answered and asked him again, and you,
+    who only watch it, asked Bob to merge. The rules take your comment for feedback to the author."""
+    return status_of(
+        asked("bob", day(8)),
+        ev("review", "bob", day(8, 22), state="APPROVED", body="Approving, with a couple of nits"),
+        ev("force_pushed", "alice", day(10, 7)),
+        asked("bob", day(10, 8)),
+        ev("comment", ME, day(11, 10), body="@bob: If this is good to merge, could you please do so?"),
+        row=watched(review_decision="APPROVED"), reviews={"bob": Review("APPROVED", day(8, 22))},
+        requests=[("bob", "user")],
+    )
+
+
+def test_a_reading_in_the_same_lane_names_who_it_waits_on_when_the_rules_name_someone_else():
+    rules = nudged_reviewer()
+    assert (rules.lane, rules.role, rules.waiting_on) == ("their_turn", "watching", ("alice",))
+    assert rules.reason == "Waiting on @alice since @me commented 2 hours ago."
+    read = apply_verdict(rules, Reading("reviewers", "medium", "Bob approved, and you asked him to merge.", "@bob to merge"))
+    assert (read.lane, read.read, read.waiting_on) == ("their_turn", "noted", ("@bob to merge",))
+    assert (read.reason, read.rules_reason) == ("Bob approved, and you asked him to merge.", rules.reason)
+
+
+def test_a_reading_in_the_same_lane_keeps_the_rules_when_it_names_anyone_they_wait_on():
+    # As openedx/openedx-authz#705 stood: the rules wait on three reviewers, the reading on one of them.
+    three = status_of(
+        asked("bob", day(9, 13)), ev("review", "bob", day(10, 22), state="COMMENTED", body="A few thoughts"),
+        ev("force_pushed", "alice", day(11, 9)), asked("bob", day(11, 9)),
+        row=watched(), requests=[("carol", "user"), ("dave", "user"), ("bob", "user")],
+    )
+    assert apply_verdict(three, Reading("reviewers", "medium", "Bob still has to look again.", "@Bob")) is three
+    theirs = waiting_on_author()
+    assert apply_verdict(theirs, Reading("author", "high", "Alice has not pushed yet.", "@alice and @bob's nits")) is theirs
+    # A reading that names nobody has no one to put in the rules' place.
+    rules = nudged_reviewer()
+    assert apply_verdict(rules, Reading("reviewers", "high", "The reviewers have the next move.", "the reviewers")) is rules
+    # In Your turn the one waited on is you, whatever name the reading gives you.
+    mine = status_of(ev("review", "bob", day(9), state="CHANGES_REQUESTED", body="Please fix"),
+                     row=row(author=ME, viewer_is_author=1), reviews={"bob": Review("CHANGES_REQUESTED", day(9))})
+    assert apply_verdict(mine, Reading("author", "high", "Bob asked for changes.", "@me")) is mine
+
+
+def test_a_masked_reading_in_the_same_lane_gives_only_the_names():
+    read = apply_verdict(nudged_reviewer(), Reading("reviewers", "medium", "Bob approved; merge it.", "@bob to merge"), hide_words=True)
+    assert (read.lane, read.read) == ("their_turn", "noted")
+    assert read.reason == "Claude reads it as waiting on @bob. Its reasons are hidden while masked."
+
+
 def test_low_confidence_and_unclear_readings_are_ignored():
     theirs = waiting_on_author()
     assert apply_verdict(theirs, Reading("you", "low")) is theirs

@@ -373,6 +373,9 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
       you and the reading is at least as sure of that as the rules were of where it
       stood. Quiet but waiting on you is the one kind of stalled that should not stay
       out of sight. Otherwise the reading only explains what it has been waiting on.
+    - A reading that puts it where the rules did changes nothing, unless it waits on
+      other people entirely. Then the row names them, in the reading's words, and keeps
+      the rules' lane.
 
     `verdict` is an ai.Verdict. `hide_words` keeps Claude's own sentence off the page,
     for a sensitive pull request whose names are masked.
@@ -436,6 +439,16 @@ def apply_verdict(status: Status, verdict, *, hide_words: bool = False) -> Statu
     if target == lane:
         if status.confidence == "low":
             return replace(status, reason=words, confidence=verdict.confidence, read="settled", rules_reason=status.reason)
+        named = _people(HANDLE.findall(verdict.waiting_on or ""))
+        if named and "you" not in status.waiting_on and not named & _people(status.waiting_on):
+            # The same lane, but waiting on someone else: the author's turn and the reviewers' share Their turn
+            # when you only watch. Naming who is up hides nothing from you, so the reading needs no more surety.
+            if hide_words:
+                names = _names([name.lstrip("@") for name in blockers_in(verdict.waiting_on, names_only=True)])
+                words = f"Claude reads it as waiting on {names}. Its reasons are hidden while masked."
+            return replace(
+                status, reason=words, waiting_on=(verdict.waiting_on,), read="noted", rules_reason=status.reason,
+            )
         return status
     if lane == "ready":
         out = out_of_ready(verdict)
@@ -924,6 +937,11 @@ def _names(names, *, at: bool = True) -> str:
     if len(shown) <= 2:
         return " and ".join(shown)
     return f"{', '.join(shown[:2])}, and {len(shown) - 2} more"
+
+
+def _people(names) -> set[str]:
+    """Logins and team names as one spelling, with no @ and in lower case, to tell whether two lists share anyone."""
+    return {name.lstrip("@").lower() for name in names}
 
 
 def _times(count: int) -> str:
