@@ -40,7 +40,7 @@ from collections import deque
 from pathlib import Path
 
 from . import claude
-from .holder import END, EXIT, HELLO, INPUT, OUTPUT, PROTOCOL, SIZE, Frames, frame
+from .holder import END, EXIT, HELLO, INPUT, OUTPUT, PROTOCOL, SIZE, Frames, Modes, frame
 from .sessions import SessionError, SessionManager
 
 KEPT_OUTPUT = 1_000_000      # bytes of output kept, to redraw a page that comes to a terminal late
@@ -227,6 +227,11 @@ class Terminal:
         self._hands = threading.Lock()        # sending to the holder
         self._kept: deque[bytes] = deque([backlog]) if backlog else deque()
         self._kept_size = len(backlog)
+        # The modes the command has set, said again first once the start of what is kept is gone: see holder.Modes.
+        # What a holder kept may have lost its start already, and says them again itself.
+        self._modes = Modes()
+        self._modes.take(backlog)
+        self._trimmed = False
         self._watchers: list = []
         self._on_exit = on_exit
         self._ended = False
@@ -273,10 +278,12 @@ class Terminal:
 
     def _printed(self, data: bytes) -> None:
         with self._state:
+            self._modes.take(data)
             self._kept.append(data)
             self._kept_size += len(data)
             while self._kept_size > KEPT_OUTPUT and len(self._kept) > 1:
                 self._kept_size -= len(self._kept.popleft())
+                self._trimmed = True
             watchers = list(self._watchers)
         for tell in watchers:
             tell(data)
@@ -291,7 +298,8 @@ class Terminal:
         with self._state:
             if not self._ended:
                 self._watchers.append(tell)
-            return b"".join(self._kept), not self._ended
+            kept = (self._modes.said() if self._trimmed else b"") + b"".join(self._kept)
+            return kept, not self._ended
 
     def unwatch(self, tell) -> None:
         with self._state:

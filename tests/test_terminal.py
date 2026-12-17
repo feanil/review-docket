@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from review_docket import terminal as terminals
-from review_docket.holder import PROTOCOL
+from review_docket.holder import PROTOCOL, Modes
 from review_docket.sessions import SessionError
 from review_docket.terminal import (
     TerminalManager,
@@ -239,6 +239,45 @@ def test_only_so_much_output_is_kept(holders, tmp_path, monkeypatch):
     assert backlog.rstrip().endswith(b"the-end") and b"line-0-" not in backlog
     assert len(backlog) < 2000 + terminals.READ_SIZE              # the latest of it, give or take one read
     assert b"line-0-" in page.heard                               # whoever was watching saw it all
+
+
+def test_the_modes_a_command_sets_are_said_again_as_they_stand_however_its_output_comes():
+    """Bracketed paste, focus reports, being told of light and dark: the last word on each, in the order first set."""
+    stream = b"hi\x1b[?2004h\x1b[?1004;2031hmore\x1b[?1004l\x1b[?25l text \x1b[?25h\x1b[2J"
+    for at in range(len(stream) + 1):                             # cut in two anywhere, even inside a sequence
+        modes = Modes()
+        modes.take(stream[:at])
+        modes.take(stream[at:])
+        assert modes.said() == b"\x1b[?2004h\x1b[?1004l\x1b[?2031h\x1b[?25h", at
+    assert Modes().said() == b""
+
+
+def test_a_page_that_comes_late_is_told_the_modes_whose_setting_is_no_longer_kept(holders, tmp_path, monkeypatch):
+    """Claude Code sets its modes as it starts. Once that much output has gone by, what is kept no longer has them,
+    and a page that came then would paste without bracketing, and never tell Claude Code the desktop went dark."""
+    monkeypatch.setattr(terminals, "KEPT_OUTPUT", 2000)          # the holder's as well: the app starts it so
+    script = (
+        r"printf '\033[?2004h\033[?2031h\033[?1004h'; i=0; while [ $i -lt 400 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxx; "
+        r"i=$((i+1)); done; printf '\033[?1004l'; echo the-end; read -r wait"
+    )
+    terminal = start(holders, tmp_path, script=script)
+    page = Listener()
+    page.watch(terminal)
+    assert page.has(b"the-end")
+    told = b"\x1b[?2004h\x1b[?2031h\x1b[?1004l"
+    late, alive = terminal.watch(Listener())                     # what the app kept
+    assert alive and late.startswith(told) and b"line-0-" not in late and late.rstrip().endswith(b"the-end")
+    again = attach(socket_path(holders, "a-session"), "a-session")   # and what the holder kept, as after a restart
+    assert again is not None
+    late, _ = again.watch(Listener())
+    assert late.startswith(told) and b"line-0-" not in late
+    # Nothing is said again while the start is still there to be sent.
+    short = start(holders, tmp_path, script=r"printf '\033[?2004h'; echo short; read -r wait", session_id="short")
+    assert wait_for(lambda: b"short" in short.watch(Listener())[0])
+    kept, _ = short.watch(Listener())
+    assert kept.startswith(b"\x1b[?2004h") and kept.count(b"\x1b[?2004h") == 1
+    for each in (terminal, again, short):
+        each.end(patience=0.3)
 
 
 def test_ending_insists_when_asking_is_ignored(holders, tmp_path):

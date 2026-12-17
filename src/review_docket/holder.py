@@ -33,6 +33,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import selectors
 import signal
 import socket
@@ -100,6 +101,38 @@ class Frames:
         return frames
 
 
+# A private mode set or reset (DECSET, DECRST): bracketed paste, focus reports, being told when the desktop goes from
+# light to dark, and the like. Their numbers, then h for set or l for reset.
+PRIVATE_MODES = re.compile(rb"\x1b\[\?([0-9;]{1,40})([hl])")
+
+
+class Modes:
+    """The terminal modes a command has set and reset, as its output says: the last word on each.
+
+    A command sets them as it starts, and what is kept of its output for whoever comes late is only the latest
+    of it. Once the start has been dropped, the kept output says them again first (see `said`), so that a page
+    that comes late is in the modes the command thinks its terminal is in: one that sends a paste as a paste,
+    says when it has the keyboard, and tells Claude Code when the desktop goes from light to dark.
+    """
+
+    def __init__(self) -> None:
+        self._last: dict[int, bytes] = {}
+        self._tail = b""            # the end of the last piece, for a sequence cut in two between pieces
+
+    def take(self, data: bytes) -> None:
+        """Note what a piece of output sets and resets."""
+        seen = self._tail + data
+        for match in PRIVATE_MODES.finditer(seen):
+            for number in match.group(1).split(b";"):
+                if number.isdigit():
+                    self._last[int(number)] = match.group(2)
+        self._tail = seen[-48:]
+
+    def said(self) -> bytes:
+        """The modes as they stand now, said as the command said them."""
+        return b"".join(b"\x1b[?%d%s" % (number, how) for number, how in self._last.items())
+
+
 def set_size(master: int, cols: int, rows: int) -> None:
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
@@ -145,6 +178,8 @@ class Holder:
         self.kept_output = kept_output
         self.kept: deque[bytes] = deque()
         self.kept_size = 0
+        self.modes = Modes()                   # what the command has set, said again once its start is no longer kept
+        self.trimmed = False
         self.connections: dict[int, Connection] = {}
         self.to_command = bytearray()          # typed, and not yet taken by the command
         self.ending: list[tuple[float, int]] = []   # when to send which signal, once asked to end
@@ -233,10 +268,12 @@ class Holder:
         return True
 
     def _printed(self, data: bytes) -> None:
+        self.modes.take(data)
         self.kept.append(data)
         self.kept_size += len(data)
         while self.kept_size > self.kept_output and len(self.kept) > 1:
             self.kept_size -= len(self.kept.popleft())
+            self.trimmed = True
         self._send_all(frame(OUTPUT, data))
 
     def _type(self) -> None:
@@ -305,7 +342,8 @@ class Holder:
             "child": self.process.pid, "size": list(self.size),
         }
         self.selector.register(sock, selectors.EVENT_READ, self._from_app)
-        self._send(connection, frame(HELLO, json.dumps(hello).encode()) + frame(OUTPUT, b"".join(self.kept)))
+        kept = (self.modes.said() if self.trimmed else b"") + b"".join(self.kept)
+        self._send(connection, frame(HELLO, json.dumps(hello).encode()) + frame(OUTPUT, kept))
         return False
 
     def _from_app(self, sock, mask) -> bool:
