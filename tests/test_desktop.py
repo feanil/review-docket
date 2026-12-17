@@ -2143,7 +2143,9 @@ def test_only_a_mac_has_a_menu_bar_and_its_items_are_the_windows_own_commands(qt
 
         # Settings is moved to the app's menu on a Mac, as About is; here, with no Mac's menu bar, it stays put.
         assert items("File") == ["Open Location…", "Open in Browser", "Close Pull Request", "Settings…"]
-        assert items("Edit") == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find…"]
+        assert items("Edit") == [
+            "Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Find…", "Find Next", "Find Previous", "Use Selection for Find",
+        ]
         assert items("View") == ["Hide List", "Reload Page", "Actual Size", "Zoom In", "Zoom Out"]
         assert items("Go") == ["Back", "Forward", "Home"]
         assert items("Window") == ["Minimize", "Zoom"]
@@ -2421,6 +2423,95 @@ def test_on_a_mac_a_hairline_parts_the_strip_from_the_page_and_the_loading_line_
         assert (line.x(), line.y(), line.width(), line.height()) == (page.x(), page.y() - 1, page.width(), 2)
         panels = window.dock_manager.styleSheet().split(desktop.OWN_STYLE)[-1]
         assert f"ads--CDockWidget {{ background: {qt.palette().color(qt.palette().ColorRole.Window).name()};" in panels
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_on_a_mac_the_strip_is_safaris_size_and_its_address_leaves_out_https_until_you_are_in_it(qt, tmp_path, monkeypatch):
+    from PySide6.QtGui import QIcon
+
+    from review_docket import desktop
+
+    linux = a_window(tmp_path / "linux")
+    try:
+        linux.show()
+        linux.show_row("PR1")
+        qt.processEvents()
+        assert linux.bar.iconSize().width() == 20 and "min-height: 26px" in linux.address.styleSheet()
+        linux.address.show_address("https://github.com/openedx/openedx-core/pull/1")
+        assert linux.address.text() == "https://github.com/openedx/openedx-core/pull/1"
+        assert linux.outside.icon().isNull()                                 # its words, as before
+    finally:
+        linux.close()
+        linux.release()
+
+    monkeypatch.setattr(desktop, "MAC", True)
+    window = a_window(tmp_path / "mac")
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")
+        qt.processEvents()
+        assert window.bar.iconSize().width() == 16 and "min-height: 24px" in window.address.styleSheet()
+        address = window.address
+        whole = "https://github.com/openedx/openedx-core/pull/1"
+        window.list.setFocus()
+        qt.processEvents()
+        address.show_address(whole)
+        assert address.text() == "github.com/openedx/openedx-core/pull/1" and address.toolTip() == whole
+        window.edit_address()                                                # ⌘L: the whole of it, picked out to type over
+        qt.processEvents()
+        assert address.hasFocus() and address.text() == whole and address.selectedText() == whole
+        window.list.setFocus()
+        qt.processEvents()
+        assert address.text() == "github.com/openedx/openedx-core/pull/1"
+        # Open in Browser is a picture where Qt has a Mac's, and its words otherwise: in its tooltip and the File menu.
+        expected = not QIcon.fromTheme(desktop.SYMBOLS["outside"]).isNull()
+        assert (not window.outside.icon().isNull()) == expected and window.outside.text() == "Open in Browser"
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
+def test_on_a_mac_command_g_finds_again_and_command_e_looks_for_what_is_picked_out(on_a_mac, tmp_path):
+    qt = on_a_mac
+    window = a_window(tmp_path)
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_row("PR1")
+        pane = window.panes["github:PR1"]
+        assert wait_for(lambda: pane.focusProxy() is not None)
+        pane.setFocus()
+        qt.processEvents()
+        keys = {action.text(): [key.toString() for key in action.shortcuts()] for action in window._finding_again}
+        assert keys == {"Find Next": ["Ctrl+G"], "Find Previous": ["Ctrl+Shift+G"], "Use Selection for Find": ["Ctrl+E"]}
+        assert all(action.shortcuts() for action in window._finding_again)            # the GitHub panel has the keyboard
+        window.list.setFocus()
+        qt.processEvents()
+        assert not any(action.shortcuts() for action in window._finding_again)        # as Find's, only there
+
+        finder = window.finder
+        found = []
+        finder.find = lambda backward=False: found.append(backward)
+        window.find_again()                                   # nothing looked for yet: the box opens, to type in
+        assert not finder.isHidden() and finder.view is pane and found == []
+        finder.field.setText("words")
+        found.clear()
+        window.find_again()
+        window.find_again(backward=True)
+        assert found == [False, True]
+        finder.close_find()
+        found.clear()
+        window.find_again()                                   # closed: it opens again, and looks for its words afresh
+        assert not finder.isHidden() and found == [False]
+
+        pane.selectedText = lambda: "  picked out  "
+        window.use_selection_for_find()
+        assert finder.field.text() == "picked out"
     finally:
         window.close()
         window.release()

@@ -215,6 +215,12 @@ on Linux; see [Setup](../README.md#setup).)
   `review-docket launcher` makes (see [In your list of applications](#the-desktop-window)
   above): its name and icon are in the Dock and the app switcher. Started from a terminal,
   those say "python", though the menu bar still says Review Docket.
+- **Finding is a Mac's.** In the GitHub panel, ⌘G and ⇧⌘G go to the next match and the one
+  before, opening the find box again with its words if it was closed, and ⌘E looks for what
+  you picked out on the page.
+- **The GitHub panel's strip is Safari's.** Its address leaves out `https://` until you click
+  in it or press ⌘L, Open in Browser is a picture with the words in its tooltip, and a page
+  loading is a line in your accent colour along the hairline under the strip.
 - **It looks like a Mac app.** The title bar has the colour of the list's top bar, so the
   two read as one band; the buttons over GitHub are the Mac's own symbols; the dividers
   between the list and the panels are lines; and a place's tabs are drawn as Safari's, sharing

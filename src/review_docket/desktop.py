@@ -162,6 +162,9 @@ MAC_KEYS = {
     "select all": ("Ctrl+A",),
     "minimize": ("Ctrl+M",),
     "settings": ("Ctrl+,",),
+    "find next": ("Ctrl+G",),
+    "find previous": ("Ctrl+Shift+G",),
+    "use selection": ("Ctrl+E",),
 }
 # The Edit menu's commands on a Mac: each one's name there, a box's method for it, and a page's action.
 EDITS = {
@@ -184,6 +187,13 @@ SYMBOLS = {
     "previous": "chevron.up",
     "next": "chevron.down",
     "closer": "xmark",
+    "outside": "arrow.up.forward.app",
+}
+# The GitHub strip's sizes: the pictures on its buttons, the padding round them, the height of the address inside its
+# ring, and how round both are. Chrome's on Linux; on a Mac, Safari's smaller pictures, in a box 28 high.
+STRIP_SIZES = {
+    "linux": {"icon": 20, "padding": 5, "field": 26, "round": 15},
+    "mac": {"icon": 16, "padding": 6, "field": 24, "round": 14},
 }
 # What a page "goes" to when it wants something of this window; see DocketWindow.answer.
 SHELL = "/shell/"
@@ -631,11 +641,19 @@ class AddressBox(QLineEdit):
         self._put_back()
 
     def _put_back(self) -> None:
-        self.setText(self._page_address)       # which also has it count as not typed in
+        self.setText(self._shown())            # which also has it count as not typed in
         self.setCursorPosition(0)              # show the start of a long address, not its tail
         self.setToolTip(self._page_address)
 
+    def _shown(self) -> str:
+        """The address as the box says it: on a Mac while you are not in it, as Safari does, without https://."""
+        if MAC and not self.hasFocus() and self._page_address.startswith("https://"):
+            return self._page_address.removeprefix("https://")
+        return self._page_address
+
     def focusInEvent(self, event) -> None:  # noqa: N802 (Qt's naming)
+        if MAC and self.text() != self._page_address and not self.isModified():
+            self.setText(self._page_address)   # the whole of it, to edit and to copy: see _shown
         super().focusInEvent(event)            # which picks it all out for the Tab key, or a key such as Ctrl+L
         self._pick_all = event.reason() == Qt.FocusReason.MouseFocusReason
 
@@ -2661,7 +2679,7 @@ class DocketWindow(QMainWindow):
         """
         bar = self.bar = QToolBar()
         bar.setMovable(False)
-        bar.setIconSize(QSize(20, 20))            # Chrome's size; the buttons' pictures are drawn in _style_browsing
+        bar.setIconSize(QSize(20, 20))            # Chrome's size, or Safari's on a Mac: see _style_browsing
         self._keys: list[tuple[QAction, list[QKeySequence]]] = []
 
         def action(text: str, tip: str, run, command: str | None = None, *, button: bool = True) -> QAction:
@@ -2698,6 +2716,7 @@ class DocketWindow(QMainWindow):
         self.find_action = action("Find", "Find in this page", self.open_find, "find", button=False)
         self.address_action = action("Address", "Type an address to go to", self.edit_address, "address", button=False)
         self._panel_keys = (self.find_action, self.address_action)
+        self._finding_again: tuple[QAction, ...] = ()       # a Mac's Find Next and the rest: see _mac_menus
 
         # A line under the strip that fills as the GitHub pane loads. It keeps its place when idle,
         # so nothing below it jumps.
@@ -2753,20 +2772,34 @@ class DocketWindow(QMainWindow):
             f"QToolButton:hover:enabled {{ background: rgba({tint}, 0.09); }}"
             f"QToolButton:pressed:enabled {{ background: rgba({tint}, 0.16); }}"
         )
+        # Chrome's sizes, or on a Mac Safari's: smaller pictures, in a strip a little less tall. See STRIP_SIZES.
+        size = STRIP_SIZES["mac" if MAC else "linux"]
+        round_ = size["round"]
+        self.bar.setIconSize(QSize(size["icon"], size["icon"]))
         self.address.setStyleSheet(
-            "QLineEdit { border: 2px solid transparent; border-radius: 15px; padding: 0 10px; min-height: 26px;"
+            f"QLineEdit {{ border: 2px solid transparent; border-radius: {round_}px; padding: 0 10px; min-height: {size['field']}px;"
             f" margin: 0 4px 0 6px; background: rgba({tint}, 0.06); }}"
             f"QLineEdit:focus {{ border-color: {self._highlight}; background: palette(base); }}"
             "QLineEdit:read-only { background: transparent; }"           # nothing in the panel to send anywhere
         )
         self.finder.restyle(words)
-        circle = "QToolButton { border: 0; border-radius: 15px; padding: 5px; margin: 0 1px; background: transparent; }"
+        circle = (
+            f"QToolButton {{ border: 0; border-radius: {round_}px; padding: {size['padding']}px; margin: 0 1px;"
+            " background: transparent; }"
+        )
         for name, icon in _symbols(_browsing(words)).items():
             action = getattr(self, name)
             action.setIcon(icon)
             self.bar.widgetForAction(action).setStyleSheet(circle + under_pointer)
+        # On a Mac, a picture of a page going out to another app, as a Mac's toolbars have pictures, not words:
+        # the words are its tooltip, and its item in the File menu. Elsewhere, or with no such picture, the words.
+        outside = QIcon.fromTheme(SYMBOLS["outside"]) if MAC else QIcon()
+        if not outside.isNull():
+            self.outside.setIcon(outside)
+            self.bar.widgetForAction(self.outside).setStyleSheet(circle + under_pointer)
+            return
         pill = (
-            "QToolButton { border: 0; border-radius: 15px; padding: 5px 12px; min-height: 20px;"
+            f"QToolButton {{ border: 0; border-radius: {round_}px; padding: {size['padding']}px 12px; min-height: 20px;"
             " margin: 0 4px 0 1px; background: transparent; }"
             f"QToolButton:enabled {{ background: rgba({tint}, 0.05); }}"
         )
@@ -2782,6 +2815,8 @@ class DocketWindow(QMainWindow):
         self.home.setEnabled(browsing and bool(view.property("home")))
         self.outside.setEnabled(browsing)
         self.find_action.setEnabled(browsing)
+        for made in self._finding_again:
+            made.setEnabled(browsing)
         self.address_action.setEnabled(browsing)
         self.close_action.setEnabled(self.current is not None)
         url = view.url() if browsing else QUrl()
@@ -2868,6 +2903,25 @@ class DocketWindow(QMainWindow):
         if view is not None:
             self.finder.open_on(view)
 
+    def find_again(self, backward: bool = False) -> None:
+        """Go to the next match in the GitHub panel's page of what was last looked for, or the one before: ⌘G and ⇧⌘G
+        on a Mac. With the find box closed, it opens again, and finds its words on the page from the top. With nothing
+        looked for yet, it opens, to type in."""
+        view = self.github_view()
+        if view is None:
+            return
+        if not self.finder.field.text() or self.finder.view is not view or self.finder.isHidden():
+            self.finder.open_on(view)
+        else:
+            self.finder.find(backward=backward)
+
+    def use_selection_for_find(self) -> None:
+        """Look for the words picked out in the GitHub panel's page, as ⌘E does on a Mac: ⌘G then goes to the next."""
+        view = self.github_view()
+        picked = view.selectedText().strip() if view is not None else ""
+        if picked:
+            self.finder.field.setText(picked)          # found as it is typed there, if the box is open on this page
+
     def _github_pane_changed(self) -> None:
         """Close the find box once the pane it finds in is no longer the one in the GitHub panel."""
         if self.finder.view is not None and self.finder.view is not self.github_view():
@@ -2918,6 +2972,16 @@ class DocketWindow(QMainWindow):
             edit.addAction(self.edits[how])
         edit.addSeparator()
         edit.addAction(self.find_action)
+        # A Mac's keys for finding again: the GitHub panel's, as Find is, only while the keyboard is in it.
+        self._finding_again = (
+            self._command("Find Next", lambda: self.find_again(), "find next"),
+            self._command("Find Previous", lambda: self.find_again(backward=True), "find previous"),
+            self._command("Use Selection for Find", self.use_selection_for_find, "use selection"),
+        )
+        for made in self._finding_again:
+            self._keys.append((made, made.shortcuts()))
+            edit.addAction(made)
+        self._panel_keys = (*self._panel_keys, *self._finding_again)
 
         view = bar.addMenu("View")
         view.addAction(self.list_key)
