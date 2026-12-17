@@ -3927,7 +3927,7 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
 
 @needs_qt
 def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_no_way_to_turn_panels_off(qt, tmp_path):
-    from PySide6.QtWidgets import QToolButton
+    from PySide6.QtWidgets import QFrame, QToolButton
 
     window = a_window(tmp_path)
     try:
@@ -3938,7 +3938,27 @@ def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_no_way
         # Those two are the strip's only buttons: there is no menu of panels to turn on and off.
         assert window.strip.findChildren(QToolButton) == [window.list_toggle, window.reset_tabs]
         assert not hasattr(window, "toggle") and not hasattr(window, "panels_button")
+        # Nor any line between the list's button and the words.
+        assert not [frame for frame in window.strip.findChildren(QFrame) if frame.frameShape() == QFrame.Shape.VLine]
     finally:
+        window.release()
+
+
+@needs_qt
+def test_the_lists_button_is_drawn_as_the_reset_is_with_nothing_behind_it_for_being_on(qt, tmp_path):
+    window = a_shown_window(qt, tmp_path)
+    try:
+        window.show_row("PR1")
+        qt.processEvents()
+        button = window.list_toggle
+        # A square behind it only under the pointer, or pressed, as behind the reset.
+        assert button.styleSheet() == window.reset_tabs.styleSheet() and ":checked" not in button.styleSheet()
+        on = button.grab().toImage()
+        window.list_key.trigger()
+        qt.processEvents()
+        assert not button.isChecked() and button.grab().toImage() == on
+    finally:
+        window.close()
         window.release()
 
 

@@ -2112,10 +2112,11 @@ class DocketWindow(QMainWindow):
 
     def _style_strip(self) -> None:
         """The strip is the colour of the list's page, with its words' colour and the line under it that its
-        top bar has, so the two read as one band across the window, whatever the desktop's own colours. The
-        list's button is a picture in a rounded square, filled in while the list is on show, and the button
-        that resets the tabs is one too. The times are a step quieter than the words before them, as on
-        the row."""
+        top bar has, so the two read as one band across the window, whatever the desktop's own colours. Its
+        two buttons are pictures on the strip itself, as the list's bar's are on the bar, with a rounded square
+        behind one only while the pointer is on it, and a darker one while it is pressed. The list's button is
+        a switch, but one that needs no look of its own for being on: whether the list is on show is there to
+        see beside it. The times are a step quieter than the words before them, as on the row."""
         bar = self._list_bar
         around = bar["background"] if bar else QApplication.palette().color(QPalette.ColorRole.Window)
         words = bar["ink"] if bar and bar["ink"] else QApplication.palette().color(QPalette.ColorRole.WindowText)
@@ -2124,17 +2125,14 @@ class DocketWindow(QMainWindow):
             f"#strip {{ background: {bar['background'].name()}; border-bottom: 1px solid {bar['rule'].name()}; }}" if bar else ""
         )
         on, over = (around.lighter(170), around.lighter(135)) if dark else (around.darker(115), around.darker(106))
-        self.list_toggle.setStyleSheet(
-            "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
-            f"QToolButton:checked {{ background: {on.name()}; }}"
-            f"QToolButton:hover:!checked {{ background: {over.name()}; }}"
-        )
-        self.list_toggle.setIcon(_symbols({"list": _sidebar(words)})["list"])
-        self.reset_tabs.setStyleSheet(
+        button = (
             "QToolButton { padding: 4px 6px; margin: 3px 2px; border: 0; border-radius: 4px; background: transparent; }"
             f"QToolButton:hover {{ background: {over.name()}; }}"
             f"QToolButton:pressed {{ background: {on.name()}; }}"
         )
+        self.list_toggle.setStyleSheet(button)
+        self.list_toggle.setIcon(_symbols({"list": _sidebar(words)})["list"])
+        self.reset_tabs.setStyleSheet(button)
         self.reset_tabs.setIcon(_tabs_reset(words))
         self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
@@ -2474,7 +2472,8 @@ class DocketWindow(QMainWindow):
 
         # The list's own button: a picture of a window with its side pane, the way a sidebar is shown and
         # hidden elsewhere on the desktop, with F9, GNOME's key for it (⌃⌘S on a Mac, Finder's). It is for the whole
-        # window, not one pull request, and so it stands apart from the rest. The keyboard stays where it was when it is used.
+        # window, not one pull request, and so it is at the very start of the strip, ahead of everything about the pull
+        # request on show. The keyboard stays where it was when it is used.
         self.list_toggle = QToolButton()
         self.list_toggle.setCheckable(True)
         self.list_toggle.setChecked(True)
@@ -2485,12 +2484,6 @@ class DocketWindow(QMainWindow):
         self.list_toggle.toggled.connect(self.toggle_list)
         row.addWidget(self.list_toggle)
         self.list_key = self._command("Hide List", self.list_toggle.click, "list")
-
-        rule = QFrame()
-        rule.setFrameShape(QFrame.Shape.VLine)
-        rule.setFrameShadow(QFrame.Shadow.Sunken)
-        row.addSpacing(6)
-        row.addWidget(rule)
         row.addSpacing(10)
 
         # Where the pull request on show stands, in bold, then how long it has waited and since anyone acted, in
