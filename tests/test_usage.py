@@ -1,7 +1,10 @@
 """The Claude usage meter: reading Claude Code's figures, checking for fresh ones, and saying them."""
 
 import json
+import os
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -322,6 +325,75 @@ def test_a_missing_claude_command_is_explained(tmp_path):
     keeper = UsageKeeper(config, clock=Clock())
     keeper.check()
     assert "Is Claude Code installed?" in keeper.error
+
+
+# ---------------------------------------------------------------- naming
+
+
+def review_log(config, name, text, age):
+    """A first pass's log in the app's session logs, last written `age` seconds before NOW."""
+    logs = config.session_logs_dir
+    logs.mkdir(parents=True, exist_ok=True)
+    path = logs / f"{name}.jsonl"
+    path.write_text(text, encoding="utf-8")
+    stamp = NOW.timestamp() - age
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def test_a_limit_with_no_name_is_named_from_the_newest_review_that_claimed_it(config):
+    keeper = keeper_with(config)
+    keeper.note(figures(), model="claude-haiku-5-5", at=NOW.timestamp())        # a check: Haiku claims no limit
+    review_log(config, "broken", "not json\n{", age=30)
+    review_log(config, "opus", stream(figures(), model="claude-opus-5-5"), age=60)          # claimed none either
+    review_log(config, "fable", stream(figures(claimed=True), model="claude-fable-5-2"), age=HOUR)
+    review_log(config, "older", stream(figures(claimed=True), model="claude-sonnet-5-5"), age=2 * HOUR)
+    assert build_view(keeper, zone=timezone.utc).limits[2].label == "Week, one model"
+    keeper.learn_names()
+    assert keeper.names == {"264d05e766ec": "Fable"}                            # the newest claim, and only it
+    assert build_view(keeper, zone=timezone.utc).limits[2].label == "Week, Fable"
+    assert UsageKeeper(config, on=True, clock=Clock()).names == {"264d05e766ec": "Fable"}   # kept for the next start
+
+
+def test_once_every_limit_has_a_name_the_logs_are_left_alone(config, monkeypatch):
+    keeper = keeper_with(config)
+    keeper.note(figures(claimed=True), model="claude-fable-5-2", at=NOW.timestamp())
+    review_log(config, "newer", stream(figures(claimed=True), model="claude-sonnet-5-5"), age=0)
+    started = []
+    monkeypatch.setattr(threading, "Thread", lambda **kwargs: started.append(kwargs))
+    keeper.learn_names_soon()
+    keeper.learn_names()
+    assert started == [] and keeper.names == {"264d05e766ec": "Fable"}
+
+
+def test_with_no_figures_yet_any_name_in_the_logs_is_kept_for_the_first_ones(config):
+    keeper = keeper_with(config)
+    review_log(config, "fable", stream(figures(claimed=True), model="claude-fable-5-2"), age=HOUR)
+    keeper.learn_names()
+    keeper.note(figures(), model="claude-haiku-5-5", at=NOW.timestamp())
+    assert build_view(keeper, zone=timezone.utc).limits[2].label == "Week, Fable"
+
+
+def test_the_app_starts_without_waiting_for_the_logs_to_be_looked_through(config):
+    keeper = keeper_with(config)
+    keeper.note(figures(), model="claude-haiku-5-5", at=NOW.timestamp())
+    review_log(config, "fable", stream(figures(claimed=True), model="claude-fable-5-2"), age=HOUR)
+    release = threading.Event()
+    learn = keeper.learn_names
+
+    def slow():
+        release.wait(5)
+        learn()
+
+    keeper.learn_names = slow
+    client, _ = site(config, keeper)
+    with client:                                     # the app's start, which sets the search going
+        assert "Week, one model" in client.get("/usage").text
+        release.set()
+        deadline = time.monotonic() + 5
+        while not keeper.names and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert "Week, Fable" in client.get("/usage").text
 
 
 # ------------------------------------------------------------------- page

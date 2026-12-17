@@ -15,8 +15,10 @@ figures, which are in `usage.py`.
   `rate_limit_info` gives the 5-hour and weekly windows under `unifiedWindows`, each with
   `utilization` from 0 to 1 and `resetsAt`; each model's own weekly limit under
   `usageScopes`, by an id, as `claimed` when the run's model counts against it and under
-  `others` when not; and `overageStatus` and `isUsingOverage` for extra usage. The meter on
-  the top bar takes them from first passes, and from a check: `claude -p --safe-mode
+  `others` when not; and `overageStatus` and `isUsingOverage` for extra usage. A run's
+  model, from its `init` line, names the limit it claimed: at start, a limit with no name is
+  named from the newest first-pass log in `data_dir/session-logs` that claimed it. The meter on
+  the top bar takes the figures from first passes, and from a check: `claude -p --safe-mode
   --system-prompt ... --model haiku --output-format stream-json --verbose
   --no-session-persistence --tools ""`, with a one-word prompt on standard input. Checked
   against 2.1.351.

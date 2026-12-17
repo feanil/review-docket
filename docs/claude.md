@@ -617,7 +617,11 @@ and opening the dial makes a check.
 
 **A model's own limit is named by the runs that use it.** Claude Code gives that limit an
 id, not a model's name. A run on the model it belongs to, such as a first pass on Fable,
-gives the name. Until one has, the limit shows as "Week, one model".
+gives the name. When the app starts with a limit that has no name, it looks through the logs
+of earlier first passes, newest first, for one that used it. It does so in the background,
+so the app starts at once and the limit shows as "Week, one model" until a name is found.
+A name found is kept in `claude-usage.json`, and the logs are not looked through for it
+again.
 
 **Things to know**
 

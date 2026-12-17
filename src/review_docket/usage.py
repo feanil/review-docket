@@ -9,7 +9,9 @@ checked against Claude Code 2.1.351:
 - `usageScopes` holds the weekly limits of single models, such as Fable's: `claimed` is the one
   the run's own model counts against, if it has one, and `others` the rest, by an id that
   names no model. A run on a model with a limit of its own claims it, so the model's name
-  is learned from the runs whose model is known.
+  is learned from the runs whose model is known: as each first pass runs, and when the app
+  starts, from the logs of earlier ones, for a limit that has no name yet. A name learned is
+  kept, so the logs are looked through only until one is found.
 - `overageStatus` and `isUsingOverage` say whether extra usage is allowed, and in use.
 - Claude Code's own first warning comes at 75%: `surpassedThreshold` is 0.75 then.
 
@@ -34,6 +36,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
+from pathlib import Path
 
 from . import claude
 from .config import Config
@@ -43,6 +46,7 @@ NEAR = 0.75                # the meter turns amber here, where Claude Code first
 COOLDOWN = 60              # seconds: opening the meter again sooner than this shows the last check's figures
 STALE = 5 * 60             # seconds: after a sync, figures older than this are checked again
 CHECK_TIMEOUT = 60         # seconds a check may take
+NAMING_LOGS = 50           # the most review logs looked through, newest first, for the name of a model's limit
 CHECK_MODEL = "haiku"
 CHECK_PROMPT = "Reply with the single word OK."
 SCOPE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -178,6 +182,7 @@ class UsageKeeper:
         self.path = config.data_dir / FILE_NAME
         self.command = config.sessions.claude
         self.cwd = config.data_dir
+        self.logs = config.session_logs_dir
         self._run = run or self._run_claude
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
@@ -213,6 +218,53 @@ class UsageKeeper:
                 self.unlimited = False
             self._save()
         return newer
+
+    def learn_names(self) -> None:
+        """Name the model limits that have no name from the logs of earlier reviews, newest first.
+
+        Each first pass's log says the model it ran on and the limit it claimed, as the stream did
+        while it ran. Only a limit with no name is named: one already learned is newer or as new.
+        Finding a name for each limit shown ends the search, and with no figures yet any name found
+        is kept for the first ones.
+        """
+        wanted = self._unnamed()
+        if wanted is None:
+            return
+        logs = sorted(self.logs.glob("*.jsonl"), key=_modified, reverse=True)[:NAMING_LOGS]
+        found: dict[str, str] = {}
+        for path in logs:
+            if self._stopped:
+                return
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            info, model, _ = read_stream(text)
+            name = model_family(model)
+            parsed = parse_report(info, 0) if info is not None and name else None
+            claimed_id = parsed[1] if parsed else None
+            if claimed_id and claimed_id not in found:
+                found[claimed_id] = name
+                if wanted and wanted <= found.keys():
+                    break
+        with self._lock:
+            added = {key: value for key, value in found.items() if key not in self.names}
+            if added:
+                self.names.update(added)
+                self._save()
+
+    def learn_names_soon(self) -> None:
+        """learn_names, on a thread of its own, so that the app starts at once. Nothing while every limit has a name."""
+        if self.on and self._unnamed() is not None:
+            threading.Thread(target=self.learn_names, daemon=True, name="review-docket-usage-names").start()
+
+    def _unnamed(self) -> set[str] | None:
+        """The ids of the model limits shown with no name. Empty with no figures yet; None when there is nothing to find."""
+        report = self.report
+        if report is None:
+            return set()
+        ids = {limit.key.removeprefix("scope:") for limit in report.limits if limit.key.startswith("scope:")}
+        return (ids - self.names.keys()) or None
 
     def level(self, now: float | None = None) -> str | None:
         """How the closed meter looks: None with no figures, else 'ok', 'near' or 'at'."""
@@ -436,6 +488,13 @@ def build_view(keeper: UsageKeeper, now: float | None = None, zone: tzinfo | Non
         extra = None
     given = _clock_words(report.at, now, zone, span=False)
     return UsageView(level, label, tuple(shown), extra, given, _sentence(keeper.error), keeper.unlimited)
+
+
+def _modified(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _limit_label(limit: Limit, names: dict[str, str]) -> str:

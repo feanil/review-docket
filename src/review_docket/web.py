@@ -374,6 +374,7 @@ def create_app(
         if watch_sessions:
             sessions.start_watching()
         await run_in_threadpool(terminals.adopt)       # the terminals left running when the app last closed
+        usage.learn_names_soon()                       # on a thread: the meter says "one model" until it is done
         yield
         manager.stop()
         usage.stop()
