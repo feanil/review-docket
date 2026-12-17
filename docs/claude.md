@@ -286,11 +286,11 @@ as soon as Claude writes in it.
 - **The bar ends with what the session on show has cost, and its ⋯ menu.** The cost is
   "$1.84" as Claude Code reported it, or "~$2.10" where some of it is estimated; rest the
   pointer on it for how it was worked out. The menu opens with what is known of the session:
-  where it stands, how it was set up, its cost worked out, why it failed or its review was not
-  posted, and what Claude said at the end of its first pass. Under that are what you do with it
-  now and then: **Post as a pending review** (for a review that drafted one), **Move to desktop
-  app**, **End session**, and **Remove from this PR's list**. While a first pass runs, the bar
-  has **Stop** instead. A review that never began is shown in the panel too, to say why.
+  where it stands, how it was set up, when it started, its cost worked out, and why it failed
+  or its review was not posted. Under that are what you do with it now and then: **Post as a
+  pending review** (for a review that drafted one), **Move to desktop app**, **End session**,
+  and **Remove from this PR's list**. While a first pass runs, the bar has **Stop** instead. A
+  review that never began is shown in the panel too, to say why.
 - **Remove from this PR's list**, in the ⋯ menu, takes a session off that pull request's list only.
   Every other pull request it is on keeps it. Nothing that finds sessions brings it back to
   the one you took it off, neither GitHub naming it there nor `review-docket match`; connecting

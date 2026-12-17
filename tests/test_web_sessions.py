@@ -251,7 +251,9 @@ def test_the_session_menu_says_what_is_known_and_offers_what_can_be_done(site):
     world.write(session.id, said(input_tokens=10))
     world.manager.tick()
     running = session_menu(bar(client, "PR2", session.id))
-    assert "Claude started a first pass" in running and "Full review, with claude-opus-5-5 at high effort. Started 5m ago." in running
+    assert "Claude started a first pass" in running
+    # How it was set up, then when it started, on a line of its own.
+    assert '<p class="fine">Full review, with claude-opus-5-5 at high effort.</p>\n        <p class="fine">Started 5m ago.</p>' in running
     # While its first pass runs, the bar's own Stop is the only thing to do with it: the rest are hidden, as is the line for a refusal.
     assert running.count(" hidden>") == 3 and "hidden>Move to desktop app<" in running and "hidden>End session<" in running
     assert "data-remove" not in running and "data-post" not in running
@@ -259,7 +261,8 @@ def test_the_session_menu_says_what_is_known_and_offers_what_can_be_done(site):
     world.finish(session.id)
     html = bar(client, "PR2", session.id)
     finished = session_menu(html)
-    assert "What Claude said at the end of the first pass" in finished and "Draft is ready." in finished
+    assert "Claude finished a first pass" in finished
+    assert "Draft is ready." not in finished and "first pass</summary>" not in finished   # nor what it said at the end of it
     assert finished.count(" hidden>") == 1          # only the line that says why an action was refused, until one is
     assert ">Move to desktop app<" in finished and ">End session<" in finished
     assert f'data-remove="{session.id}"' in finished and ">Remove from this PR's list<" in finished
@@ -273,10 +276,10 @@ def test_what_claude_wrote_is_escaped(site):
     client, world = site
     client.post("/pr/PR2/session", headers=FETCH)
     session = only_session(world)
-    world.finish(session.id, result="Done. <script>alert(1)</script>")
+    world.finish(session.id, subtype="error_during_execution", is_error=True, result="It broke. <script>alert(1)</script>")
     html = bar(client, "PR2", session.id)
     assert "<script>alert(1)</script>" not in html
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "It broke. &lt;script&gt;alert(1)&lt;/script&gt;" in html
 
 
 def test_a_sensitive_review_gives_nothing_away_while_masked(site):

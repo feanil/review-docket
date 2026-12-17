@@ -391,7 +391,7 @@ def test_a_finished_review_records_the_exact_cost(world):
     view = world.view(session.id)
     assert (view.kind, view.label, view.cost) == ("ready", "Review ready", "$3.21")
     assert "as Claude Code reported it" in view.cost_detail
-    assert view.summary == "Draft is ready."
+    assert recorded.run_summary == "Draft is ready."           # kept, though no page shows it
     assert view.can_open and view.can_remove and view.needs_you and not view.live
 
 

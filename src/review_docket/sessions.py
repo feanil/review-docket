@@ -1430,7 +1430,6 @@ class SessionView:
     activity: tuple[tuple[str, str], ...]
     error: str | None
     note: str | None
-    summary: str | None
     is_sensitive: bool
     found_in: str | None = None   # where GitHub named it, for a session not started here
     reviews: bool = True           # whether it is a review of the pull request in hand, and not work on it
@@ -1486,7 +1485,6 @@ def describe(session: Session, now: datetime, *, age=None, in_terminal: bool = F
         activity=tuple((_brief_age(at, now) if at else "", text) for at, text in session.activity),
         error=session.error,
         note=session.note,
-        summary=session.run_summary,
         found_in=session.found_in,
         is_sensitive=session.is_sensitive,
         environments=tuple(label for _, label in session.environments),

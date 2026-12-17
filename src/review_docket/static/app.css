@@ -460,8 +460,6 @@ summary.claude-start { color: var(--ink-3); }
 .claude-summary { margin-left: 1rem; color: var(--ink-2); }
 
 .session-error { color: var(--red); overflow-wrap: anywhere; }
-.said > summary { cursor: pointer; color: var(--ink-2); }
-.said p { margin-top: 0.3rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); max-width: 70ch; }
 .start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; }
 .start label { display: grid; gap: 0.15rem; color: var(--ink-3); font-size: 0.93rem; }
 .start label[hidden] { display: none; }

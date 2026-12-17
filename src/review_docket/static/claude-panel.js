@@ -217,8 +217,7 @@
   if (!picker) return;
   const current = () => picker.dataset.session || "";
   const inBar = (target) => PARTS.some((id) => document.getElementById(id)?.contains(target));
-  // The menus: not the fold-out in the session's menu of what Claude said, which is part of what it says.
-  const menus = () => PARTS.flatMap((id) => [...(document.getElementById(id)?.querySelectorAll("details:not(.said)") || [])]);
+  const menus = () => PARTS.flatMap((id) => [...(document.getElementById(id)?.querySelectorAll("details") || [])]);
 
   // Tell the app the panel has this session in front of you. If it showed another last, the list and the window
   // hear of it: the row's Claude tab is now this one.
@@ -328,7 +327,7 @@
       return;
     }
     const summary = event.target.closest("summary");
-    if (summary && !summary.closest(".said")) {
+    if (summary) {
       const menu = summary.parentElement;
       closeMenus(menu);
       if (!menu.open) setTimeout(() => refresh(menu), 0);     // up to date as it opens
@@ -372,7 +371,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    const menu = event.target.closest?.("#picker details[open], #session-extras details[open]:not(.said)");
+    const menu = event.target.closest?.("#picker details[open], #session-extras details[open]");
     if (!menu) return;
     event.preventDefault();
     menu.open = false;
