@@ -214,11 +214,12 @@
 
   // Show a pull request beside the list in the desktop window: with the panel named turned on and in
   // front, or with none named as it was last shown. A page that can see the row says which review it
-  // has as it asks.
+  // has as it asks, and where the pull request is on GitHub, for its GitHub panel to go straight there.
   function showRow(id, tab = "", more = {}) {
     const row = rowOf(id);
     if (row) settle(id, row, told[id]);
-    askWindow("row", { id, tab, ...(row ? { session: told[id] } : {}), ...more });
+    const seen = row ? { session: told[id], ...(row.dataset.url ? { github: row.dataset.url } : {}) } : {};
+    askWindow("row", { id, tab, ...seen, ...more });
   }
 
   // Tell the window which review the row on show has, when that is news to it: its Claude panel comes

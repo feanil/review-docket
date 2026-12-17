@@ -1009,7 +1009,8 @@ class DocketWindow(QMainWindow):
         self.review: dict[str, str] = {}
         # The session a pull request's Claude panel last said was taken off it, which the list's word does not bring back.
         self.taken_off: dict[str, str] = {}
-        # Where each pull request is on GitHub, as the server says it, to tell a link to it from any other.
+        # Where each pull request is on GitHub, as the server or the list says it: to tell a link to it from any other,
+        # and for its GitHub panel to start at, rather than at this app's way there (see _open).
         self.addresses: dict[str, str] = {}
         self._zooming = False              # set while this window changes a zoom itself
         self._pinched: float | None = None  # the zoom a pinch has come to, unrounded: see pinch
@@ -1209,7 +1210,8 @@ class DocketWindow(QMainWindow):
             return f"details:{row}", f"{self.base}/pr/{place}"
         if panel == "notes":
             return f"notes:{row}", f"{self.base}/pr/{place}/notes"
-        # The app's own way to the pull request: it sends the pane on to GitHub.
+        # The app's own way to the pull request: it sends the pane on to GitHub. A new pane goes straight to GitHub when
+        # the pull request's address is known: see _open.
         return f"github:{row}", f"{self.base}/pr/{place}/github"
 
     def show_row(self, row: str, panel: str | None = None, *, address: str | None = None, exact: bool = False) -> None:
@@ -1256,8 +1258,14 @@ class DocketWindow(QMainWindow):
             return view
         # A Claude panel with no review holds one of this app's own pages, not a terminal: it looks and zooms like the details.
         view = self.pane(key, "details" if key.startswith(START) else panel, row=row, tab=panel, home=home)
-        # A GitHub panel opens on the page it was left on, if it was left on any but its pull request's own. Home is still that.
-        view.setUrl(QUrl(self.left_on.get(row, home) if panel == "github" else home))
+        # A GitHub panel opens on the page it was left on, if it was left on any but its pull request's own, or on that.
+        # Where that is known it goes straight there, and otherwise by this app's way to it, which sends it on. Home is
+        # always the app's way, which goes wherever the pull request is now.
+        if panel == "github":
+            own = self.addresses.get(row, "")
+            view.setUrl(QUrl(self.left_on.get(row, own if pull_request_at(own) is not None else home)))
+        else:
+            view.setUrl(QUrl(home))
         return view
 
     def _rehome(self, view: QWebEngineView, row: str, home: str) -> None:
@@ -1845,6 +1853,8 @@ class DocketWindow(QMainWindow):
             elif session is not None:
                 self.learn(row, session)
             github = asked.get("github", "")
+            if asked.get("exact") != "1" and pull_request_at(github) is not None:
+                self.addresses[row] = github               # where the row says it is: its GitHub panel starts there
             self.show_row(
                 row, panel, address=github if may_show(github, self.base) else None, exact=asked.get("exact") == "1"
             )
@@ -3122,6 +3132,8 @@ class DocketWindow(QMainWindow):
         row, tab = waiting
         if isinstance(status.get("review"), str):
             self.learn(row, status["review"])
+        if isinstance(status.get("github"), str):
+            self.addresses[row] = status["github"]       # its GitHub panel starts there
         focused = self.focusWidget()
         in_list = focused is not None and (focused is self.list or self.list.isAncestorOf(focused))
         self.show_row(row, tab)

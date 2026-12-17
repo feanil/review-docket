@@ -1632,6 +1632,34 @@ def test_closing_a_pull_request_closes_its_panes_and_falls_back_to_the_one_shown
 
 
 @needs_qt
+def test_a_pull_requests_github_panel_starts_on_github_when_the_list_says_where_it_is(qt, tmp_path):
+    """Not by way of this app's own page for it, which sends it on to GitHub: the address there would show it for a
+    moment. Home is still that page, which goes wherever the pull request is now."""
+    window = a_window(tmp_path)
+    guard = offline(window)
+    ask = asking(window.list.page())
+    pull = "https://github.com/openedx/openedx-core/pull/1"
+    try:
+        assert ask("row", id="PR1", tab="details", session="", github=pull) is False
+        assert "github:PR1" not in window.panes                   # not yet seen, and so not yet made
+        assert ask("row", id="PR1", tab="github", session="", github=pull) is False
+        pane = window.panes["github:PR1"]
+        assert pane.page().requestedUrl().toString() == pull and pane.property("home") == github("PR1")
+        # A masked row names no repository, and gives this app's way there: that is where its panel starts.
+        assert ask("row", id="PR2", tab="github", session="", github=github("PR2")) is False
+        assert window.panes["github:PR2"].page().requestedUrl().toString() == github("PR2")
+        # Nor is a link to one comment, or a page that is no pull request's, taken for where a pull request is.
+        assert ask("row", id="PR3", tab="details", session="", github=pull + "#issuecomment-5", exact="1") is False
+        assert ask("row", id="PR4", tab="details", session="", github="https://github.com/openedx") is False
+        assert "PR3" not in window.addresses and "PR4" not in window.addresses
+        window.show_row("PR4", "github")
+        assert window.panes["github:PR4"].page().requestedUrl().toString() == github("PR4")
+    finally:
+        window.release()
+        del guard
+
+
+@needs_qt
 def test_the_list_asks_for_a_pull_request_without_leaving_its_page(qt, tmp_path):
     from PySide6.QtCore import QUrl
     from PySide6.QtWebEngineCore import QWebEnginePage
@@ -1894,6 +1922,23 @@ def test_the_pull_request_beside_the_list_when_the_window_closed_is_there_again_
     finally:
         third.close()
         third.release()
+        del guard
+
+
+@needs_qt
+def test_last_times_github_panel_starts_on_github_when_the_server_says_where_it_is(qt, tmp_path, listening, monkeypatch):
+    from review_docket.desktop import DocketWindow
+
+    pull = "https://github.com/openedx/openedx-core/pull/1"
+    last_time(tmp_path, row="PR1", tab="github")
+    window = DocketWindow(f"http://127.0.0.1:{listening({**standing(), 'github': pull})}", tmp_path)
+    guard = offline(window)
+    try:
+        answered = reopened(window, monkeypatch)
+        assert wait_for(lambda: answered)
+        assert window.current == "github:PR1" and window.panes["github:PR1"].page().requestedUrl().toString() == pull
+    finally:
+        window.release()
         del guard
 
 

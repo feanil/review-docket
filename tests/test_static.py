@@ -113,6 +113,8 @@ def test_in_the_desktop_window_the_script_asks_for_a_row_and_selects_it():
     assert "window.reviewDocketDesktop === true" in SCRIPT
     assert "location.assign(`/shell/${what}?${new URLSearchParams(details)}`)" in BESIDE    # answered by the window, never loaded
     assert 'askWindow("row", { id, tab,' in BESIDE
+    # With where the pull request is on GitHub, as its row says, for its GitHub panel to go straight there.
+    assert "...(row.dataset.url ? { github: row.dataset.url } : {})" in BESIDE.split("function showRow(")[1].split("\n  }\n")[0]
     assert "window.reviewDocketPanes = " in BESIDE                      # how the window says what is on show
     assert "setCursor(row, false)" in BESIDE                            # going to a review selects its row
     assert 'link.dataset.beside === "exact"' in BESIDE
