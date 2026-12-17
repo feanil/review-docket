@@ -1138,8 +1138,14 @@ class DocketWindow(QMainWindow):
         self.actual_size = self._command("Actual Size", lambda: self.step_zoom(0), "actual size")
         if MAC:
             self._mac_menus()
-        # Follow the desktop if it goes from light to dark, or back, while the window is open.
-        QApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self._tint_all())
+        # Follow the desktop if it goes from light to dark, or back, while the window is open. On GNOME, Qt says the
+        # scheme has changed a moment before the window has the new scheme's colors, which come with a change of
+        # palette of their own (see changeEvent). Either has the window tinted again, once the event that said so is done.
+        self._retint = QTimer(self)
+        self._retint.setSingleShot(True)
+        self._retint.setInterval(0)
+        self._retint.timeout.connect(self._tint_all)
+        QApplication.styleHints().colorSchemeChanged.connect(self._scheme_changed)
         # The strip's keys belong to wherever you are typing; see _scope_keys.
         QApplication.instance().focusChanged.connect(self._focus_moved)
 
@@ -2072,7 +2078,30 @@ class DocketWindow(QMainWindow):
         blank = TERMINAL_BLANK[self.terminal_theme] if side == "claude" else BLANK[side]["dark" if _is_dark() else "light"]
         view.page().setBackgroundColor(QColor(blank))
 
+    def _scheme_changed(self, _scheme) -> None:
+        """Tint the window and its pages again once the desktop has gone from light to dark, or back: see __init__."""
+        self._retint.start()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 (Qt's naming)
+        """Tint the window and its pages again when the desktop gives it other colors: see __init__."""
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_retint"):     # not while it is being made
+            self._retint.start()
+
     def _tint_all(self) -> None:
+        """Have the window and its pages follow the desktop from light to dark, or back.
+
+        The pages are told as well. On Linux, Qt WebEngine gives an open page the desktop's setting
+        only when the page's settings change: otherwise a page stays as it was until it is loaded
+        again, which would lose your place, and anything half typed. Setting one of the profile's
+        settings counts, even to what it already is, and every page then hears that the desktop has
+        changed, just as in a browser.
+        """
+        if self._released:
+            return
+        settings = self.profile.settings()
+        nudge = QWebEngineSettings.WebAttribute.ShowScrollBars
+        settings.setAttribute(nudge, settings.testAttribute(nudge))
         for view in (self.list, *self.panes.values()):
             self._tint(view, view.property("side"))
         self._style_browsing()
@@ -3186,15 +3215,20 @@ class DocketWindow(QMainWindow):
 
     def release(self) -> None:
         """Let go of every page before the browser profile they belong to. Qt insists on that order."""
-        try:
-            QApplication.instance().focusChanged.disconnect(self._focus_moved)
-        except (RuntimeError, TypeError):
-            pass
+        for signal, slot in (
+            (QApplication.instance().focusChanged, self._focus_moved),
+            (QApplication.styleHints().colorSchemeChanged, self._scheme_changed),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
         self._save_soon.stop()
         self._taking_back.stop()
         self._status_soon.stop()
         self._sessions_soon.stop()
         self._pulse.stop()
+        self._retint.stop()
         self._released = True
         self._reopening = None            # should the server answer about last time's pull request now, nothing opens
         for view in (self.list, *self.panes.values(), *self._going.values()):

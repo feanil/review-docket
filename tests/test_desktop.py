@@ -3167,6 +3167,72 @@ def test_an_empty_view_is_the_colour_its_page_will_be_not_white(qt, tmp_path, mo
 
 
 @needs_qt
+def test_the_window_follows_the_desktops_colors_when_they_come_not_only_when_the_scheme_is_said_to_change(
+    qt, tmp_path, monkeypatch
+):
+    """On GNOME, Qt says the desktop has gone dark a moment before the window has the dark colors, which come
+    with a change of palette of their own. The window is tinted again at either, once whatever said so is done."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtWidgets import QApplication
+
+    from review_docket import desktop
+    from review_docket.desktop import DocketWindow
+
+    tinted = []
+    tint_all = DocketWindow._tint_all
+    monkeypatch.setattr(DocketWindow, "_tint_all", lambda self: (tinted.append(self), tint_all(self)))
+    monkeypatch.setattr(desktop, "_is_dark", lambda: False)
+    window = a_window(tmp_path)
+    try:
+        window.show_row("PR1", "details")
+        qt.processEvents()
+        tinted.clear()
+        # The scheme is said to change while the palette is still the old one, and the new palette comes after.
+        # Neither tints the window before the event that said so is done, and the two tint it once.
+        QApplication.styleHints().colorSchemeChanged.emit(Qt.ColorScheme.Dark)
+        monkeypatch.setattr(desktop, "_is_dark", lambda: True)
+        QApplication.sendEvent(window, QEvent(QEvent.Type.PaletteChange))
+        assert tinted == [] and window.view().page().backgroundColor().name() == "#eef1f5"
+        assert wait_for(lambda: tinted == [window])
+        assert window.view().page().backgroundColor().name() == window.list.page().backgroundColor().name() == "#1a1f26"
+        # New colors alone, with nothing said of the scheme, are enough.
+        monkeypatch.setattr(desktop, "_is_dark", lambda: False)
+        QApplication.sendEvent(window, QEvent(QEvent.Type.PaletteChange))
+        assert wait_for(lambda: tinted == [window, window])
+        assert window.view().page().backgroundColor().name() == window.list.page().backgroundColor().name() == "#eef1f5"
+        qt.processEvents()
+        assert tinted == [window, window]           # tinting the window gives it no new colors, to tint it again
+
+        # The pages hear of it too, without being loaded again: Qt WebEngine gives an open page the desktop's light or
+        # dark only when its settings change, so one of the profile's is set again, to what it already is.
+        class Settings:
+            def __init__(self, real):
+                self.real, self.set = real, []
+
+            def testAttribute(self, attribute):  # noqa: N802 (Qt's naming)
+                return self.real.testAttribute(attribute)
+
+            def setAttribute(self, attribute, on):  # noqa: N802
+                self.set.append((attribute, on))
+
+        profile = window.profile
+        settings = Settings(profile.settings())
+        monkeypatch.setattr(window, "profile", types.SimpleNamespace(settings=lambda: settings))
+        window._tint_all()
+        monkeypatch.setattr(window, "profile", profile)
+        assert len(settings.set) == 1 and settings.set[0][1] == profile.settings().testAttribute(settings.set[0][0])
+    finally:
+        window.release()
+    # Once the window has let go of its pages, it no longer hears of the scheme, and new colors have nothing to tint.
+    tinted.clear()
+    QApplication.styleHints().colorSchemeChanged.emit(Qt.ColorScheme.Light)
+    qt.processEvents()
+    assert tinted == []
+    QApplication.sendEvent(window, QEvent(QEvent.Type.PaletteChange))
+    assert wait_for(lambda: tinted == [window])
+
+
+@needs_qt
 def test_the_loading_line_follows_the_github_panel(qt, tmp_path):
     window = a_window(tmp_path)
     try:
