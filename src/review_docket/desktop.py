@@ -1766,6 +1766,23 @@ class DocketWindow(QMainWindow):
         self._arranged_for = None
         self.show_row(self.row, FIRST_PANEL)
 
+    def put_panels_away(self) -> None:
+        """Put the panels away and give the list the whole window, as the strip's close button asks.
+
+        Nothing is closed: the panes of what was on show are kept, as when another row is chosen,
+        and choosing its row again brings it back with its panels arranged and its pages as they
+        were left. The list comes back if it was put away. The keyboard, if it was in a panel, goes
+        to the list. The divider goes back to where it was when the panels next come.
+        """
+        if self.current is None:
+            return
+        self._capture()                                    # how its panels are arranged, for when they come back
+        self.current = self.row = None
+        self._show_status(None)
+        self._arrange()
+        self._refresh_bar()
+        self._tell_list()
+
     def toggle_list(self, on: bool) -> None:
         """Put the list away, to give the panels its room, or bring it back.
 
@@ -2126,7 +2143,7 @@ class DocketWindow(QMainWindow):
     def _style_strip(self) -> None:
         """The strip is the colour of the list's page, with its words' colour and the line under it that its
         top bar has, so the two read as one band across the window, whatever the desktop's own colours. Its
-        two buttons are pictures on the strip itself, as the list's bar's are on the bar, with a rounded square
+        buttons are pictures on the strip itself, as the list's bar's are on the bar, with a rounded square
         behind one only while the pointer is on it, and a darker one while it is pressed. The list's button is
         a switch, but one that needs no look of its own for being on: whether the list is on show is there to
         see beside it. The times are a step quieter than the words before them, as on the row."""
@@ -2147,6 +2164,8 @@ class DocketWindow(QMainWindow):
         self.list_toggle.setIcon(_symbols({"list": _sidebar(words)})["list"])
         self.reset_tabs.setStyleSheet(button)
         self.reset_tabs.setIcon(_tabs_reset(words))
+        self.close_panels.setStyleSheet(button)
+        self.close_panels.setIcon(_symbols({"closer": _cross(words)})["closer"])
         self.reason.setStyleSheet(f"color: {words.name()};")
         self.times.setStyleSheet(f"color: rgba({words.red()}, {words.green()}, {words.blue()}, 0.7);")
         quiet = QColor(words)
@@ -2215,7 +2234,7 @@ class DocketWindow(QMainWindow):
                 font.setPixelSize(pixels)
                 label.setFont(font)
         picture = max(12, min(round(height * 0.36), 26))
-        for button in (self.list_toggle, self.reset_tabs):
+        for button in (self.list_toggle, self.reset_tabs, self.close_panels):
             button.setIconSize(QSize(picture, picture))
         self._style_strip()
 
@@ -2473,8 +2492,8 @@ class DocketWindow(QMainWindow):
         """Everything beside the list: a strip over the panels, which are ADS tabs.
 
         The strip has the list's button, then where the pull request on show stands and for how
-        long, as its row in the list says them, and at the far end a button that puts its panels
-        back as they started.
+        long, as its row in the list says them, then a button that puts its panels back as they
+        started, and at the far end one that puts the panels away.
         """
         strip = self.strip = QWidget()
         strip.setObjectName("strip")
@@ -2532,6 +2551,22 @@ class DocketWindow(QMainWindow):
         self.reset_tabs.setStatusTip(self.reset_tabs.toolTip())
         self.reset_tabs.clicked.connect(self.reset_arrangement)
         row.addWidget(self.reset_tabs)
+
+        # At the very end, where a panel's own close button is: a cross, that puts the panels away and gives the list
+        # the whole window. Nothing of the pull request's is closed, as Ctrl+W would close it: its row brings it back
+        # as it was left. It is for the panels as a whole, not one pull request, and the keyboard stays where it was,
+        # unless that was in the panels.
+        self.close_panels = QToolButton()
+        self.close_panels.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_panels.setAutoRaise(True)
+        self.close_panels.setIconSize(QSize(18, 18))
+        self.close_panels.setAccessibleName("Close panels")
+        self.close_panels.setToolTip(
+            "Close panels: give the list the whole window. The pull request is kept as it is, to come back to from its row"
+        )
+        self.close_panels.setStatusTip(self.close_panels.toolTip())
+        self.close_panels.clicked.connect(self.put_panels_away)
+        row.addWidget(self.close_panels)
         self._style_strip()
 
         # The panels are tabs of ADS's, in a dock manager of their own, so that arranging them cannot move
@@ -3518,6 +3553,22 @@ def _tabs_reset(colour: QColor) -> QIcon:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(colour)
     painter.drawPolygon(QPolygonF([QPointF(40.5, 31.8), QPointF(34.5, 39), QPointF(46.5, 39)]))
+    painter.end()
+    return QIcon(picture)
+
+
+def _cross(colour: QColor) -> QIcon:
+    """A cross, the usual picture for closing something, for the strip's button that puts the panels away. Drawn as the
+    strip's other pictures are, in the colour of the words around it and with as heavy a line, but smaller across than
+    their windows, as a cross with no box round it looks bigger than it is."""
+    side = 64
+    picture = QPixmap(side, side)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(colour, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawLine(QPointF(16, 16), QPointF(48, 48))
+    painter.drawLine(QPointF(48, 16), QPointF(16, 48))
     painter.end()
     return QIcon(picture)
 

@@ -9,7 +9,8 @@ divider's place. The list keeps the width you left it at, so if the window opens
 than it was then (put back from maximized, say, or narrowed while the list had it to
 itself), the first pull request you open widens it again, as far as the screen allows, to
 give the panels their room. A maximized or full-screen window is left as it is. Close the
-last pull request on the right (Ctrl+W) and the list has the window to itself again.
+last pull request on the right (Ctrl+W), or choose the cross at the top right of the panels,
+and the list has the window to itself again.
 
 **The window opens as you left it.** The pull request that was on the right when you last
 closed the window is there again, with the same panel in front, the divider where it was,
@@ -45,8 +46,8 @@ it, as in a browser. Drag a tab out of its place and the tab you were in before 
 the front there: drag Claude's out from GitHub's tabs, and GitHub is beside it. Among tabs you
 have not been in yet, GitHub's comes first. The one you dragged is still the panel you are in.
 
-**To put them back as they started**, choose **Reset tabs**, the button at the right end of the
-strip: a window with three tabs along its top and an arrow going round. The pull request's panels
+**To put them back as they started**, choose **Reset tabs**, the button near the right end of the
+strip, before the cross: a window with three tabs along its top and an arrow going round. The pull request's panels
 become tabs of one place again, GitHub, Claude, Details and Notes, with GitHub in front, and the
 arrangement you had for it is forgotten. Each panel's page stays as it was, and other pull
 requests keep their own arrangements.
@@ -63,6 +64,14 @@ the panels its room, and brings it back; so does **F9**, as for a sidebar in GNO
 (⌃⌘S on a Mac: see [On a Mac](#on-a-mac)).
 That one is for the whole window. The list is always on show when the window opens, and comes
 back if you close the last pull request beside it, since there would be nothing else to show.
+
+**To give the list the whole window**, choose **Close panels**, the cross at the far right of
+the strip. It puts the panels away, and the list comes back if you had hidden it. Nothing is
+closed: the pull request keeps its pages and their arrangement, as when you choose another row,
+so a half-written comment on GitHub is still there. Choose a row and the panels come back, with
+the divider where it was. Ctrl+W is different: it closes the pages of the pull request on show,
+and shows the one before it. Put the panels away before you quit, and the window opens next
+time with the list alone.
 
 **The strip says where the pull request stands**, as its row in the list does, so you can
 still see it with the list put away: in bold, why it is where it is ("You started a review

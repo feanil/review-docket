@@ -1482,6 +1482,73 @@ def test_the_reset_button_puts_a_pull_requests_tabs_back_as_they_started(qt, tmp
 
 
 @needs_qt
+def test_the_close_button_puts_the_panels_away_and_their_row_brings_them_back_as_they_were(qt, tmp_path):
+    import PySide6QtAds as ads
+
+    window = a_shown_window(qt, tmp_path)
+    try:
+        said = []
+        window.list.page().runJavaScript = lambda script, *more: said.append(script)
+        button = window.close_panels
+        # A picture, not a word, at the very end of the strip, that says what it does when the pointer rests on it.
+        assert button.text() == "" and not button.icon().pixmap(18, 18).isNull() and button.accessibleName() == "Close panels"
+        assert button.toolTip().startswith("Close panels:") and "whole window" in button.toolTip()
+        strip = window.strip.layout()
+        assert strip.indexOf(button) == strip.count() - 1 and strip.indexOf(window.reset_tabs) < strip.indexOf(button)
+
+        # PR1 seen, then PR2 on show with its details beside GitHub and the keyboard in them.
+        window.show_row("PR1")
+        window.show_row("PR2", "details")
+        window.dock_manager.addDockWidget(ads.DockWidgetArea.RightDockWidgetArea, window.docks["details"], window.docks["github"].dockAreaWidget())
+        window.splitter.setSizes([500, 1100])
+        qt.processEvents()
+        sizes = window.splitter.sizes()
+        kept = dict(window.panes)
+        window.activateWindow()
+        kept["details:PR2"].setFocus()
+        qt.processEvents()
+
+        button.click()
+        qt.processEvents()
+        # The list has the whole window, and the keyboard, and nothing is on show beside it.
+        assert window.beside.isHidden() and window.splitter.sizes()[1] == 0 and not window.list.isHidden()
+        assert window.current is None and window.row is None and window.view() is window.list and window.visible() == []
+        assert has_keyboard(window, window.list)
+        assert window.status is None and window.reason.text() == "" and not window.close_action.isEnabled()
+        # Nothing was closed: every pane is kept, and the list is told so, with no row on show.
+        assert window.panes == kept
+        told = json.loads(said[-1].split("window.reviewDocketPanes(", 1)[1][:-1])
+        assert (told["row"], told["tab"], told["panels"], told["rows"]) == (None, None, [], ["PR1", "PR2"])
+
+        # Its row brings it back just as it was: the same pages, arranged as they were, the divider where it was.
+        window.show_row("PR2")
+        qt.processEvents()
+        assert not window.beside.isHidden() and window.splitter.sizes() == sizes
+        assert window.view() is kept["details:PR2"] and window.tab() == "details" and beside(window, "github", "details")
+        assert window.panes["github:PR2"] is kept["github:PR2"]
+
+        # With the list put away, closing the panels brings it back.
+        window.toggle_list(False)
+        assert window.list.isHidden()
+        button.click()
+        qt.processEvents()
+        assert window.beside.isHidden() and not window.list.isHidden() and window.list_toggle.isChecked()
+        # And the window opens next time with the list alone, as it was left.
+        window._save_state(layout=True)
+        assert "beside" not in json.loads((tmp_path / "desktop" / "window.json").read_text())
+
+        # A page that is no pull request's is put away too, and with nothing on show, asking again does nothing.
+        window.show_other("https://example.invalid/docs")
+        button.click()
+        assert window.beside.isHidden() and window.current is None and "(other)" in window.panes
+        window.put_panels_away()
+        assert window.beside.isHidden() and not window.list.isHidden()
+    finally:
+        window.close()
+        window.release()
+
+
+@needs_qt
 def test_a_github_pane_is_only_sent_somewhere_new_by_a_link_to_one_particular_comment(qt, tmp_path):
     window = a_window(tmp_path)
     try:
@@ -3969,7 +4036,7 @@ def test_the_server_saying_a_pull_request_has_a_review_brings_its_terminal_even_
 
 
 @needs_qt
-def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_no_way_to_turn_panels_off(qt, tmp_path):
+def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_close_and_no_way_to_turn_panels_off(qt, tmp_path):
     from PySide6.QtWidgets import QFrame, QToolButton
 
     window = a_window(tmp_path)
@@ -3977,9 +4044,10 @@ def test_the_strip_has_the_lists_button_then_the_words_then_the_reset_and_no_way
         strip = window.list_toggle.parentWidget().layout()
         order = [strip.itemAt(index).widget() for index in range(strip.count()) if strip.itemAt(index).widget()]
         at = order.index
-        assert at(window.list_toggle) < at(window.reason) < at(window.times) < at(window.reset_tabs)
-        # Those two are the strip's only buttons: there is no menu of panels to turn on and off.
-        assert window.strip.findChildren(QToolButton) == [window.list_toggle, window.reset_tabs]
+        assert at(window.list_toggle) < at(window.reason) < at(window.times) < at(window.reset_tabs) < at(window.close_panels)
+        # Those three are the strip's only buttons: there is no menu of panels to turn on and off one by one. The close
+        # button puts them all away together.
+        assert window.strip.findChildren(QToolButton) == [window.list_toggle, window.reset_tabs, window.close_panels]
         assert not hasattr(window, "toggle") and not hasattr(window, "panels_button")
         # Nor any line between the list's button and the words.
         assert not [frame for frame in window.strip.findChildren(QFrame) if frame.frameShape() == QFrame.Shape.VLine]
@@ -3995,7 +4063,7 @@ def test_the_lists_button_is_drawn_as_the_reset_is_with_nothing_behind_it_for_be
         qt.processEvents()
         button = window.list_toggle
         # A square behind it only under the pointer, or pressed, as behind the reset.
-        assert button.styleSheet() == window.reset_tabs.styleSheet() and ":checked" not in button.styleSheet()
+        assert button.styleSheet() == window.reset_tabs.styleSheet() == window.close_panels.styleSheet() and ":checked" not in button.styleSheet()
         on = button.grab().toImage()
         window.list_key.trigger()
         qt.processEvents()
@@ -4190,7 +4258,7 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         # Its words are as big as the bar's "Synced" line, the reason still in bold.
         assert window.reason.font().pixelSize() == window.times.font().pixelSize() == 15
         assert window.reason.font().bold() and not window.times.font().bold()
-        assert window.list_toggle.iconSize().height() < 50 and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
+        assert window.list_toggle.iconSize().height() < 50 and window.reset_tabs.iconSize() == window.close_panels.iconSize() == window.list_toggle.iconSize()
 
         # The list's words made bigger or smaller: its bar is too, and the strip follows.
         window._set_zoom("list", 1.5)
@@ -4198,7 +4266,7 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         assert window.reason.font().pixelSize() == window.times.font().pixelSize() == round(15 * 1.5)
         window._set_zoom("list", 0.25)
         assert wait_for(lambda: window.strip.height() == STRIP_LEAST)              # but never too short for its button
-        assert window.list_toggle.iconSize().height() <= STRIP_LEAST and window.reset_tabs.iconSize() == window.list_toggle.iconSize()
+        assert window.list_toggle.iconSize().height() <= STRIP_LEAST and window.reset_tabs.iconSize() == window.close_panels.iconSize() == window.list_toggle.iconSize()
         window._set_zoom("list", 1.0)
         assert wait_for(lambda: window.strip.height() == 50)
 
