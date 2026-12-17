@@ -236,7 +236,7 @@ MARK_COLORS = {
 PAGE_GROUNDS = {"light": ("#fbfcfd", "#eef1f5"), "dark": ("#222a35", "#1a1f26")}
 READABLE = 4.5
 MARK_SHARE = 7 / 16        # how wide the mark is, as a share of a tab's icon: 7 pixels of 16, as the list's dot
-TAB_PADDING = 14           # pixels of padding before a tab's name
+TAB_PADDING = 14           # pixels of padding before a tab's name; after it, what leaves as much room there
 BEHIND = 0.68              # how strong the name of a tab behind another is, against one in front
 # Safari's tabs, as a Mac's are drawn here (see DocketWindow._safari_tabs): this tall, this far apart, this round.
 SAFARI_TAB_HEIGHT = 22
@@ -2552,12 +2552,14 @@ class DocketWindow(QMainWindow):
     def _style_docks(self) -> None:
         """ADS's own look, with tabs a size up and the one in front of each place plain to see.
 
-        Each tab is taller, its name larger and a little heavier, with room either side of it.
-        The one in front stands a step apart from the strip it is in and is underlined in the
-        theme's highlight, as the switches once were. ADS dims the names behind it to the
-        theme's "light" colour, which in a dark theme is all but the background; here they are
-        the words' own colour, a little faded. This is laid over ADS's style sheet, and laid over
-        again whenever ADS loads it anew.
+        Each tab is taller, its name larger and a little heavier, with as much room after it as
+        before it, up to the line at the tab's end as from the line at the end of the one before.
+        ADS's own layout leaves more room after a name than before it (see _room_around_name),
+        so the padding after is that much less than the padding before. The one in front stands
+        a step apart from the strip it is in and is underlined in the theme's highlight, as the
+        switches once were. ADS dims the names behind it to the theme's "light" colour, which in
+        a dark theme is all but the background; here they are the words' own colour, a little
+        faded. This is laid over ADS's style sheet, and laid over again whenever ADS loads it anew.
 
         The Claude tab's mark is drawn again here, in the new colors: see _draw_mark.
         """
@@ -2572,10 +2574,11 @@ class DocketWindow(QMainWindow):
         around = palette.color(QPalette.ColorRole.Window)
         front = around.lighter(135) if around.lightness() < 128 else around.darker(106)
         size = round(QApplication.font().pointSizeF() * 1.12, 1)
+        before, after = _room_around_name(self.docks[FIRST_PANEL].tabWidget())       # one that never has an icon
         self.dock_manager.setStyleSheet(
             own
             + OWN_STYLE
-            + f"ads--CDockWidgetTab {{ min-height: 30px; padding: 0 6px 0 {TAB_PADDING}px;"
+            + f"ads--CDockWidgetTab {{ min-height: 30px; padding: 0 {max(TAB_PADDING + before - after, 0)}px 0 {TAB_PADDING}px;"
             " border-style: solid; border-color: palette(dark); border-width: 0 1px 2px 0; border-bottom-color: transparent; }"
             + f' ads--CDockWidgetTab[activeTab="true"] {{ background: {front.name()}; border-bottom-color: {self._highlight}; }}'
             # No padding on the name itself: ADS sizes it by its words alone, and padding would cut them off.
@@ -3251,6 +3254,26 @@ def _hairline() -> QColor:
     """A line between parts of the window, as a Mac draws one under a toolbar: a step darker than the window, light or dark."""
     window = QApplication.palette().color(QPalette.ColorRole.Window)
     return _blend(window, QColor("black"), 0.45 if _is_dark() else 0.15)
+
+
+def _room_around_name(tab: QWidget) -> tuple[int, int]:
+    """The room ADS's own layout of a tab leaves before its name and after it, in pixels: before, its margin; after,
+    its margin, its spacing either side of the close button, and the button itself, if it shows. The icon of a tab
+    that has one is not counted: see DocketWindow._draw_mark.
+
+    ADS works these out from the height of a line of the name's type, and leaves more room after the name than
+    before it. They are measured here, not worked out, so that they stay right whatever size the desktop's type is.
+    """
+    layout = tab.layout()
+    margins = layout.contentsMargins()
+    name = tab.findChild(QLabel, "dockWidgetTabLabel")
+    at = layout.indexOf(name) if name is not None else -1
+    after = margins.right()
+    for index in range(at + 1, layout.count()) if at >= 0 else ():
+        item = layout.itemAt(index)
+        if item.spacerItem() is not None or (item.widget() is not None and not item.widget().isHidden()):
+            after += item.sizeHint().width()
+    return margins.left(), after
 
 
 def _blend(one: QColor, other: QColor, share: float) -> QColor:

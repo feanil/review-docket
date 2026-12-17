@@ -3699,6 +3699,38 @@ def name_starts(window, panel):
     return next(child for child in tab.children() if type(child).__name__ == "CElidingLabel").x()
 
 
+def room_after_name(window, panel):
+    """How much room a panel's tab leaves after its name, up to the line at the tab's end."""
+    tab = window.docks[panel].tabWidget()
+    name = next(child for child in tab.children() if type(child).__name__ == "CElidingLabel")
+    return tab.width() - 1 - (name.x() + name.width())
+
+
+@needs_qt
+def test_each_tab_has_as_much_room_after_its_name_as_before_it_marked_or_not(qt, tmp_path):
+    from review_docket.desktop import MARK_SHARE, PANELS
+
+    window = a_shown_window(qt, tmp_path)
+    claude = window.docks["claude"].tabWidget()
+    try:
+        window._status_soon.stop()
+        window.show_row("PR1")
+        qt.processEvents()
+        before = name_starts(window, "github")
+        assert before > 0
+        for panel in PANELS:
+            assert (name_starts(window, panel), room_after_name(window, panel)) == (before, before), panel
+        # With its mark, the Claude tab is wider, its mark where the other names start and its own as far from its end.
+        unmarked = claude.width()
+        window._show_status({"reason": "r", "said": "s", "claude": {"kind": "asking", "label": "Input needed", "sentence": ""}})
+        assert wait_for(lambda: claude.width() > unmarked and claude.width() == claude.sizeHint().width(), 1000)
+        icon = next(child for child in claude.children() if type(child).__name__ == "QLabel")
+        assert icon.x() + round(icon.width() * (1 - MARK_SHARE)) == before and room_after_name(window, "claude") == before
+    finally:
+        window.close()
+        window.release()
+
+
 @needs_qt
 def test_the_claude_tab_is_marked_with_what_the_rows_session_is_doing(qt, tmp_path):
     from PySide6.QtGui import QColor
