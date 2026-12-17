@@ -68,9 +68,9 @@
   // and not sent: the profile says them.
   function showOther(form) {
     const other = form.querySelector('select[name="profile"]')?.value === "";
-    for (const label of form.querySelectorAll("[data-other]")) {
-      label.hidden = !other;
-      for (const field of label.querySelectorAll("select")) field.disabled = !other;
+    for (const part of form.querySelectorAll("[data-other]")) {
+      part.hidden = !other;
+      for (const field of part.querySelectorAll("select")) field.disabled = !other;
     }
   }
   document.addEventListener("change", (event) => {
@@ -198,9 +198,11 @@
   }
 
   // A button that opens one: in the list of the pull request's sessions, or on the page a pull request with none has.
+  // And Cancel, beside the button that starts a review or a session, which shuts the dialog it is in.
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("button[data-open-dialog]");
     if (button) openDialog(button.dataset.openDialog);
+    event.target.closest?.("button[data-close-dialog]")?.closest("dialog")?.close();
   });
 
   // A dialog shut without starting anything gives the keyboard back to the terminal, on the page that has one.

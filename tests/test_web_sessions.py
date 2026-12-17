@@ -448,10 +448,14 @@ def test_a_claude_panel_with_no_review_offers_to_start_one_or_a_blank_session_or
     review = page.split('action="/pr/PR2/session"')[1].split("</form>")[0]
     about = "The Full review profile&#39;s review, with the model and effort you choose"
     assert f'<option value="" title="{about}">Other model and effort…</option>\n    </select>' in review
+    # The model and effort are side by side under the profile, put away until Other is chosen.
+    pair = review.split(f'<div class="start-pair" data-other title="{about}" hidden>')[1].split("</div>")[0]
     for name in ("model", "effort"):
-        field = review.split(f'<select name="{name}"')[0].rsplit("<label", 1)[1] + review.split(f'<select name="{name}"')[1].split("</select>")[0]
-        assert f' data-other title="{about}" hidden>' in field and field.count(" required disabled>") == 1
-        assert '<option value="" disabled selected>Choose…</option>' in field
+        field = pair.split(f'<select name="{name}"')[1].split("</select>")[0]
+        assert field.startswith(" required disabled>") and '<option value="" disabled selected>Choose…</option>' in field
+    # On the page, the form ends with the button that starts one, and nothing to cancel: there is no dialog to shut.
+    assert review.rstrip().endswith('<button type="submit" class="primary">Start review</button>\n</div>')
+    assert "data-close-dialog" not in review and "dialog-error" not in review
     assert "As the profile says" not in page
     assert "Or connect a session you already have" in page and 'id="local-sessions"' in page
     # A blank session comes between the two, in the same dialog as the terminal's page opens from its list.
@@ -616,6 +620,15 @@ def test_the_claude_tab_lists_its_sessions_and_the_ways_to_start_or_connect_anot
     assert '<form method="post" action="/pr/PR2/session" data-start class="start">' in review
     blank = page.split('<dialog id="blank-dialog"')[1].split("</dialog>")[0]
     assert '<form method="post" action="/pr/PR2/blank" data-start class="start">' in blank
+    # Each says what it does before anything is chosen, and ends with why it could not, if it could not, and Cancel
+    # beside the button that starts one, which comes last, the one Enter in a field sends the form with.
+    for dialog, start in ((review, "Start review"), (blank, "Start session")):
+        assert dialog.index('<p class="fine dialog-lead">') < dialog.index('<form method="post"')
+        form = dialog.split('<form method="post"')[1].split("</form>")[0]
+        foot = form.split('<p class="dialog-error" role="alert" hidden></p>')[1]
+        assert '<button type="button" class="quiet" data-close-dialog>Cancel</button>' in foot
+        assert foot.index("data-close-dialog") < foot.index(f'<button type="submit" class="primary">{start}</button>')
+        assert form.count('type="submit"') == 1 and 'method="dialog"' not in dialog
     assert 'placeholder="Work on openedx-core#2"' in blank
     assert '<option value="opus" selected>opus</option>' in blank and '<option value="high" selected>high</option>' in blank
     connect = page.split('<dialog id="connect-dialog"')[1].split("</dialog>")[0]

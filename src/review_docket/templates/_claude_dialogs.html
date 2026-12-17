@@ -6,10 +6,8 @@
 {% if picker.can_start %}
 <dialog id="review-dialog" class="dialog" aria-labelledby="review-dialog-title">
   <h2 id="review-dialog-title">New review</h2>
-  {{ start_form(pr_id, launch, again=True, mark="data-start") }}
-  <p class="fine">The first pass runs in the background on this machine, on a fresh checkout of the pull request. This panel shows it as Claude works, then carries the session on in a terminal.</p>
-  <p class="dialog-error" role="alert" hidden></p>
-  <form method="dialog" class="dialog-acts"><button type="submit" class="quiet">Cancel</button></form>
+  <p class="fine dialog-lead">The first pass runs in the background on this machine, on a fresh checkout of the pull request. This panel shows it as Claude works, then carries the session on in a terminal.</p>
+  {{ start_form(pr_id, launch, dialog=True, mark="data-start") }}
 </dialog>
 {{ blank_dialog(pr_id, launch, blank_name) }}
 {% endif %}

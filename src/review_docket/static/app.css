@@ -461,13 +461,18 @@ summary.claude-start { color: var(--ink-3); }
 .claude-summary { margin-left: 1rem; color: var(--ink-2); }
 
 .session-error { color: var(--red); overflow-wrap: anywhere; }
-.start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; }
-.start label { display: grid; gap: 0.15rem; color: var(--ink-3); font-size: 0.93rem; }
-.start label[hidden] { display: none; }
-.start select { color: var(--ink); font-size: 1rem; max-width: 16rem; }
-.start-using { display: grid; gap: 0.15rem; margin: 0; padding: 0; border: 0; }
-.start-using legend { padding: 0; color: var(--ink-3); font-size: 0.93rem; }
-.start-using label { display: flex; align-items: center; gap: 0.35rem; color: var(--ink); font-size: 1rem; cursor: pointer; }
+/* Starting a review or a session: one field under another, each in a place of its own whatever is shown, a model and
+   an effort side by side, what to give it in a row, and what to do at the foot. In a dialog, the foot is under a line,
+   at the right; on a page, the form is as wide as the search for a session of yours under it. */
+.start { display: grid; gap: 0.85rem; max-width: 32rem; }
+.start label { display: grid; gap: 0.2rem; color: var(--ink-3); font-size: 0.93rem; }
+.start select { width: 100%; color: var(--ink); font-size: 1rem; }
+.start-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
+.start-pair[hidden] { display: none; }
+.start-using { display: flex; flex-wrap: wrap; gap: 0.35rem 1.3rem; margin: 0; padding: 0; border: 0; }
+.start-using legend { float: left; width: 100%; margin-bottom: 0.3rem; padding: 0; color: var(--ink-3); font-size: 0.93rem; }
+.start .start-using label { display: flex; align-items: center; gap: 0.35rem; color: var(--ink); font-size: 1rem; cursor: pointer; }
+.start-acts { display: flex; gap: 0.6rem; }
 code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.93em; }
 
 button.primary, a.button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
@@ -1035,7 +1040,10 @@ a.history-title:hover { text-decoration: underline; }
 .dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .dialog h2 { margin: 0 0 0.8rem; font-size: 1.15rem; }
 .dialog .fine { margin-top: 0.6rem; max-width: 70ch; }
-.dialog .start-name { flex: 1 1 100%; }
+.dialog .dialog-lead { margin: -0.35rem 0 1rem; }      /* what the dialog does, before anything is chosen */
+.dialog .start { max-width: none; }
+.dialog .start-acts { justify-content: flex-end; margin-top: 0.35rem; padding-top: 0.85rem; border-top: 1px solid var(--rule); }
+.dialog .start .dialog-error { margin: 0; }
 .dialog .start-name input {
   width: 100%; padding: 0.3rem 0.5rem; font-size: 1rem;
   background: var(--paper); border: 1px solid var(--rule); border-radius: 6px;

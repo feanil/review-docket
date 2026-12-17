@@ -239,9 +239,12 @@
 
 {# The form that starts a review of a pull request: with one of the profiles, each named with its model and effort,
    or with Other, the default profile's review with a model and effort you choose, both of them. The model and
-   effort are there only for Other: claude-panel.js shows them, and lets them be sent, once it is chosen. `mark` is
-   how the page's script knows the form: data-start in the Claude panel, which goes on to show the review it started. #}
-{% macro start_form(pr_id, launch, again=False, mark="data-async") -%}
+   effort are there only for Other, side by side under the profile: claude-panel.js shows them, and lets them be
+   sent, once it is chosen. Each field is in a place of its own, one under another, whatever is shown, with what to
+   do at the foot. `mark` is how the page's script knows the form: data-start in the Claude panel, which goes on to
+   show the review it started. In a dialog, the form ends with why it could not start one, if it could not, and
+   Cancel beside the button that starts it. #}
+{% macro start_form(pr_id, launch, dialog=False, mark="data-async") -%}
 {% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
 {% set about = "The " ~ default.label ~ " profile's review, with the model and effort you choose" %}
 <form method="post" action="/pr/{{ pr_id }}/session" {{ mark }} class="start">
@@ -251,21 +254,34 @@
       <option value="" title="{{ about }}">Other model and effort…</option>
     </select>
   </label>
-  <label data-other title="{{ about }}" hidden>Model
-    <select name="model" required disabled>
-      <option value="" disabled selected>Choose…</option>
-      {% for model in launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
-    </select>
-  </label>
-  <label data-other title="{{ about }}" hidden>Effort
-    <select name="effort" required disabled>
-      <option value="" disabled selected>Choose…</option>
-      {% for effort in launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
-    </select>
-  </label>
+  <div class="start-pair" data-other title="{{ about }}" hidden>
+    <label>Model
+      <select name="model" required disabled>
+        <option value="" disabled selected>Choose…</option>
+        {% for model in launch.models %}<option value="{{ model }}">{{ model }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Effort
+      <select name="effort" required disabled>
+        <option value="" disabled selected>Choose…</option>
+        {% for effort in launch.efforts %}<option value="{{ effort }}">{{ effort }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
   {{ environment_choices(launch, "start-using") }}
-  <button type="submit" class="primary">{{ "Start another review" if again else "Start review" }}</button>
+  {{ start_acts("Start review", dialog) }}
 </form>
+{%- endmacro %}
+
+{# The foot of a form that starts a review or a session: in a dialog, a line for why it could not, and Cancel beside
+   the button that starts it, which comes last. Cancel is no button of the form's to send: Enter in a field sends the
+   form with its first one, which must be the one that starts it. #}
+{% macro start_acts(label, dialog) -%}
+{% if dialog %}<p class="dialog-error" role="alert" hidden></p>{% endif %}
+<div class="start-acts">
+  {% if dialog %}<button type="button" class="quiet" data-close-dialog>Cancel</button>{% endif %}
+  <button type="submit" class="primary">{{ label }}</button>
+</div>
 {%- endmacro %}
 
 {# The dialog that starts a blank session for a pull request: a name, model and effort, the default profile's
@@ -275,21 +291,21 @@
 {% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
 <dialog id="blank-dialog" class="dialog" aria-labelledby="blank-dialog-title">
   <h2 id="blank-dialog-title">Blank session</h2>
+  <p class="fine dialog-lead">Claude Code starts in a terminal here, waiting for you, with a fresh checkout of the pull request to read and change. As a review does, it starts in your notes folder and takes nothing from the checkout but its files. It asks before anything that needs your permission. The name is what it goes by here and in Claude's own lists.</p>
   <form method="post" action="/pr/{{ pr_id }}/blank" data-start class="start">
     <label class="start-name">Name
       <input type="text" name="name" maxlength="110" placeholder="{{ blank_name or 'Optional' }}" autocomplete="off" spellcheck="false">
     </label>
-    <label>Model
-      <select name="model">{% for model in launch.models %}<option value="{{ model }}"{% if model == default.model %} selected{% endif %}>{{ model }}</option>{% endfor %}</select>
-    </label>
-    <label>Effort
-      <select name="effort">{% for effort in launch.efforts %}<option value="{{ effort }}"{% if effort == default.effort %} selected{% endif %}>{{ effort }}</option>{% endfor %}</select>
-    </label>
-    <button type="submit" class="primary">Start session</button>
+    <div class="start-pair">
+      <label>Model
+        <select name="model">{% for model in launch.models %}<option value="{{ model }}"{% if model == default.model %} selected{% endif %}>{{ model }}</option>{% endfor %}</select>
+      </label>
+      <label>Effort
+        <select name="effort">{% for effort in launch.efforts %}<option value="{{ effort }}"{% if effort == default.effort %} selected{% endif %}>{{ effort }}</option>{% endfor %}</select>
+      </label>
+    </div>
+    {{ start_acts("Start session", True) }}
   </form>
-  <p class="fine">Claude Code starts in a terminal here, waiting for you, with a fresh checkout of the pull request to read and change. As a review does, it starts in your notes folder and takes nothing from the checkout but its files. It asks before anything that needs your permission. The name is what it goes by here and in Claude's own lists.</p>
-  <p class="dialog-error" role="alert" hidden></p>
-  <form method="dialog" class="dialog-acts"><button type="submit" class="quiet">Cancel</button></form>
 </dialog>
 {%- endmacro %}
 

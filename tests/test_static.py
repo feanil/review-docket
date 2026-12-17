@@ -291,11 +291,23 @@ def test_a_reviews_model_and_effort_are_shown_and_sent_only_for_other():
     """A profile says its own model and effort. Other, whose value is no profile, needs both chosen."""
     other = PANEL_SCRIPT.split("function showOther(form) {")[1].split("\n  }\n")[0]
     assert 'const other = form.querySelector(\'select[name="profile"]\')?.value === "";' in other
-    assert "label.hidden = !other;" in other and "field.disabled = !other;" in other      # put away, and not sent
+    assert "part.hidden = !other;" in other and "field.disabled = !other;" in other       # put away, and not sent
     assert 'if (form && event.target.name === "profile") showOther(form);' in PANEL_SCRIPT
     assert 'for (const form of document.querySelectorAll("form[data-start]")) showOther(form);' in PANEL_SCRIPT
-    # Hidden, a label stays hidden: the form's labels are laid out as grids otherwise.
-    assert ".start label[hidden] { display: none; }" in (STATIC / "app.css").read_text()
+    # Hidden, the model and effort stay hidden: they are laid out side by side, as a grid, otherwise.
+    assert ".start-pair[hidden] { display: none; }" in (STATIC / "app.css").read_text()
+
+
+def test_starting_a_review_or_a_session_is_a_form_of_fields_one_under_another_with_what_to_do_at_its_foot():
+    """Each field has a place of its own, whatever is shown: they once flowed along a line, and wrapped wherever
+    they came to its end, so that the button to start one turned up beside one field or under another."""
+    css = (STATIC / "app.css").read_text()
+    assert ".start { display: grid; gap: 0.85rem; max-width: 32rem; }" in css and ".local-search { margin-top: 0.75rem; max-width: 32rem; }" in css
+    assert ".start-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }" in css
+    assert ".dialog .start-acts { justify-content: flex-end;" in css
+    assert "flex-wrap: wrap; align-items: end" not in css.split(".start {")[1].split("}")[0]
+    # Cancel, beside the button that starts one, shuts its dialog.
+    assert 'event.target.closest?.("button[data-close-dialog]")?.closest("dialog")?.close();' in PANEL_SCRIPT
 
 
 def test_a_hidden_choice_in_a_menu_stays_hidden():
