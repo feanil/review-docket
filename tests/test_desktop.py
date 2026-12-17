@@ -4176,13 +4176,13 @@ def test_an_empty_terminal_is_the_terminals_colour_whatever_the_desktop(qt, tmp_
                 window.release()
 
 
-# A list page with nothing but a top bar: 50 of its pixels tall, the page's colours, its "Synced" line in words
-# 15 of its pixels tall, and two halves that sit side by side in a list 800 wide or more and wrap onto a second
+# A list page with nothing but a top bar: 50 of its pixels tall, the page's colours, the words of the group at its
+# right 15 of its pixels tall, though the list's age among them is smaller, and two halves that sit side by side in a list 800 wide or more and wrap onto a second
 # line in a narrower one.
 BAR_PAGE = b"""<!doctype html><html><body style="margin:0; background:#1a1f26; color:#e7ecf2">
 <header class="bar" style="display:flex; flex-wrap:wrap; border-bottom:1px solid #353f4c; box-sizing:border-box">
 <span style="display:inline-block; width:400px; height:49px"></span><span style="display:inline-block; width:400px; height:49px; overflow:hidden">
-<span id="sync-text" style="font-size:15px">Synced 3m ago</span></span>
+<span id="sync" style="font-size:15px"><span id="sync-text" style="font-size:12px">3m</span></span></span>
 </header></body></html>"""
 
 
@@ -4226,7 +4226,7 @@ def test_the_strip_is_as_tall_as_the_lists_top_bar_and_the_colour_of_its_page(qt
         sheet = window.strip.styleSheet()
         assert "background: #1a1f26" in sheet and "border-bottom: 1px solid #353f4c" in sheet
         assert window.reason.styleSheet() == "color: #e7ecf2;" and "rgba(231, 236, 242, 0.7)" in window.times.styleSheet()
-        # Its words are as big as the bar's "Synced" line, the reason still in bold.
+        # Its words are as big as the bar's, not as the list's age among them, the reason still in bold.
         assert window.reason.font().pixelSize() == window.times.font().pixelSize() == 15
         assert window.reason.font().bold() and not window.times.font().bold()
         assert window.list_toggle.iconSize().height() < 50 and window.reset_tabs.iconSize() == window.close_panels.iconSize() == window.list_toggle.iconSize()

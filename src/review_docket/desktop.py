@@ -254,8 +254,8 @@ REFRESH_TIMEOUT = 120_000       # the server fetches it once a sync under way is
 READS = (b"GET", b"HEAD", b"OPTIONS")        # what a page sends to read, not to change anything
 PULL_PAGE = re.compile(r"/([^/]+)/([^/]+)/pull/([0-9]{1,9})(/.*)?")
 # Put in the list's page by this window: it tells the window how tall the page's top bar is, in the page's own
-# pixels, the colours of the page, its words and the line under the bar, and how big the bar's words are (its
-# "Synced" line), for the strip over the panels to match. It says so once the page has loaded, and again only when
+# pixels, the colours of the page, its words and the line under the bar, and how big the bar's words are (those
+# of the group at its right, where the list's age is smaller), for the strip over the panels to match. It says so once the page has loaded, and again only when
 # one of those changes: when the bar wraps onto another line as the list narrows, or the page goes from light to dark.
 BAR_WATCH = """(() => {
   const bar = document.querySelector("header.bar");
@@ -268,7 +268,7 @@ BAR_WATCH = """(() => {
       background: page.backgroundColor,
       ink: page.color,
       rule: getComputedStyle(bar).borderBottomColor,
-      font: parseFloat(getComputedStyle(document.getElementById("sync-text") || bar).fontSize),
+      font: parseFloat(getComputedStyle(document.getElementById("sync") || bar).fontSize),
     });
     if (now === told) return;
     told = now;

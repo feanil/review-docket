@@ -509,3 +509,10 @@ def test_quotes_on_the_details_wrap_at_the_width_of_the_words_around_them():
     for selector in (".evidence", ".reading"):
         assert "display: grid" in rule(selector), selector
         assert "overflow-wrap: anywhere" in rule(selector), selector
+
+
+def test_the_lists_age_is_a_size_smaller_than_the_bars_words():
+    """It says little most of the time, and keeps out of the way. The desktop window's strip matches the bar's words,
+    so it measures the group the age is in, not the age (desktop.BAR_WATCH)."""
+    rule = STYLES.split("\n.sync-age {")[1].split("}")[0]
+    assert "font-size: 0.87rem;" in rule

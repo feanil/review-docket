@@ -204,13 +204,13 @@ select {
   font-size: 0.72rem; font-weight: 700; line-height: 1.05rem; text-align: center;
   box-shadow: 0 0 0 2px var(--paper);
 }
-/* The list's age, before Sync now: a word or two in the bar's quiet color, and a button like the pictures beside it,
-   for the panel with the rest. Words that need you take a color: amber for a stale list, red for a failure. Sync now
+/* The list's age, before Sync now: a word or two in the bar's quiet color, a size smaller than the bar's words so as
+   to keep out of the way, and a button like the pictures beside it, for the panel with the rest. Words that need you take a color: amber for a stale list, red for a failure. Sync now
    takes it too where syncing is what to do about it, as the usage meter takes its own. */
 .sync-menu { position: relative; display: flex; }
 .sync-age {
   list-style: none; cursor: pointer; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px;
-  color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+  color: var(--ink-2); font-size: 0.87rem; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .sync-age::-webkit-details-marker { display: none; }
 .sync-age:has(#sync-text:empty) { display: none; }
