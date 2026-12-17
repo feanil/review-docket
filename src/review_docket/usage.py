@@ -397,8 +397,8 @@ class UsageView:
     label: str                    # the meter's name for a screen reader, with how close it is in words, never figures
     limits: tuple[LimitView, ...]
     extra: str | None
-    when: str | None
-    error: str | None
+    given: str | None             # when the figures were given, for the panel to say only when a check fails
+    error: str | None             # why the last check failed, as a sentence
     unlimited: bool
 
 
@@ -413,7 +413,7 @@ def build_view(keeper: UsageKeeper, now: float | None = None, zone: tzinfo | Non
     level = keeper.level(now)
     label = {"near": "Claude usage, close to a limit", "at": "Claude usage, at a limit"}.get(level or "", "Claude usage")
     if report is None:
-        return UsageView(level, label, (), None, None, keeper.error, keeper.unlimited)
+        return UsageView(level, label, (), None, None, _sentence(keeper.error), keeper.unlimited)
     limits = sorted(report.limits, key=lambda limit: (ORDER.get(limit.key, 2), _limit_label(limit, keeper.names)))
     shown = []
     for limit in limits:
@@ -434,7 +434,8 @@ def build_view(keeper: UsageKeeper, now: float | None = None, zone: tzinfo | Non
         extra = "Extra usage is not available."
     else:
         extra = None
-    return UsageView(level, label, tuple(shown), extra, f"As of {_ago(now - report.at)}.", keeper.error, keeper.unlimited)
+    given = _clock_words(report.at, now, zone, span=False)
+    return UsageView(level, label, tuple(shown), extra, given, _sentence(keeper.error), keeper.unlimited)
 
 
 def _limit_label(limit: Limit, names: dict[str, str]) -> str:
@@ -445,14 +446,17 @@ def _limit_label(limit: Limit, names: dict[str, str]) -> str:
 
 
 def _clock_words(at: float, now: float, zone: tzinfo | None, *, span: bool = True) -> str:
-    """When a limit resets, as you would say it: "2:10 pm, in 1 h 12 min", "Mon 5:00 pm" or "Dec 31, 7:00 pm"."""
+    """A time as you would say it: "2:10 pm, in 1 h 12 min", "Mon 5:00 pm" or "Dec 31, 7:00 pm".
+
+    The day's name serves for a time within a week either way, as when the figures were given.
+    """
     when = datetime.fromtimestamp(at, zone) if zone else datetime.fromtimestamp(at).astimezone()
     today = (datetime.fromtimestamp(now, zone) if zone else datetime.fromtimestamp(now).astimezone()).date()
     hour = f"{when.hour % 12 or 12}:{when.minute:02d} {'am' if when.hour < 12 else 'pm'}"
     left = at - now
     if when.date() == today:
         said = hour
-    elif when.date() - today < timedelta(days=7):
+    elif abs(when.date() - today) < timedelta(days=7):
         said = f"{when:%a} {hour}"
     else:
         said = f"{when:%b} {when.day}, {hour}"
@@ -469,12 +473,8 @@ def _span(seconds: float) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
-def _ago(seconds: float) -> str:
-    seconds = max(seconds, 0)
-    if seconds < 60:
-        return "just now"
-    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
-        if seconds >= size:
-            count = int(seconds // size)
-            return f"{count} {unit}{'' if count == 1 else 's'} ago"
-    return "just now"
+def _sentence(words: str | None) -> str | None:
+    """Words that end as a sentence does, so that another can follow them."""
+    if not words:
+        return words
+    return words if words.endswith((".", "!", "?")) else f"{words}."

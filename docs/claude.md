@@ -594,8 +594,9 @@ red. A screen reader hears the same in words: "Claude usage, close to a limit".
 Choose the dial for the figures. Each limit has a line: the 5-hour window, the week across
 all models, and a model's own weekly limit, such as Fable's. Each says how much of it is
 spent and when it resets: "Resets 2:10 pm, in 1 h 12 min". Under them it says whether extra
-usage is allowed and in use, and how old the figures are. Esc, or a click anywhere else,
-puts it away.
+usage is allowed and in use. A spinner at the panel's top right turns while a check is under
+way. If a check fails, the panel says why and when the figures it shows are from. Esc, or a
+click anywhere else, puts it away.
 
 **Where the figures come from.** Claude Code gives them after each answer in a headless
 run, and the app takes them from two:
@@ -611,8 +612,8 @@ run, and the app takes them from two:
 
 **What brings no figures.** Sessions in a terminal beside the list, sessions in the desktop
 app, and Claude used anywhere else all count against your limits, and the next figures
-include them. But they bring none themselves: only the next first pass or check here does.
-That is why the panel says how old its figures are.
+include them. But they bring none themselves: only the next first pass or check here does,
+and opening the dial makes a check.
 
 **A model's own limit is named by the runs that use it.** Claude Code gives that limit an
 id, not a model's name. A run on the model it belongs to, such as a first pass on Fable,

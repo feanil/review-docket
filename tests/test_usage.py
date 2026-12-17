@@ -1,6 +1,7 @@
 """The Claude usage meter: reading Claude Code's figures, checking for fresh ones, and saying them."""
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -192,7 +193,7 @@ def test_a_window_that_has_reset_since_counts_for_nothing(config):
 
 def test_no_figures_yet_is_a_quiet_meter(config):
     shown = build_view(keeper_with(config), zone=timezone.utc)
-    assert (shown.level, shown.label, shown.limits, shown.when) == (None, "Claude usage", (), None)
+    assert (shown.level, shown.label, shown.limits, shown.given) == (None, "Claude usage", (), None)
 
 
 # ----------------------------------------------------------------- words
@@ -210,7 +211,7 @@ def test_each_limit_says_how_much_is_spent_and_when_it_resets(config):
         ("Week, Fable", 81, "near", "Resets Mon 12:52 pm."),
     ]
     assert shown.extra == "Extra usage is allowed, not in use."
-    assert shown.when == "As of 6 minutes ago."
+    assert shown.given == "12:52 pm"            # said only if a check fails, for how old the figures may be
 
 
 def test_a_limit_reached_says_so_and_extra_usage_in_use_says_so(config):
@@ -219,7 +220,7 @@ def test_a_limit_reached_says_so_and_extra_usage_in_use_says_so(config):
     shown = build_view(keeper, zone=timezone.utc)
     assert shown.limits[0].words == "Reached. Resets 2:10 pm, in 1 h 12 min."
     assert shown.limits[0].percent == 100
-    assert (shown.extra, shown.when) == ("Using extra usage.", "As of just now.")
+    assert (shown.extra, shown.given) == ("Using extra usage.", "12:58 pm")
 
 
 def test_a_reset_far_off_gives_the_date(config):
@@ -231,6 +232,16 @@ def test_a_reset_far_off_gives_the_date(config):
     shown = build_view(keeper, zone=timezone.utc)
     assert shown.limits[1].words == "Resets Dec 31, 7:00 pm."
     assert shown.extra == "Extra usage is not available."
+
+
+@pytest.mark.parametrize("given, said", [
+    (datetime(2026, 12, 15, 9, 30, tzinfo=timezone.utc), "Tue 9:30 am"),
+    (datetime(2026, 12, 1, 12, 58, tzinfo=timezone.utc), "Dec 1, 12:58 pm"),
+])
+def test_figures_from_another_day_say_which(config, given, said):
+    keeper = keeper_with(config)
+    keeper.note(figures(at=given), at=given.timestamp())
+    assert build_view(keeper, zone=timezone.utc).given == said
 
 
 # ---------------------------------------------------------------- checks
@@ -264,6 +275,7 @@ def test_a_check_that_fails_keeps_the_figures_and_says_why(config):
     keeper.check()
     keeper.check(force=True)
     assert keeper.error == "Not logged in. Please run /login" and keeper.report.limits[0].utilization == 0.3
+    assert build_view(keeper, zone=timezone.utc).error == "Not logged in. Please run /login."   # another sentence follows
     keeper.check(force=True)
     assert build_view(keeper, zone=timezone.utc).error == "Claude Code did not answer within 60 seconds."
 
@@ -349,10 +361,23 @@ def test_opening_the_meter_shows_the_figures_there_are_then_checks(config):
     keeper.note(figures(five=0.2), at=NOW.timestamp() - 600)
     client, _ = site(config, keeper)
     shown = client.get("/usage").text
-    assert "20%" in shown and "As of 10 minutes ago." in shown and keeper.asked == []
+    assert "20%" in shown and keeper.asked == []
+    assert 'class="usage-checking" hidden' in shown       # the page's script shows it while the check is under way
     checked = client.post("/usage/check", headers={"X-Requested-With": "fetch"}).text
-    assert 'data-level="at"' in checked and "Reached." in checked and "As of just now." in checked
+    assert 'data-level="at"' in checked and "Reached." in checked
+    assert "These figures are from" not in shown + checked    # figures just checked need no age
     assert len(keeper.asked) == 1
+
+
+def test_a_check_that_fails_says_when_the_figures_shown_are_from(config):
+    keeper = keeper_with(config, UsageError("Claude Code did not answer within 60 seconds."))
+    keeper.note(figures(five=0.2), at=NOW.timestamp() - 24 * 3600)
+    client, _ = site(config, keeper)
+    checked = client.post("/usage/check", headers={"X-Requested-With": "fetch"}).text
+    said = checked.split('<p class="usage-error" role="alert">')[1].split("</p>")[0]
+    # The page is drawn in this machine's time zone, so the day is checked by its form: a day ago is named.
+    assert re.fullmatch(r"Could not check: Claude Code did not answer within 60 seconds\. "
+                        r"These figures are from [A-Z][a-z]{2} \d{1,2}:\d{2} [ap]m\.", said), said
 
 
 def test_the_status_the_page_asks_after_keeps_the_meters_color_current(config):

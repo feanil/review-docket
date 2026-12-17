@@ -1,8 +1,13 @@
 {# The panel the Claude usage meter opens: how close you are to each limit of your Claude plan, and when each resets.
    Drawn with the list, and again each time the meter is opened: first from the newest figures there are, then from
-   a fresh check. `data-level` and `data-label` are for the page's script, which gives them to the meter. #}
-<div class="usage-body" data-level="{{ usage.level or 'ok' }}" data-label="{{ usage.label }}">
-  <h2 class="usage-title">Claude usage</h2>
+   a fresh check. `data-level` and `data-label` are for the page's script, which gives them to the meter, and
+   `data-given` for it to say when the figures are from if it cannot reach the server for a check. The script shows the
+   spinner at the top right while a check is under way. #}
+<div class="usage-body" data-level="{{ usage.level or 'ok' }}" data-label="{{ usage.label }}" data-given="{{ usage.given or '' }}" aria-busy="false">
+  <div class="usage-head">
+    <h2 class="usage-title">Claude usage</h2>
+    <span class="usage-checking" hidden><span class="usage-spinner" aria-hidden="true"></span><span class="visually-hidden">Checking…</span></span>
+  </div>
   {% if usage.limits %}
   <ul class="usage-limits plain">
     {% for limit in usage.limits %}
@@ -21,8 +26,6 @@
   {% endif %}
   <div class="usage-foot">
     {% if usage.extra %}<p>{{ usage.extra }}</p>{% endif %}
-    {% if usage.error %}<p class="usage-error" role="alert">Could not check: {{ usage.error }}</p>{% endif %}
-    <p class="usage-checking" hidden>Checking…</p>
-    {% if usage.when %}<p class="usage-age">{{ usage.when }}</p>{% endif %}
+    {% if usage.error %}<p class="usage-error" role="alert">Could not check: {{ usage.error }}{% if usage.given %} These figures are from {{ usage.given }}.{% endif %}</p>{% endif %}
   </div>
 </div>

@@ -601,32 +601,42 @@
 
   // The meter on the top bar, after Sync now: a dial whose color alone says how close you are to a limit of your
   // Claude plan. Opening it shows the newest figures there are at once, then has Claude Code check, which takes a
-  // second or two, and shows those. The server lets a check stand for a minute, so opening it again soon after
-  // costs nothing. Its color is kept current with the status line, from the same question to the server.
+  // second or two, and shows those. A spinner at the panel's top right says a check is under way; one that answers
+  // at once, as a check made less than a minute before does, shows none. The server lets a check stand for a
+  // minute, so opening it again soon after costs nothing. Its color is kept current with the status line, from the
+  // same question to the server.
   const usageMenu = document.getElementById("usage");
   const usagePanel = document.getElementById("usage-panel");
+  const USAGE_SPIN_AFTER = 150;           // milliseconds: a check that answers sooner never shows the spinner
   let usageAsked = 0;
+  let usageBusy = false;
 
   async function openUsage() {
     const mine = ++usageAsked;
+    const spin = setTimeout(() => {
+      if (mine === usageAsked) showUsageBusy(true);
+    }, USAGE_SPIN_AFTER);
     try {
-      showUsage(await partial("/usage"), mine);
-    } catch {
-      // The panel keeps what it showed: the figures the page was drawn with.
+      try {
+        showUsage(await partial("/usage"), mine);
+      } catch {
+        // The panel keeps what it showed: the figures the page was drawn with.
+      }
+      if (mine !== usageAsked) return;
+      let html;
+      try {
+        const response = await fetch("/usage/check", { method: "POST", headers: { "X-Requested-With": "fetch" } });
+        if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+        html = await response.text();
+      } catch (error) {
+        if (mine === usageAsked) showUsageFailure(error.message);
+        return;
+      }
+      showUsage(html, mine);
+    } finally {
+      clearTimeout(spin);
+      if (mine === usageAsked) showUsageBusy(false);
     }
-    if (mine !== usageAsked) return;
-    const checking = usagePanel.querySelector(".usage-checking");
-    checking?.removeAttribute("hidden");
-    let html;
-    try {
-      const response = await fetch("/usage/check", { method: "POST", headers: { "X-Requested-With": "fetch" } });
-      if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-      html = await response.text();
-    } catch (error) {
-      if (mine === usageAsked && checking) checking.textContent = `Could not check: ${error.message}`;
-      return;
-    }
-    showUsage(html, mine);
   }
 
   function showUsage(html, mine) {
@@ -635,6 +645,30 @@
     usagePanel.innerHTML = html;
     const body = usagePanel.querySelector(".usage-body");
     if (body) showUsageLevel(body.dataset.level, body.dataset.label);
+    if (usageBusy) showUsageBusy(true);   // the figures there are, drawn while the check is still under way
+  }
+
+  function showUsageBusy(busy) {
+    usageBusy = busy;
+    usagePanel.querySelector(".usage-body")?.setAttribute("aria-busy", String(busy));
+    usagePanel.querySelector(".usage-checking")?.toggleAttribute("hidden", !busy);
+  }
+
+  // The check could not reach the server. Said as the server says a check that failed, with when the figures shown
+  // are from, since they may be old.
+  function showUsageFailure(message) {
+    const body = usagePanel.querySelector(".usage-body");
+    const foot = usagePanel.querySelector(".usage-foot");
+    if (!body || !foot) return;
+    let line = foot.querySelector(".usage-error");
+    if (!line) {
+      line = document.createElement("p");
+      line.className = "usage-error";
+      line.setAttribute("role", "alert");
+      foot.append(line);
+    }
+    const said = /[.!?]$/.test(message) ? message : `${message}.`;
+    line.textContent = `Could not check: ${said}` + (body.dataset.given ? ` These figures are from ${body.dataset.given}.` : "");
   }
 
   function showUsageLevel(level, label) {

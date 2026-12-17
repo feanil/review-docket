@@ -170,7 +170,15 @@ select {
   background: var(--surface); color: var(--ink); text-align: left;
   border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
 }
-.usage-title { margin: 0 0 0.35rem; font-size: 1rem; font-weight: 650; }
+.usage-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.35rem; }
+.usage-title { margin: 0; font-size: 1rem; font-weight: 650; }
+/* At the top right while a check is under way: a ring that turns, as Sync now's arrows do. */
+.usage-spinner {
+  display: block; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ink) 15%, transparent); border-top-color: var(--ink-2);
+  animation: turning 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .usage-spinner { animation: none; } }
 .usage-limit {
   display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 2.75rem; column-gap: 0.7rem; align-items: center;
   margin-top: 0.5rem;
@@ -185,6 +193,7 @@ select {
 .usage-limit[data-level="at"] { color: var(--red); }
 .usage-limit[data-level="at"] .usage-fill { fill: var(--red); }
 .usage-note { margin: 0.25rem 0 0; color: var(--ink-2); }
+.usage-foot:not(:has(p)) { display: none; }
 .usage-foot { margin-top: 0.7rem; padding-top: 0.55rem; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 0.87rem; }
 .usage-foot p { margin: 0.15rem 0 0; }
 .usage-foot p:first-child { margin-top: 0; }
