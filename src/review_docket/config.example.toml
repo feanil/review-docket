@@ -193,11 +193,12 @@ summarize what you found.
 # model = "sonnet"
 # effort = "medium"
 
-# An environment is something a review can be given on top of its profile, whichever
-# profile that is: more folders to work on, tools to allow without asking, and what to
-# tell Claude about them. A development environment that runs code from your clones, for
-# one, with the pull request checked out where it can see it (checkouts_by_repo, above).
-# Each environment is a box to tick under a row's "Review" button and in the Claude tab.
+# An environment is something a review or a blank session can be given on top of its
+# profile, whichever profile that is: more folders to work on, tools to allow without
+# asking, and what to tell Claude about them. A development environment that runs code
+# from your clones, for one, with the pull request checked out where it can see it
+# (checkouts_by_repo, above). Each environment is a box to tick under a row's "Review"
+# button, and in the Claude tab's New review and Blank session.
 # None is ticked to begin with: tick one only for code you would run yourself. Add as
 # many as you like; docs/claude.md has an example.
 # [environments.dev]
@@ -208,7 +209,8 @@ summarize what you found.
 # add_dirs = ["~/src"]
 # Tools to allow without asking, on top of the profile's.
 # allowed_tools = ["Bash(docker exec *)"]
-# Added after the profile's prompt, with the same placeholders.
+# Added after the profile's prompt, with the same placeholders. A blank session has no
+# prompt: it is added to the end of Claude Code's system prompt instead.
 # prompt = """
 # The dev container mounts ~/src/app at /app, so this pull request's code is at
 # /app/.claude/review-docket/pr-{number} in it. Run its tests from there with docker exec.

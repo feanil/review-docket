@@ -584,7 +584,8 @@ def create_app(
             return PlainTextResponse("That pull request is not tracked.", status_code=404)
         try:
             started = sessions.start_blank(
-                pull, name=form.get("name") or None, model=form.get("model") or None, effort=form.get("effort") or None
+                pull, name=form.get("name") or None, model=form.get("model") or None, effort=form.get("effort") or None,
+                environments=await _form_list(request, "environment"),
             )
         except SessionError as error:
             return PlainTextResponse(str(error), status_code=409)

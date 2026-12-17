@@ -282,8 +282,8 @@ as soon as Claude writes in it.
   that one, and remembers it.
 - **Add another from the panel.** The list ends with **New review…**, **Blank session…** and
   **Connect a session you have…**. Each opens a dialog over the terminal: the same choices as
-  the Claude panel has for a review, a name, model and effort for a blank session (see below), and the
-  searchable list of your sessions for connecting one (see
+  the Claude panel has for a review, a name, model, effort and environments for a blank
+  session (see below), and the searchable list of your sessions for connecting one (see
   [Connecting a session you have](#connecting-a-session-you-have)). What you start or connect
   takes the panel's place at once. Esc, or Cancel, leaves the terminal as it was.
 - **A session on other pull requests too is flagged.** Beside the button, an amber **⚠ Also on
@@ -321,6 +321,12 @@ request that has no session yet.
 - **Its name** is the one you give it in the dialog, or "Work on widgets#7". It goes by that
   here and in Claude's own lists. Rename it with `/rename` in the session and the list follows.
 - **Its model and effort** are the default profile's unless you choose others.
+- **It can be given environments**, as a review can: the same boxes under **Using**, none ticked
+  to begin with (see [Environments](#environments-your-own-clones-and-development-environment)).
+  It gets their folders and their tools, and since it has no prompt, what an environment's
+  `prompt` says goes on the end of Claude Code's system prompt instead, filled in the same way.
+  The app gives it again each time the session's terminal starts, as the environment is set
+  up then.
 - **It is work on the pull request, not a review of it**, like a session `review-docket match`
   matched as work. It is no review in hand, and leaves the pull request in the lane the rules
   put it in.
@@ -477,8 +483,8 @@ checkout. Two settings let it see and run more:
   tools to use without asking (`allowed_tools`), and a `prompt` that is added after the
   profile's, with the same placeholders. Each environment is a box under **Using**, in a
   row's **Review ▾** list and in the Claude panel's review form. None is ticked to begin
-  with, and you can tick more than one. The app knows nothing about any environment but
-  what you write there.
+  with, and you can tick more than one. A [blank session](#blank-sessions) can be given
+  them too. The app knows nothing about any environment but what you write there.
 - **`checkouts_by_repo` under `[sessions]`** gives a repository's checkouts a folder of their
   own, with each pull request in `pr-<number>` inside it. Put it where a development
   environment can see it. The checkout is still made from the app's own clone, and the

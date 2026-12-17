@@ -609,15 +609,7 @@ class SessionManager:
             raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
         if not pr.base_ref:
             raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
-        given = []
-        for name in dict.fromkeys(environments):
-            environment = settings.environment(name)
-            if environment is None:
-                raise SessionError(f"There is no environment called {name!r}.")
-            missing = next((folder for folder in environment.add_dirs if not folder.is_dir()), None)
-            if missing is not None:
-                raise SessionError(f"The {environment.label} environment's add_dirs names {missing}, which is not a folder.")
-            given.append(environment)
+        given = self._environments_named(environments)
 
         with self._lock:
             active = self.store.in_states(*ACTIVE_STATES)
@@ -648,8 +640,22 @@ class SessionManager:
         self._spawn(self._prepare_and_launch, session, pr, chosen, tuple(given))
         return session
 
+    def _environments_named(self, names: Sequence[str]) -> list[Environment]:
+        """The environments a session is to be given, each once, by name: each one there is, with its folders there."""
+        given = []
+        for name in dict.fromkeys(names):
+            environment = self.config.sessions.environment(name)
+            if environment is None:
+                raise SessionError(f"There is no environment called {name!r}.")
+            missing = next((folder for folder in environment.add_dirs if not folder.is_dir()), None)
+            if missing is not None:
+                raise SessionError(f"The {environment.label} environment's add_dirs names {missing}, which is not a folder.")
+            given.append(environment)
+        return given
+
     def start_blank(
-        self, pr: PullRequest, *, name: str | None = None, model: str | None = None, effort: str | None = None
+        self, pr: PullRequest, *, name: str | None = None, model: str | None = None, effort: str | None = None,
+        environments: Sequence[str] = (),
     ) -> Session:
         """Record a blank session for a pull request and begin getting it ready. Returns at once.
 
@@ -657,7 +663,9 @@ class SessionManager:
         review has, Claude Code starts in a terminal, waiting for you. It starts in the notes
         folder, as a review does, and so takes nothing from the checkout but its files. Claude
         Code asks before anything that needs your permission. `name` is the title it goes by;
-        the model and effort are the default profile's unless chosen.
+        the model and effort are the default profile's unless chosen. `environments` names what
+        to give it, as for a review: their folders, their tools, and what they say (see
+        terminal_command).
         """
         settings = self.config.sessions
         if not self.enabled:
@@ -671,6 +679,7 @@ class SessionManager:
             raise SessionError(f"Effort must be one of: {', '.join(EFFORTS)}.")
         if not pr.base_ref:
             raise SessionError("This pull request has not been fully fetched yet. Sync, then try again.")
+        given = self._environments_named(environments)
         name = " ".join("".join(char if char.isprintable() else " " for char in name or "").split())[:110]
 
         with self._lock:
@@ -690,6 +699,7 @@ class SessionManager:
                 model=model,
                 effort=effort,
                 permission_mode="",            # Claude Code's own: it asks you
+                environments=json.dumps([[environment.name, environment.label] for environment in given]),
                 state="preparing",
                 created_at=self._now(),
             )
@@ -896,7 +906,10 @@ class SessionManager:
         It runs where the first pass ran, with the same model, effort and permissions,
         and with the checkout's files to work on if the checkout is still there, and those
         of the folders its environments add, as they are set up now. A blank session that
-        Claude Code has no record of yet is begun, not resumed.
+        Claude Code has no record of yet is begun, not resumed. A blank session's environments
+        also give it their tools, and what they say, which a review was told in its prompt: a
+        blank session has none, so it goes on the end of Claude Code's system prompt, every
+        time it starts, for Claude Code to keep after it compacts the conversation.
         """
         session = self._openable(session_id)
         known = self._find_transcript(session.id) is not None
@@ -915,10 +928,12 @@ class SessionManager:
         # A terminal that follows the desktop from light to dark has Claude Code follow it as well. Otherwise its
         # theme is your own, which a terminal kept dark or light is to match.
         theme = "auto" if settings.terminal_theme == "auto" else None
+        told = self._environment_notes(session, environments, cwd) if session.profile == BLANK else ""
         if not known:
             command = claude.new_command(
                 self.config.sessions.claude, session_id=session.id, name=session.name,
                 model=session.model, effort=session.effort, work_dirs=work_dirs, theme=theme,
+                allowed_tools=_tools(None, environments), append_system_prompt=told,
             )
             return command, cwd
         command = claude.resume_command(
@@ -930,8 +945,40 @@ class SessionManager:
             work_dirs=work_dirs,
             allowed_tools=_tools(profile, environments),
             theme=theme,
+            append_system_prompt=told,
         )
         return command, cwd
+
+    def _environment_notes(self, session: Session, environments: Sequence[Environment], notes_dir: Path) -> str:
+        """What a blank session's environments say, filled in for its pull request as a review's prompt is. What the
+        app knows of the pull request is as of now; without it, the session's own record says what it can."""
+        if not any(environment.prompt for environment in environments):
+            return ""
+        pr = self._pull_request(session)
+        fields = prompt_fields(
+            pr, checkout=Path(session.checkout) if session.checkout else notes_dir, notes_dir=notes_dir,
+            head_sha=session.head_sha or "",
+        )
+        return environment_notes(environments, fields)
+
+    def _pull_request(self, session: Session) -> PullRequest:
+        """The pull request a session is for, as the app last fetched it, or as far as the session itself says."""
+        row = None
+        if self.config.cache_db_path.exists():
+            conn = db.connect(self.config.cache_db_path)
+            try:
+                row = conn.execute(
+                    "SELECT title, url, author, base_ref, head_ref FROM pull_requests WHERE id = ?", (session.pr_id,)
+                ).fetchone()
+            finally:
+                conn.close()
+        return PullRequest(
+            id=session.pr_id, repo=session.repo, number=session.number,
+            title=(row["title"] if row else "") or "",
+            url=(row["url"] if row else "") or f"https://github.com/{session.repo}/pull/{session.number}",
+            author=(row["author"] if row else "") or "", base_ref=(row["base_ref"] if row else "") or "",
+            head_ref=(row["head_ref"] if row else "") or "", is_sensitive=bool(session.is_sensitive),
+        )
 
     def note_opened(self, session_id: str) -> None:
         """Record that you have opened a session, the first time you do.
@@ -1316,9 +1363,24 @@ def render_prompt(
     must leave alone: they are in its notes folder, with a name like those it is asked to give its own. `notes_file`
     says where they are, if not where they would be in `notes_dir`.
     """
+    fields = prompt_fields(pr, checkout=checkout, notes_dir=notes_dir, head_sha=head_sha, notes_file=notes_file)
+    prompt = profile.prompt.format(**fields).rstrip()
+    if len(profile.skills) == 1:
+        prompt += f"\n\nUse the {profile.skills[0]} skill for this."
+    elif profile.skills:
+        prompt += "\n\nUse these skills for this: " + ", ".join(profile.skills) + "."
+    prompt += "\n\n" + YOUR_NOTES.format(**fields)
+    told = environment_notes(environments, fields)
+    return prompt + ("\n\n" + told if told else "") + "\n"
+
+
+def prompt_fields(
+    pr: PullRequest, *, checkout: Path, notes_dir: Path, head_sha: str, notes_file: Path | None = None
+) -> dict:
+    """What a prompt's placeholders stand for, for one pull request: a profile's, and an environment's."""
     notes_file = notes_file or notes_dir / pr.repo.split("/")[-1] / f"pr-{pr.number}{notes.SUFFIX}"
     owner, _, repo_name = pr.repo.partition("/")
-    fields = dict(
+    return dict(
         url=pr.url,
         repo=pr.repo,
         owner=owner,
@@ -1334,16 +1396,11 @@ def render_prompt(
         review_file=review_file(notes_dir, pr.repo, pr.number),
         notes_file=notes_file,
     )
-    prompt = profile.prompt.format(**fields).rstrip()
-    if len(profile.skills) == 1:
-        prompt += f"\n\nUse the {profile.skills[0]} skill for this."
-    elif profile.skills:
-        prompt += "\n\nUse these skills for this: " + ", ".join(profile.skills) + "."
-    prompt += "\n\n" + YOUR_NOTES.format(**fields)
-    for environment in environments:
-        if environment.prompt:
-            prompt += "\n\n" + environment.prompt.format(**fields).rstrip()
-    return prompt + "\n"
+
+
+def environment_notes(environments: Sequence[Environment], fields: dict) -> str:
+    """What the environments given a session say of themselves, filled in, one after another."""
+    return "\n\n".join(environment.prompt.format(**fields).rstrip() for environment in environments if environment.prompt)
 
 
 def _folders(environments: Sequence[Environment]) -> tuple[Path, ...]:

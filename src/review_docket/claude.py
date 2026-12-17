@@ -133,16 +133,20 @@ def blank_name(repo: str, number: int) -> str:
 
 def new_command(
     claude: str, *, session_id: str, name: str, model: str, effort: str, work_dirs: tuple[Path, ...] = (),
-    theme: str | None = None,
+    theme: str | None = None, allowed_tools: tuple[str, ...] = (), append_system_prompt: str = "",
 ) -> list[str]:
     """The command that begins a blank session in a terminal: no prompt, Claude Code's own permissions.
 
-    It is given its ID here, as a first pass is, so that the app can find it again.
+    It is given its ID here, as a first pass is, so that the app can find it again. Its environments, if
+    it has any, give it tools to use without asking, and what they say, on the end of the system prompt.
     """
-    return [
-        claude, "--session-id", session_id, "--name", name, "--model", model, "--effort", effort,
-        *working_in(work_dirs, theme=theme),
-    ]
+    command = [claude, "--session-id", session_id, "--name", name, "--model", model, "--effort", effort]
+    if append_system_prompt:
+        command += ["--append-system-prompt", append_system_prompt]
+    command += working_in(work_dirs, theme=theme)
+    if allowed_tools:
+        command += ["--allowedTools", *allowed_tools]       # last: it takes as many values as follow it
+    return command
 
 
 def start_command(
@@ -190,17 +194,22 @@ def resume_command(
     work_dirs: tuple[Path, ...] = (),
     allowed_tools: tuple[str, ...] = (),
     theme: str | None = None,
+    append_system_prompt: str = "",
 ) -> list[str]:
     """The command that carries a session on in a terminal, with the settings its first pass had.
 
     Without them Claude Code would pick up whatever model is your default today,
     and lose sight of the checkout. A session this app did not start has no first
     pass, and gives only what its transcript says. `theme` is as for working_in.
+    `append_system_prompt` is said again each time, as it was when the session began:
+    Claude Code keeps what it was given first only until it compacts the conversation.
     """
     command = [claude, "--resume", session_id]
     for flag, value in (("--model", model), ("--effort", effort), ("--permission-mode", permission_mode)):
         if value:
             command += [flag, value]
+    if append_system_prompt:
+        command += ["--append-system-prompt", append_system_prompt]
     command += working_in(work_dirs, theme=theme)
     if allowed_tools:
         command += ["--allowedTools", *allowed_tools]

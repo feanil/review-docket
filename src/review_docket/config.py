@@ -134,15 +134,16 @@ class Profile:
 
 @dataclass(frozen=True)
 class Environment:
-    """What a review can be given on top of its profile, when you choose it as you start one: more folders to work
-    on, tools to use without asking, and what to know about them. A development environment, say, or your own clones."""
+    """What a review or a blank session can be given on top of its profile, when you choose it as you start one: more
+    folders to work on, tools to use without asking, and what to know about them. A development environment, say, or
+    your own clones."""
 
     name: str
     label: str
     # Folders the session may work on, beside the pull request's checkout: given as files, as the checkout is.
     add_dirs: tuple[Path, ...] = ()
     allowed_tools: tuple[str, ...] = ()
-    prompt: str = ""                  # added to the profile's prompt, with the same placeholders
+    prompt: str = ""                  # added to a review's prompt, or a blank session's system prompt, filled in alike
 
 
 @dataclass(frozen=True)

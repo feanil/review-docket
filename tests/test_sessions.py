@@ -246,6 +246,7 @@ def test_an_environment_gives_a_review_more_to_work_with_on_top_of_its_profile(t
     command, _ = world.manager.terminal_command(session.id)
     assert _folders(command) == [checkout, str(mine)]
     assert _tools(command) == ["Bash(git *)", "Bash(docker exec *)"]
+    assert "--append-system-prompt" not in command          # what they say was in its prompt, and is in its transcript
     mine.rmdir()
     command, _ = world.manager.terminal_command(session.id)
     assert _folders(command) == [checkout]
@@ -519,6 +520,46 @@ def test_a_blank_session_takes_a_name_a_model_and_an_effort(world):
         world.manager.start_blank(PR, model="opus; rm -rf /")
     with pytest.raises(SessionError, match="Effort must be one of"):
         world.manager.start_blank(PR, effort="lots")
+
+
+def test_a_blank_session_is_given_environments_as_a_review_is_with_what_they_say_on_its_system_prompt(tmp_path):
+    mine = tmp_path / "Projects"
+    mine.mkdir()
+    world = World(
+        tmp_path, environments={"box": {**ENVIRONMENTS["box"], "add_dirs": [str(mine)]}, "clones": {"add_dirs": [str(mine)]}},
+    )
+    started = world.manager.start_blank(PR, environments=["box", "clones", "box"])
+    session = world.get(started.id)
+    assert session.environments == (("box", "Dev box"), ("clones", "Clones"))
+    assert world.view(session.id).how == "Blank session using Dev box and Clones, with opus at high effort"
+
+    # Its terminal begins it with their folders and tools, and with what they say, filled in as a review's prompt is,
+    # on the end of the system prompt: a blank session has no prompt of its own.
+    checkout = session.checkout
+    Path(checkout).mkdir(parents=True)
+    told = "The code is at /mnt/pr-7 in the box. Change nothing in widgets but that."
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[:9] == ["claude", "--session-id", session.id, "--name", "Work on widgets#7", "--model", "opus", "--effort", "high"]
+    assert command[command.index("--append-system-prompt") + 1] == told
+    assert _folders(command) == [checkout, str(mine)] and _tools(command) == ["Bash(docker exec *)", "Bash(git *)"]
+    # Carried on, it is told again, for Claude Code keeps what it was first told only until it compacts.
+    world.transcripts[session.id] = Path("/somewhere/transcript.jsonl")
+    command, _ = world.manager.terminal_command(session.id)
+    assert command[:3] == ["claude", "--resume", session.id]
+    assert command[command.index("--append-system-prompt") + 1] == told
+    assert _folders(command) == [checkout, str(mine)] and _tools(command) == ["Bash(docker exec *)", "Bash(git *)"]
+
+    # One given none, or none that says anything, is told nothing.
+    for given in ([], ["clones"]):
+        plain = world.manager.start_blank(PR, environments=given)
+        command, _ = world.manager.terminal_command(plain.id)
+        assert "--append-system-prompt" not in command and "--allowedTools" not in command
+    # As for a review, an environment there is no such thing as, or whose folder is gone, starts nothing.
+    with pytest.raises(SessionError, match="no environment called 'nope'"):
+        world.manager.start_blank(PR, environments=["nope"])
+    mine.rmdir()
+    with pytest.raises(SessionError, match="which is not a folder"):
+        world.manager.start_blank(PR, environments=["box"])
 
 
 def test_a_blank_session_waits_for_a_first_pass_that_would_share_its_checkout(world):

@@ -224,8 +224,9 @@
 {% if row.cost %}<span class="cost" title="{{ row.cost_detail }}">{{ row.cost }}</span>{% endif %}
 {%- endmacro %}
 
-{# What a review can be given on top of its profile, from [environments] in config.toml: a box for each, none
-   ticked to begin with. Choosing one is a choice each time, since it can give a review more to work on and run. #}
+{# What a review or a blank session can be given on top of its profile, from [environments] in config.toml: a box
+   for each, none ticked to begin with. Choosing one is a choice each time, since it can give a session more to work
+   on and run. #}
 {% macro environment_choices(launch, classes) -%}
 {% if launch.environments %}
 <fieldset class="{{ classes }}">
@@ -285,8 +286,9 @@
 {%- endmacro %}
 
 {# The dialog that starts a blank session for a pull request: a name, model and effort, the default profile's
-   unless chosen. Both of a Claude panel's pages have it: the terminal's, from its list of sessions, and the page a
-   pull request with no session has. `blank_name` is the name it goes by unless given one: none while masked. #}
+   unless chosen, and the environments to give it, as a review is given them. Both of a Claude panel's pages have it:
+   the terminal's, from its list of sessions, and the page a pull request with no session has. `blank_name` is the
+   name it goes by unless given one: none while masked. #}
 {% macro blank_dialog(pr_id, launch, blank_name) -%}
 {% set default = launch.profiles | selectattr("name", "equalto", launch.default_profile) | first %}
 <dialog id="blank-dialog" class="dialog" aria-labelledby="blank-dialog-title">
@@ -304,6 +306,7 @@
         <select name="effort">{% for effort in launch.efforts %}<option value="{{ effort }}"{% if effort == default.effort %} selected{% endif %}>{{ effort }}</option>{% endfor %}</select>
       </label>
     </div>
+    {{ environment_choices(launch, "start-using") }}
     {{ start_acts("Start session", True) }}
   </form>
 </dialog>

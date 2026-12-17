@@ -665,6 +665,23 @@ def test_a_blank_session_is_started_from_its_dialog_and_goes_by_its_name(site):
     assert client.post("/pr/NOPE/blank", headers=FETCH).status_code == 404
 
 
+def test_a_blank_session_is_given_the_environments_ticked_in_its_dialog(site_with_environments):
+    client, world = site_with_environments
+    page = client.get("/pr/PR2/claude").text
+    dialog = page.split('<dialog id="blank-dialog"')[1].split("</dialog>")[0]
+    using = dialog.split('<fieldset class="start-using">')[1].split("</fieldset>")[0]
+    assert '<input type="checkbox" name="environment" value="box"> Dev box' in using and "checked" not in using
+    assert dialog.index('class="start-using"') < dialog.index("data-close-dialog")     # above what to do
+    asked = {**FETCH, "Accept": "application/json"}
+    answer = client.post("/pr/PR2/blank", content="name=&environment=box&environment=clones", headers={
+        **asked, "Content-Type": "application/x-www-form-urlencoded"})
+    session = only_session(world)
+    assert answer.json() == {"session": session.id} and session.environments == (("box", "Dev box"), ("clones", "My clones"))
+    refused = client.post("/pr/PR2/blank", content="environment=nope", headers={
+        **FETCH, "Content-Type": "application/x-www-form-urlencoded"})
+    assert refused.status_code == 409 and "no environment called" in refused.text
+
+
 def test_a_blank_session_is_work_and_leaves_the_pull_request_in_its_lane(site):
     client, world = site
     assert "/pr/PR2" in lane(client.get("/").text, "not_started", "stalled")
