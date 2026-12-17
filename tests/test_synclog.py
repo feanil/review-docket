@@ -181,6 +181,16 @@ def test_the_panel_leads_with_the_last_sync_and_what_followed_it(tmp_path):
     )
 
 
+def test_the_panel_lists_only_the_latest_ten_before_the_last_sync(tmp_path):
+    """No more than fit without scrolling. The log keeps more, so that the last sync is found among them."""
+    view = a_view(tmp_path, [
+        *(Attempt("sync", "schedule", ago(minutes=200 - number), 1.0, tracked=4, updated=number) for number in range(15)),
+        Attempt("sync", "schedule", ago(minutes=4), 1.0, tracked=4, updated=0),
+    ], last_sync=ago(minutes=4))
+    assert synclog.SHOWN == 10 and synclog.KEPT > synclog.SHOWN
+    assert [line.words.split(" ")[0] for line in view.earlier] == [str(number) for number in range(14, 4, -1)]
+
+
 def test_after_a_failure_the_panel_says_why_and_how_old_the_list_is(tmp_path):
     view = a_view(tmp_path, [
         Attempt("sync", "schedule", ago(minutes=14), 1.4, requests=4, bytes=41_000, tracked=61, updated=0),

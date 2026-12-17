@@ -24,7 +24,10 @@ from . import db
 from .usage import _clock_words, _sentence, _span
 from .views import long_age, short_age
 
-KEPT = 50                    # rows: enough for a night of syncs every ten minutes, and the pull requests fetched between
+SHOWN = 10                   # earlier attempts the panel lists, newest first: as many as fit without scrolling
+# Rows kept: more than the panel shows, so that the latest sync is among them however many pull requests were fetched
+# again after it, one at a time, as changes on GitHub do.
+KEPT = 50
 # With no sync in the background, the list is called stale this long after the last one. With one, after two of
 # its intervals: one missed is not news, as a sync can wait behind a reading pass.
 STALE_WITHOUT_SCHEDULE = 3600       # seconds
@@ -263,7 +266,7 @@ def build_view(
         Line(_when(attempt.started_at, at, zone), _words(attempt), bool(attempt.error))
         for attempt in log
         if attempt is not head and attempt is not reading
-    )
+    )[:SHOWN]
     return SyncView(shown, failed, title, tone, doing, tuple(facts), claude, _quota(log, at, zone), earlier)
 
 

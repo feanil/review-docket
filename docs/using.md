@@ -377,9 +377,9 @@ Choose the age for the rest. The panel says when the last sync was and what star
 many pull requests it found and fetched again, how long it took, and how much it fetched
 from GitHub. After a failure, it says why, and when the list is from. Under that is what
 Claude read after it, and how much of GitHub's hourly rate limit is left, with when it
-resets. Then the attempts before it, newest first: syncs, pull requests fetched again after
-a change on GitHub, and readings that read something or failed. The top right says what is
-under way, or when the next sync is. Esc, or a click anywhere else, puts it away.
+resets. Then the ten attempts before it, newest first: syncs, pull requests fetched again
+after a change on GitHub, and readings that read something or failed. The top right says
+what is under way, or when the next sync is. Esc, or a click anywhere else, puts it away.
 
 The log behind it keeps the latest 50 attempts, in the cache. It names no pull request.
 `review-docket sync` adds to it too.

@@ -234,9 +234,10 @@ select {
 .sync-claude { margin: 0.35rem 0 0; color: var(--ink-2); font-size: 0.87rem; overflow-wrap: anywhere; }
 .sync-claude.is-failed { color: var(--red); }
 .sync-quota { margin-top: 0.55rem; }
+/* No more lines than fit (synclog.SHOWN), so it never scrolls. */
 .sync-log {
   margin: 0.7rem 0 0; padding-top: 0.5rem; border-top: 1px solid var(--rule);
-  max-height: 15rem; overflow-y: auto; color: var(--ink-2); font-size: 0.87rem;
+  color: var(--ink-2); font-size: 0.87rem;
 }
 .sync-log li { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr); column-gap: 0.6rem; margin-top: 0.2rem; }
 .sync-log li:first-child { margin-top: 0; }

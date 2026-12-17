@@ -516,3 +516,9 @@ def test_the_lists_age_is_a_size_smaller_than_the_bars_words():
     so it measures the group the age is in, not the age (desktop.BAR_WATCH)."""
     rule = STYLES.split("\n.sync-age {")[1].split("}")[0]
     assert "font-size: 0.87rem;" in rule
+
+
+def test_the_log_under_the_lists_age_never_scrolls():
+    """It lists no more than fit (synclog.SHOWN), so it has no height of its own to scroll within."""
+    rule = STYLES.split("\n.sync-log {")[1].split("}")[0]
+    assert "max-height" not in rule and "overflow" not in rule
